@@ -542,7 +542,7 @@ globalThis.WebSocket = class extends Plain {
     const parts0 = fake.parts;
     useTek.getState().patch('scope', { zoom: { on: true, scale: 2e-5, pos: 50 } });
     await until(() => fake.zoom.mode && fake.zoom.state && fake.zoom.scale === 2e-5, 'zoom on, at 20 µs/div, on the scope');
-    await until(() => fake.parts > parts0 + 3, 'parts read', 10_000);
+    await until(() => fake.parts > parts0 + 3 && Math.abs((scopeData.traces[0]?.frame.xorig ?? NaN) + 3e-4) < 1e-8, 'the window read and drawn', 10_000);
     const rise = (f: { xorig: number; xinc: number; volts: Float32Array }) => { const i = f.volts.findIndex((x, k) => k > 0 && x > 1.25 && f.volts[k - 1] <= 1.25); return i < 0 ? NaN : f.xorig + i * f.xinc; };
     let f = scopeData.traces[0].frame;
     assert.ok(f.volts.length > 140_000 && f.volts.length < 160_000, `the window and one each side: ${f.volts.length} points`);
