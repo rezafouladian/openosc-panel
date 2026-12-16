@@ -48,7 +48,13 @@
     "check:srzip": "node --import ./scripts/ts-resolve.mjs scripts/check-srzip.mts",
     "build:bundle": "vite build --mode bundle && node scripts/bundle.mjs",
     "check:i18n": "node --import ./scripts/ts-resolve.mjs scripts/check-i18n.mts",
-    "check:transports": "node --import ./scripts/ts-resolve.mjs scripts/check-transports.mts"
+    "check:transports": "node --import ./scripts/ts-resolve.mjs scripts/check-transports.mts",
+    "check:vb": "node --import ./scripts/ts-resolve.mjs scripts/check-vb.mts",
+    "check:tek": "node --import ./scripts/ts-resolve.mjs scripts/check-tek.mts",
+    "vb:bridge": "node scripts/vb-bridge.mjs",
+    "vb:schema": "node scripts/gen-vb-schema.mjs",
+    "vb:fake": "node --import ./scripts/ts-resolve.mjs scripts/vb-fake.mts",
+    "tek:fake": "node --import ./scripts/ts-resolve.mjs scripts/tek-fake.mts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",

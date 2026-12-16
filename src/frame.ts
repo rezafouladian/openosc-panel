@@ -140,7 +140,7 @@ export function xyPair(frames: Frame[]): [Frame, Frame] | null {
 // An X-Y axis: the values it plots, its scale a division and its offset (divisions). MATH comes from the same
 // pair as the channels, so a pass that doesn't pair keeps every axis on one acquisition. null: MATH not available.
 export type XySrc = 'CH1' | 'CH2' | 'MATH';
-type XyAxisData = { v: Float32Array; scale: number; offsetDiv: number };
+export type XyAxisData = { v: Float32Array; scale: number; offsetDiv: number };
 export function xySource(pair: [Frame, Frame], src: XySrc, ch: readonly { scale: number; offsetDiv: number }[],
   math: { op: MathOp; scale: number; offsetDiv: number; r: number } | null): XyAxisData | null {
   if (src !== 'MATH') { const i = src === 'CH1' ? 0 : 1; return { v: pair[i].volts, ...ch[i] }; }
@@ -156,6 +156,16 @@ export function mathFrame(a: Frame, b: Frame, op: MathOp, r = 1): Frame {
   const f = COMBINE[op], volts = new Float32Array(a.volts.length);
   for (let i = 0; i < volts.length; i++) volts[i] = f(a.volts[i], b.volts[i]) / r;
   return { ch: a.ch, seq: a.seq, xinc: a.xinc, xorig: a.xorig, win: a.win, volts };
+}
+
+// MATH of two of a scope's channels (VirtualBench, Tektronix: a and b, 0–3), view-only; scale and offsetDiv: where it
+// is drawn. chMath: of the traces shown (`r`: the ÷ R), null when off or a source has no trace; a clip in either
+// source is MATH's.
+export type ChMath = { op: 'OFF' | MathOp; a: number; b: number; scale: number; offsetDiv: number; perR: boolean };
+export function chMath(traces: readonly { ch: number; frame: Frame }[], m: ChMath, r: number): Frame | null {
+  const a = traces.find((x) => x.ch === m.a)?.frame, b = traces.find((x) => x.ch === m.b)?.frame;
+  if (m.op === 'OFF' || !a || !b || a.volts.length !== b.volts.length) return null;
+  return { ...mathFrame(a, b, m.op, m.perR ? r : 1), clipped: !!(a.clipped || b.clipped) };
 }
 
 // MATH scale a division: 1-2-5 over 1 µ…1 k (µ for ÷ R: 1 V ÷ 1 MΩ = 1 µA). Never sent, so not the firmware's VDIV_MV list.

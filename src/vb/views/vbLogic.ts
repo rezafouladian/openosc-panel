@@ -1,0 +1,28 @@
+// The VirtualBench's logic lanes (views/logicLanes.ts: one lane per line that is on), then a lane per bus decoder
+// (vbBus.ts). Pure drawing from the capture and settings it is given.
+import { colors } from '../../theme';
+import { hasT } from '../../views/cursors';
+import { drawCursors } from '../../views/scopeCanvas';
+import { fitCanvas } from '../../ui';
+import { digLabel, DIVS_X, type VbLogic } from '../model';
+import { drawLines, laneGrid, trigLine } from '../../views/logicLanes';
+import type { VbScope, VbState } from '../store';
+import type { VbDecoded } from '../bus';
+import { BUS_LANE, busCount, drawBusLanes } from './vbBus';
+import { trigX, viewWindow } from './vbCanvas';
+
+// view: the plot's A/B cursors (their time lines cross the lanes too) and zoom.
+export function drawLogic(c: HTMLCanvasElement, s: VbScope, lg: VbLogic | null, dec: VbDecoded[] | null, view: Pick<VbState, 'cursors' | 'cur' | 'zoom'>) {
+  const { g, W, H, dpr } = fitCanvas(c);
+  const col = colors(), lines = s.dig.on.flatMap((on, k) => (on ? [k] : [])), buses = busCount(s.buses);
+  g.fillStyle = col.plot;
+  g.fillRect(0, 0, W, H);
+  if (!lines.length && !buses) return;
+  const busTop = H - buses * BUS_LANE * dpr, lane = lines.length ? busTop / lines.length : 0;
+  laneGrid(g, W, H, [...lines.map((_, i) => i * lane), ...Array.from({ length: buses }, (_, i) => busTop + i * BUS_LANE * dpr)].slice(1), DIVS_X, dpr);
+  const win = viewWindow(s, view.zoom), { t0, span } = win, X = (x: number) => ((x - t0) / span) * W;
+  trigLine(g, trigX(win, W), H, dpr);
+  drawLines(g, W, lines, lane, lg, X, digLabel, dpr);
+  drawBusLanes(g, W, busTop, s.buses, dec, X, dpr);
+  if (hasT(view.cursors)) drawCursors(g, W, H, { ...view.cur, drag: null }, 'T', dpr, false);
+}

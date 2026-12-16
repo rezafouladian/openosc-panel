@@ -1,0 +1,197 @@
+// The bridge: a browser cannot open a TCP socket, so this serves the panel and relays a WebSocket byte for byte to a
+// device's port: /vb to a VirtualBench's LCI port (TCP 9090; the panel speaks Thrift itself: src/vb), /tek to a
+// Tektronix scope's socket server (TCP 4000; SCPI: src/tek), /vxi11 to its VXI-11 core channel (the port its
+// portmapper, TCP 111, gives for VXI-11; the panel speaks ONC RPC itself: src/tek/io/vxi11.ts). No dependencies.
+//
+//   npm run build && node scripts/vb-bridge.mjs            → http://localhost:8090/
+//   node scripts/vb-bridge.mjs --port 8090 --dir dist --listen 127.0.0.1 --allow-origin https://example.org
+//
+// `npm run dev` has the same bridge built in (vite.config.ts). Safety: only ports 9090, 4000, 111 (the portmapper, asked
+// for VXI-11's port and nothing else) and the port it names are ever dialled, only pages
+// from this bridge's own origin (or one passed with --allow-origin) may use it, and it listens on loopback unless told
+// otherwise, so other websites and other machines cannot use it to reach your network.
+import { createHash } from 'node:crypto';
+import { createReadStream, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { connect } from 'node:net';
+import { extname, join, normalize, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// The paths it relays, and the port each dials (VXI-11: the one the portmapper names).
+const ROUTES = { '/vb': { port: 9090, what: 'VirtualBench' }, '/tek': { port: 4000, what: 'Tektronix scope' }, '/vxi11': { port: 'vxi11', what: 'Tektronix scope (VXI-11)' } };
+const VXI11_CORE = 395183, RPCBIND_PORT = 111;
+
+// The VXI-11 core channel's TCP port, from the portmapper at host:`at` (ONC RPC GETPORT over TCP: a record-marked
+// call to program 100000 version 2, procedure 3). 0 when it has none.
+function vxi11Port(host, at) {
+  return new Promise((ok, fail) => {
+    const tcp = connect({ host, port: at, timeout: DIAL_MS });
+    const call = Buffer.alloc(4 + 56);
+    [0x80000000 | 56, 0x7a11, 0, 2, 100000, 2, 3, 0, 0, 0, 0, VXI11_CORE, 1, 6, 0].forEach((v, i) => call.writeUInt32BE(v >>> 0, 4 * i));
+    let got = Buffer.alloc(0);
+    tcp.on('connect', () => tcp.write(call));
+    tcp.on('data', (d) => {
+      got = Buffer.concat([got, d]);
+      if (got.length < 4 || got.length < 4 + (got.readUInt32BE(0) & 0x7fffffff)) return;
+      tcp.destroy();
+      // xid, REPLY, MSG_ACCEPTED, verifier (flavour, length, body), SUCCESS, the port
+      const vlen = got.readUInt32BE(20), at = 24 + ((vlen + 3) & ~3);
+      if (got.readUInt32BE(8) !== 1 || got.readUInt32BE(12) !== 0 || got.length < at + 8 || got.readUInt32BE(at) !== 0) return fail(new Error('the portmapper refused'));
+      ok(got.readUInt32BE(at + 4));
+    });
+    tcp.on('timeout', () => tcp.destroy(new Error('no answer')));
+    tcp.on('error', (e) => fail(e));
+    tcp.on('close', () => fail(new Error('the portmapper closed the connection')));
+  });
+}
+const VB_PORT = ROUTES['/vb'].port;
+const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const DIAL_MS = 5000;
+
+// Origin of the page against the Host it asked for: a page this server (or the dev server) served.
+function originOk(req, allow) {
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  if (allow.includes(origin)) return true;
+  try { return new URL(origin).host === req.headers.host; } catch { return false; }
+}
+
+// ---- RFC 6455, the parts a binary relay needs: the server never masks, the browser always does
+function frame(opcode, payload = Buffer.alloc(0)) {
+  const n = payload.length;
+  const head = n < 126 ? Buffer.from([0x80 | opcode, n]) : n < 65536 ? Buffer.alloc(4) : Buffer.alloc(10);
+  if (n >= 126) {
+    head[0] = 0x80 | opcode;
+    if (n < 65536) { head[1] = 126; head.writeUInt16BE(n, 2); } else { head[1] = 127; head.writeBigUInt64BE(BigInt(n), 2); }
+  }
+  return Buffer.concat([head, payload]);
+}
+
+const closeFrame = (code, reason) => {
+  const r = Buffer.from(reason.slice(0, 120));
+  const p = Buffer.alloc(2 + r.length);
+  p.writeUInt16BE(code, 0);
+  r.copy(p, 2);
+  return frame(0x8, p);
+};
+
+// Whole frames from `buf`, and what is left over.
+function frames(buf) {
+  const out = [];
+  let at = 0;
+  for (;;) {
+    if (buf.length - at < 2) break;
+    const b0 = buf[at], b1 = buf[at + 1];
+    let n = b1 & 0x7f, p = at + 2;
+    if (n === 126) { if (buf.length - p < 2) break; n = buf.readUInt16BE(p); p += 2; }
+    else if (n === 127) { if (buf.length - p < 8) break; n = Number(buf.readBigUInt64BE(p)); p += 8; }
+    const masked = b1 & 0x80;
+    if (buf.length - p < (masked ? 4 : 0) + n) break;
+    const mask = masked ? buf.subarray(p, p + 4) : null;
+    if (mask) p += 4;
+    const data = Buffer.from(buf.subarray(p, p + n));
+    if (mask) for (let i = 0; i < n; i++) data[i] ^= mask[i & 3];
+    out.push({ fin: !!(b0 & 0x80), opcode: b0 & 0x0f, data });
+    at = p + n;
+  }
+  return { out, rest: buf.subarray(at) };
+}
+
+// One WebSocket ⇄ one TCP connection to the device. The handshake completes either way, so a failure reaches the
+// page as a close with its reason (a refused upgrade shows the browser nothing).
+function relay(req, socket, head, log, { port: wanted, what }, rpcbindPort) {
+  const url = new URL(req.url, 'http://x');
+  const host = (url.searchParams.get('host') ?? '').trim();
+  const key = req.headers['sec-websocket-key'];
+  const accept = createHash('sha1').update(key + GUID).digest('base64');
+  socket.setNoDelay(true);
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  const refuse = (reason) => { socket.end(closeFrame(4000, reason)); log(`refused: ${reason}`); };
+  if (!/^[\w.:%[\]-]+$/.test(host)) return refuse(`no ${what} address given`);
+  const addr = host.replace(/^\[|\]$/g, '');
+
+  // The page's messages before the device's connection is up wait for it.
+  let tcp = null, up = false, gone = false, pending = Buffer.alloc(0), partial = [];
+  const early = [];
+  const dial = (port) => {
+    if (gone) return;
+    tcp = connect({ host: addr, port, timeout: DIAL_MS });
+    tcp.setNoDelay(true);
+    tcp.on('connect', () => { up = true; tcp.setTimeout(0); log(`${host}:${port} connected`); for (const m of early.splice(0)) tcp.write(m); });
+    tcp.on('timeout', () => tcp.destroy(new Error(`no answer from ${host}:${port}`)));
+    tcp.on('data', (d) => socket.write(frame(0x2, d)));
+    tcp.on('error', (e) => { if (!up) refuse(`cannot reach ${host}:${port} (${e.code ?? e.message})`); else socket.destroy(); });
+    tcp.on('close', () => { if (up) socket.end(closeFrame(1000, 'device closed the connection')); });
+  };
+  if (wanted !== 'vxi11') dial(wanted);
+  else vxi11Port(addr, rpcbindPort).then(
+    (port) => (port ? dial(port) : refuse(`${host} has no VXI-11 server`)),
+    (e) => refuse(`no VXI-11 at ${host} (portmapper: ${e.code ?? e.message})`));
+
+  const onData = (d) => {
+    const { out, rest } = frames(Buffer.concat([pending, d]));
+    pending = Buffer.from(rest);
+    for (const f of out) {
+      if (f.opcode === 0x8) { gone = true; socket.end(frame(0x8)); tcp?.end(); return; } // tcp: null while the portmapper is asked
+      if (f.opcode === 0x9) { socket.write(frame(0xa, f.data)); continue; }
+      if (f.opcode === 0xa) continue;
+      partial.push(f.data); // binary, text (not used by the panel) or a continuation
+      if (!f.fin) continue;
+      const msg = Buffer.concat(partial);
+      partial = [];
+      if (up) tcp.write(msg); else early.push(msg);
+    }
+  };
+  if (head?.length) onData(head);
+  socket.on('data', onData);
+  const end = () => { gone = true; tcp?.destroy(); };
+  socket.on('close', end);
+  socket.on('error', end);
+}
+
+// Handles WebSocket upgrades to /vb, /tek and /vxi11 on `server` (and leaves every other upgrade, such as Vite's, alone).
+// `rpcbindPort`: where the portmapper is asked (111; the checks' simulator listens elsewhere).
+export function attachBridge(server, { allowOrigins = [], log = () => {}, rpcbindPort = RPCBIND_PORT } = {}) {
+  server.on('upgrade', (req, socket, head) => {
+    const route = ROUTES[(req.url ?? '').split('?')[0]];
+    if (!route) return;
+    if (!originOk(req, allowOrigins) || (req.headers.upgrade ?? '').toLowerCase() !== 'websocket') {
+      socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+      log(`refused origin ${req.headers.origin ?? '(none)'}`);
+      return;
+    }
+    relay(req, socket, head, log, route, rpcbindPort);
+  });
+}
+
+// GET /vb/hello: lets the panel see that a bridge serves it.
+export const HELLO = JSON.stringify({ bridge: 'virtualbench', version: 3, port: VB_PORT, tek: ROUTES['/tek'].port, vxi11: true });
+
+// ---------------------------------------------------------------- the standalone server
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon', '.txt': 'text/plain' };
+
+function serveStatic(root, req, res) {
+  if (req.url === '/vb/hello') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(HELLO); }
+  let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (path.endsWith('/')) path += 'index.html';
+  const file = normalize(join(root, path));
+  if (file !== root && !file.startsWith(root + sep)) { res.writeHead(403); return res.end(); }
+  let stat;
+  try { stat = statSync(file); } catch { res.writeHead(404); return res.end('not found'); }
+  if (!stat.isFile()) { res.writeHead(404); return res.end('not found'); }
+  res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Content-Length': stat.size, 'Cache-Control': 'no-cache' });
+  createReadStream(file).pipe(res);
+}
+
+function main(argv) {
+  const opt = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : fallback; };
+  const port = +opt('port', 8090), listen = opt('listen', '127.0.0.1'), root = resolve(opt('dir', 'dist'));
+  const allowOrigins = argv.flatMap((a, i) => (a === '--allow-origin' ? [argv[i + 1]] : []));
+  try { statSync(join(root, 'index.html')); } catch { console.error(`No panel in ${root}: run \`npm run build\` first (or pass --dir).`); process.exit(1); }
+  const server = createServer((req, res) => serveStatic(root, req, res));
+  attachBridge(server, { allowOrigins, log: (m) => console.log(`[bridge] ${m}`) });
+  server.listen(port, listen, () => console.log(`VirtualBench bridge: open http://${listen === '0.0.0.0' ? 'localhost' : listen}:${port}/ (relays to TCP ${VB_PORT}, ${ROUTES['/tek'].port} and VXI-11)`));
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main(process.argv.slice(2));

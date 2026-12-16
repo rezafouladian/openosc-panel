@@ -1,0 +1,142 @@
+// The VirtualBench session's state: what the views show and edit. src/vb/io turns edits of the `dmm`, `scope`, `gen`
+// and `ps` slices into LCI calls (diffed, as the ZOYI side does with SCPI) and writes the device's answers back.
+// Separate from the ZOYI store (../store.ts): the two never run at once, and neither knows the other's model.
+import { create } from 'zustand';
+import { IMP_R } from '../bodeMath';
+import type { FftSpan, FftWindow } from '../fft';
+import type { Persist } from '../device';
+import type { ChMath, Interp } from '../frame';
+import type { CursorMode, FftScale, SaveState, XyStyle } from '../store';
+import { BUS_SLOTS, type VbBus, type VbBuses } from './bus';
+import { DIG_LINES, PATTERN_ANY, PS_LIMITS, type VbCmp, type VbDmmFunc, type VbPolarity, type VbVia, type VbModel, type VbShape, type VbSweep, type VbTrigSlope, type VbTrigType, type VbView } from './model';
+
+export type VbTab = 'dmm' | 'scope' | 'gen' | 'ps';
+type VbLinkState = 'disconnected' | 'connecting' | 'connected';
+// imp: the input's impedance (Ω); bwLimit: the 20 MHz bandwidth limit (else the device's full bandwidth).
+export type VbChannel = { on: boolean; vdiv: number; offsetDiv: number; probe: 1 | 10; coup: 'DC' | 'AC'; imp: 50 | 1e6; bwLimit: boolean };
+export type VbScope = {
+  ch: VbChannel[];
+  tdiv: number; // s/div; the record is 10 divisions
+  pos: number; // trigger position, % of the record from its start (the pretrigger part)
+  trig: VbTrig;
+  sweep: VbSweep;
+  dig: { on: boolean[]; threshold: number }; // the logic analyzer: model.ts DIG_LINES lines, one threshold (V)
+  buses: VbBuses; // the device's bus decoders: bus.ts BUS_SLOTS slots, null for none
+  // Deep memory (deep.ts): the record fills the memory and is read through a window (the zoom, live while running)
+  // and a thumbnail (the overview bar); the panel's own, kept across the device's readbacks.
+  deep: boolean;
+};
+// The trigger: one type on at a time, each type's settings kept. src: model.ts DIG_SRC (a channel, or a digital line),
+// for edge and width; level: an analog source's; pattern: model.ts PATTERN_ANY's form; lo / hi: width limits (s).
+export type VbTrig = {
+  type: VbTrigType; src: number; level: number; slope: VbTrigSlope;
+  pol: VbPolarity; cmp: VbCmp; lo: number; hi: number; pattern: string;
+};
+type VbStat = 'STOP' | 'ARM' | 'TRIG' | 'AUTO'; // ARM: waiting for a trigger
+export type VbReading = { v: number; at: number; over: boolean };
+type PsOut = { v: number; i: number };
+export type PsRead = { v: number; i: number; cc: boolean };
+
+export type VbState = {
+  link: VbLinkState;
+  via: VbVia;
+  error: string | null;
+  info: { name: string; model: VbModel; serial: string; fw: string; channels: number; iface: string } | null;
+  // Instruments whose session opened (another program may hold one: −375903).
+  open: Record<VbTab, boolean>;
+  tab: VbTab;
+  dmm: { func: VbDmmFunc; auto: boolean; range: number; hiZ: boolean };
+  reading: VbReading | null;
+  dmmCount: number; // readings since the function changed (the trend and statistics redraw on it)
+  dmmPaused: boolean;
+  trendY: { func: VbDmmFunc; lo: number; hi: number } | null; // the trend's manual Y range, in the function it was set in
+  savedOffer: { func: VbDmmFunc; valid: number; last: number; known: boolean } | null; // a recording found in storage
+  saveState: SaveState;
+  restored: { valid: number; last: number } | null; // the recording carries on from a saved one (until cleared)
+  scope: VbScope;
+  run: boolean; // the panel keeps acquiring (Stop / Single's end clear it)
+  stat: VbStat;
+  timing: { rate: number; points: number } | null; // what the device coerced the timing to
+  frameSeq: number; // bumped per acquisition, and as the frame history shows another (io/scope.ts holds the traces)
+  scopeBack: number; // frame history: 0 the held capture, k ≥ 1 the k-th before it (io/scope.ts showHistory)
+  cursors: CursorMode; // the plot's A/B cursors (views/cursors.ts), kept across tabs
+  cur: { a: number; b: number; ya: number; yb: number }; // time a/b, level ya/yb: fractions of the plot
+  zoom: VbView | null; // a window of the record (io/scope.ts zoomScope; stopped, or deep memory), null: the whole record
+  deepOk: boolean; // deep memory can run: its event session opened (io/deep.ts; the network link only)
+  // The spectrum under the plot (views/VbFft.tsx), as the ZOYI's: on, the channel (0–3), and its view settings.
+  // MATH: source a op source b (channels 0–3), view-only (io/scope.ts mathTrace), as the ZOYI's; mathR: its ÷ R (Ω).
+  // X-Y: one source against another (0–3 a channel, model.ts MATH_KEY MATH), view-only, as the ZOYI's.
+  xy: boolean; xyStyle: XyStyle; xyAxes: { x: number; y: number };
+  // The readouts under the scope (`${source}:${readout}`: source 0–3 a channel, 4 MATH; meas.ts MEAS_KEYS), in the
+  // picker's order, at most VB_MEAS_MAX; measPicking: the picker is open.
+  measPicks: string[]; measPicking: boolean;
+  interp: Interp; // how traces are drawn between samples wider apart than a pixel column (view-only)
+  persist: Persist; // persistence in ms, 0 Off, the ZOYI's settings (view-only: io/scope.ts persistRecord)
+  refSeq: number; // bumped as io/scope.ts changes a reference waveform (scopeData.refs)
+  math: ChMath; mathR: number; mathSeq: number; // mathSeq: bumped as MATH is worked out again from held traces
+  fft: boolean; fftSrc: number; fftWin: FftWindow; fftScale: FftScale; fftSpan: FftSpan; fftMarkers: boolean; fftHarm: boolean;
+  gen: { shape: VbShape; freq: number; amp: number; offset: number; duty: number; out: boolean };
+  ps: { out: PsOut[]; on: boolean; tracking: boolean };
+  psRead: PsRead[] | null; // null while the outputs are off (the daemon reads nothing then)
+
+  patch: <K extends 'dmm' | 'scope' | 'gen' | 'ps'>(k: K, p: Partial<VbState[K]>) => void;
+  set: (p: Partial<VbState>) => void;
+};
+
+const channel = (on: boolean): VbChannel => ({ on, vdiv: 1, offsetDiv: 0, probe: 10, coup: 'DC', imp: 1e6, bwLimit: false });
+
+export const VB_INITIAL = {
+  link: 'disconnected' as VbLinkState,
+  via: 'net' as VbVia,
+  error: null,
+  info: null,
+  open: { dmm: false, scope: false, gen: false, ps: false },
+  tab: 'dmm' as VbTab,
+  dmm: { func: 'DCV' as VbDmmFunc, auto: true, range: 10, hiZ: false },
+  reading: null,
+  dmmCount: 0,
+  dmmPaused: false,
+  scope: { ch: [channel(true), channel(false), channel(false), channel(false)], tdiv: 1e-3, pos: 50, trig: { type: 'edge', src: 0, level: 0, slope: 'Rising', pol: 'Positive', cmp: 'GreaterThanUpperLimit', lo: 100e-6, hi: 1e-3, pattern: PATTERN_ANY } as VbTrig, sweep: 'AUTO' as VbSweep,
+    dig: { on: Array<boolean>(DIG_LINES).fill(false), threshold: 1.4 }, buses: Array<VbBus | null>(BUS_SLOTS).fill(null), deep: true },
+  run: true,
+  stat: 'STOP' as VbStat,
+  timing: null,
+  frameSeq: 0,
+  scopeBack: 0,
+  cursors: 'OFF' as CursorMode,
+  cur: { a: 0.3, b: 0.7, ya: 0.3, yb: 0.55 },
+  zoom: null,
+  deepOk: false,
+  measPicks: ['0:freq', '0:vpp', '0:mean', '0:rms', '1:freq', '1:vpp', '2:freq', '2:vpp', '3:freq', '3:vpp', '4:vpp', '4:mean'],
+  measPicking: false,
+  interp: 'sinc',
+  persist: 0,
+  refSeq: 0,
+  xy: false, xyStyle: 'dots' as XyStyle, xyAxes: { x: 0, y: 1 },
+  math: { op: 'OFF', a: 0, b: 1, scale: 1, offsetDiv: 0, perR: false } as ChMath, mathR: IMP_R.initial, mathSeq: 0,
+  fft: false, fftSrc: 0, fftWin: 'HANN' as FftWindow, fftScale: 'DBV' as FftScale, fftSpan: 'AUTO' as FftSpan, fftMarkers: false, fftHarm: false,
+  gen: { shape: 'Sine' as VbShape, freq: 1000, amp: 1, offset: 0, duty: 50, out: false },
+  ps: { out: PS_LIMITS.map((l) => ({ v: 0, i: l.i[0] })), on: false, tracking: false },
+  psRead: null,
+} satisfies Omit<VbState, 'patch' | 'set' | PageKeys>;
+// Kept for the page, across connections: the trend's Y range and the saved recording's state.
+type PageKeys = 'trendY' | 'savedOffer' | 'saveState' | 'restored';
+
+export const useVb = create<VbState>((set) => ({
+  ...VB_INITIAL,
+  trendY: null,
+  savedOffer: null,
+  saveState: { kind: 'idle' },
+  restored: null,
+  patch: (k, p) => set((s) => ({ [k]: { ...s[k], ...p } }) as Partial<VbState>),
+  set: (p) => set(p),
+}));
+
+export const patchVbChannel = (i: number, p: Partial<VbChannel>) => {
+  const s = useVb.getState();
+  s.patch('scope', { ch: s.scope.ch.map((c, k) => (k === i ? { ...c, ...p } : c)) });
+};
+export const patchPsOut = (i: number, p: Partial<PsOut>) => {
+  const s = useVb.getState();
+  s.patch('ps', { out: s.ps.out.map((o, k) => (k === i ? { ...o, ...p } : o)) });
+};

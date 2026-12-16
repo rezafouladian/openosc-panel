@@ -7,7 +7,7 @@ import { mathUnit } from '../frame';
 import { stdDev } from '../stats';
 import { fmtStable } from '../format';
 import * as io from '../io';
-import { MEAS_MAX, MEAS_PICKS, mathShown, useDev, type MeasPick, type State } from '../store';
+import { MEAS_MAX, MEAS_PICKS, mathShown, useDev, type MeasPick } from '../store';
 import { MATH_COLOR } from './ScopeMath';
 import { CH_COLOR } from '../ui';
 import { N_, t } from '../i18n';
@@ -49,17 +49,13 @@ const SRC_HINT: Record<string, string> = {
 const hintText = (hint?: string) => (hint ? t(hint) : undefined);
 const srcHintText = (src: string) => t(SRC_HINT[src] ?? src);
 
-// A readout's source: CH1, CH2 or MATH (2).
-type Src = 0 | 1 | 2;
-const split = (p: MeasPick) => [+p[0] as Src, p.slice(2) as Kind] as const;
-const srcName = (i: Src) => (i === 2 ? 'M' : `CH${i + 1}`);
-const srcColor = (i: Src) => (i === 2 ? MATH_COLOR : CH_COLOR[i]);
-const specOf = (i: Src, k: Kind, m: Pick<State['math'], 'op' | 'perR'>): Spec => (i === 2 ? { ...SPECS[k], unit: mathUnit(m.op, m.perR) } : SPECS[k]);
-// Which sources show: the channels that are on, MATH while its trace is shown.
-function useSources() {
-  const ch = useDev((st) => st.scope.ch), math = useDev(mathShown), m = useDev((st) => st.math);
-  return { on: [ch[0].on, ch[1].on, math], m };
-}
+// A readout's source, as the shared table and picker see it: a channel or MATH. unit: MATH's level unit (V, A, V², W).
+export type MeasSrc = { id: number; name: string; color: string; on: boolean; unit?: string };
+// A row of the table: its current value, statistics, hint (else the readout's own), ≈ when only approximate.
+export type MeasRow = { src: MeasSrc; k: Kind; v: number; st?: MeasStat; hint?: string; approx?: boolean };
+
+const specOf = (src: MeasSrc, k: Kind): Spec => (src.unit && SPECS[k].unit === 'V' ? { ...SPECS[k], unit: src.unit } : SPECS[k]);
+const specHint = (k: Kind) => hintText(SPECS[k].hint);
 
 // `exp` keeps an SI prefix (fmtStable); σ passes none and gets its own, with fewer digits.
 function cell(s: Spec, v: number, exp?: number, sd = false): { text: string; exp: number } {
@@ -68,16 +64,11 @@ function cell(s: Spec, v: number, exp?: number, sd = false): { text: string; exp
   if (s.unit === '') return { text: String(+v.toFixed(2)), exp: 0 };
   return fmtStable(v, s.unit, sd ? 3 : s.digits, exp);
 }
+const measText = (src: MeasSrc, k: Kind, v: number) => cell(specOf(src, k), v).text;
 
-function current(ch: Src, k: Kind, fcnt: number[]): number {
-  if (k === 'fc') return fcnt[ch] > 0 && !io.scopeData.hist ? fcnt[ch] : NaN; // the meter's counter of the held record
-  return io.shownMeas()[ch]?.[k] ?? NaN;
-}
-
-// A width under 10 points of its frame is only point-precise (pt): the hint names that point's time.
+// A width under 10 points of its frame is only point-precise (pt: one point's time): the note says so, else null.
 const COARSE_PTS = 10;
-function coarseWidth(ch: Src, k: Kind, v: number): string | null {
-  const pt = io.shownMeas()[ch]?.pt ?? NaN;
+export function coarseWidth(k: Kind, v: number, pt: number): string | null {
   if ((k !== 'pwid' && k !== 'nwid') || !(v < COARSE_PTS * pt)) return null;
   return t('±1 point = {pt}: use a faster timebase for a precise width', { pt: fmtStable(pt, 's', 3).text });
 }
@@ -93,54 +84,30 @@ export function useFrameTick() {
 const TH = 'px-2 py-1 text-right font-normal text-muted';
 const TD = 'px-2 py-0.5 text-right tabular-nums whitespace-nowrap';
 
-export function MeasTable() {
-  useFrameTick();
-  const picks = useDev((st) => st.scopeMeas);
-  const chans = useDev((st) => st.scope.ch);
-  const { on, m } = useSources();
-  const { fcnt, qual } = useDev((st) => st.scopeStatus);
-  const trigSrc = useDev((st) => st.scope.trig.src);
-  const zoomed = useDev((st) => io.heldZoom(st) !== null), back = useDev((st) => st.scopeHistory);
+// The chosen readouts, a row each: current value and statistics (min, max, mean, σ, n).
+export function MeasRows({ rows }: { rows: MeasRow[] }) {
   const exps = useRef(new Map<string, number>()); // sticky SI prefix per row
-  const rows = picks.map(split).filter(([ch]) => on[ch]);
-  const meas = io.shownMeas(), hist = io.scopeData.hist;
-  if (!meas.some(Boolean)) return <span className="text-muted">{t('No frame yet')}</span>;
-  if (!rows.length) return <span className="text-muted">{t('No readout chosen for a channel that is on: pick some with Measure.')}</span>;
-  const clipped = ([0, 1] as const).filter((ch) => chans[ch].on && meas[ch]?.clipped);
   return (
-    <div className="overflow-x-auto">
-      {hist ? <p className="text-accent" title={t("Statistics, the counter and the FFT stay the held record's")}>{t("History −{back}: current values from that frame ({n} points, the browser's)", { back, n: hist.frames[0].volts.length })}</p>
-        : zoomed && <p className="text-accent" title={t("Readouts, statistics and the FFT are of the zoomed part of the record")}>{t('Zoomed: readouts of the part on screen')}</p>}
-      {clipped.map((ch) => (
-        <p key={ch} className="text-danger"><b>CH{ch + 1} {t('CLIP')}</b>{t(": the ADC clipped. Levels, rise time, pulse widths and CH2's phase and delay read wrong and stay out of the statistics.")}</p>
-      ))}
-      <table className="w-full font-mono text-xs">
-        <thead>
-          <tr><th />{['Current', 'Min', 'Max', 'Mean', 'σ'].map((h) => <th key={h} className={TH}>{t(h)}</th>)}<th className={TH}>n</th></tr>
-        </thead>
-        <tbody>
-          {rows.map(([ch, k]) => {
-            const id = `${ch}:${k}`, spec = specOf(ch, k, m), v = current(ch, k, fcnt), now = cell(spec, v, exps.current.get(id));
-            exps.current.set(id, now.exp);
-            const st = k === 'fc' ? undefined : io.scopeData.stats.get(id);
-            const src = meas[ch]?.src ?? '';
-            const coarse = coarseWidth(ch, k, v);
-            const approx = ((k === 'freq' || k === 'period') && approxFreq(src) && now.text !== '—') || coarse !== null;
-            const specHint = hintText(spec.hint);
-            const hint = k === 'freq' ? srcHintText(src) : k === 'fc' && trigSrc === ch + 1 && qual ? `${specHint} · ${qual}` : coarse ? `${specHint} · ${coarse}` : specHint;
-            return (
-              <tr key={id}>
-                <td className="py-0.5 pr-2 whitespace-nowrap" title={hint}>
-                  <span className="font-bold" style={{ color: srcColor(ch) }}>{srcName(ch)}</span> <span className="text-muted">{t(spec.l)}</span>
-                </td>
-                <td className={clsx(TD, 'text-fg')}>{approx ? `≈ ${now.text}` : now.text}</td>
-                <StatCells spec={spec} st={st} exp={now.exp} />
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <table className="w-full font-mono text-xs">
+      <thead>
+        <tr><th />{['Current', 'Min', 'Max', 'Mean', 'σ'].map((h) => <th key={h} className={TH}>{t(h)}</th>)}<th className={TH}>n</th></tr>
+      </thead>
+      <tbody>
+        {rows.map(({ src, k, v, st, hint, approx }) => {
+          const id = `${src.id}:${k}`, spec = specOf(src, k), now = cell(spec, v, exps.current.get(id));
+          exps.current.set(id, now.exp);
+          return (
+            <tr key={id}>
+              <td className="py-0.5 pr-2 whitespace-nowrap" title={hint ?? specHint(k)}>
+                <span className="font-bold" style={{ color: src.color }}>{src.name}</span> <span className="text-muted">{t(spec.l)}</span>
+              </td>
+              <td className={clsx(TD, 'text-fg')}>{approx && now.text !== '—' ? `≈ ${now.text}` : now.text}</td>
+              <StatCells spec={spec} st={st} exp={now.exp} />
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 
@@ -157,58 +124,47 @@ function StatCells({ spec, st, exp }: { spec: Spec; st?: MeasStat; exp: number }
   );
 }
 
-const KINDS = [...new Set(MEAS_PICKS.map((p) => split(p)[1]))];
-
-// Every readout of both channels with its current value; the ticked ones (at most MEAS_MAX) show
-// under the trace with statistics. Inside the plot area: the trace stays visible around it.
-export function MeasPicker({ onClose }: { onClose: () => void }) {
-  useFrameTick();
-  const picks = useDev((st) => st.scopeMeas);
-  const { on, m } = useSources();
-  const one = oneInput(useDev((st) => st.model)); // ZT702S: no CH2 and MATH columns
-  const srcs: Src[] = one ? [0] : [0, 1, 2];
-  // ZT702S: CH2/MATH picks saved with a two-channel meter can't be unticked here: they don't count, and the next tick drops them.
-  const shown = one ? picks.filter((p) => p.startsWith('0:')) : picks;
-  const fcnt = useDev((st) => st.scopeStatus.fcnt);
-  const full = shown.length >= MEAS_MAX;
+// Every readout of every source with its current value; the ticked ones (at most `max`) show in MeasRows. Inside the
+// plot area: the trace stays visible around it. has: whether the source has that readout (phase: not CH1's);
+// rowOff: why a readout's row is dimmed, if it is.
+export function MeasPickDialog<K extends Kind>({ srcs, kinds, has, picked, value, toggle, count, max, onClose, rowOff = () => undefined }: {
+  srcs: MeasSrc[]; kinds: readonly K[]; has: (src: MeasSrc, k: K) => boolean; picked: (src: MeasSrc, k: K) => boolean;
+  value: (src: MeasSrc, k: K) => number; toggle: (src: MeasSrc, k: K) => void; count: number; max: number; onClose: () => void;
+  rowOff?: (k: K) => string | undefined;
+}) {
+  const full = count >= max;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  const toggle = (p: MeasPick) => {
-    const next = shown.includes(p) ? shown.filter((x) => x !== p) : [...shown, p];
-    useDev.getState().set({ scopeMeas: MEAS_PICKS.filter((x) => next.includes(x)) });
-  };
   return (
     <div className="absolute inset-0 z-20 flex items-start justify-center overflow-auto bg-black/60 p-3" onClick={onClose}>
       <div role="dialog" aria-label={t('Measurements')} className="rounded-lg border border-border bg-panel p-3" onClick={(e) => e.stopPropagation()}>
         <div className="mb-2 flex items-center justify-between gap-4">
           <h2 className="text-sm font-semibold">
-            {t('Measurements')} <span className={clsx('font-normal', full ? 'text-amber' : 'text-muted')}>· {shown.length}/{MEAS_MAX}{full && t(': untick one to add another')}</span>
+            {t('Measurements')} <span className={clsx('font-normal', full ? 'text-amber' : 'text-muted')}>· {count}/{max}{full && t(': untick one to add another')}</span>
           </h2>
           <button aria-label={t('Close')} onClick={onClose} className="text-muted hover:text-fg"><X size={16} /></button>
         </div>
         <table className="font-mono text-xs">
           <thead>
-            <tr><th />{srcs.map((i) => (
-              <th key={i} className="px-2 pb-1 text-left font-bold" style={{ color: srcColor(i) }}>{srcName(i)}{!on[i] && <span className="font-normal text-muted"> {t('(off)')}</span>}</th>
+            <tr><th />{srcs.map((src) => (
+              <th key={src.id} className="px-2 pb-1 text-left font-bold" style={{ color: src.color }}>{src.name}{!src.on && <span className="font-normal text-muted"> {t('(off)')}</span>}</th>
             ))}</tr>
           </thead>
           <tbody>
-            {KINDS.map((k) => (
+            {kinds.map((k) => (
               <tr key={k}>
-                {one && !MEAS_PICKS.includes(`0:${k}` as MeasPick) // phase/delay: CH2 against CH1
-                  ? <td className="pr-2 text-muted opacity-40" title={t(ONE_INPUT)}>{t(SPECS[k].l)}</td>
-                  : <td className="pr-2 text-muted" title={hintText(SPECS[k].hint)}>{t(SPECS[k].l)}</td>}
-                {srcs.map((i) => {
-                  const p = `${i}:${k}` as MeasPick, picked = picks.includes(p);
-                  if (!MEAS_PICKS.includes(p)) return <td key={i} />; // phase/delay: CH2 against CH1, no CH1 box
+                <td className={clsx('pr-2 text-muted', rowOff(k) && 'opacity-40')} title={rowOff(k) ?? specHint(k)}>{t(SPECS[k].l)}</td>
+                {srcs.map((src) => {
+                  if (!has(src, k)) return <td key={src.id} />;
+                  const on = picked(src, k);
                   return (
-                    <td key={i} className="px-2">
-                      <label className={clsx('flex items-center gap-2', !picked && full && 'opacity-40')}>
-                        <input type="checkbox" checked={picked} disabled={!picked && full} onChange={() => toggle(p)} />
-                        <span className="w-[11ch] tabular-nums text-fg">{on[i] ? cell(specOf(i, k, m), current(i, k, fcnt)).text : '—'}</span>
+                    <td key={src.id} className="px-2">
+                      <label className={clsx('flex items-center gap-2', !on && full && 'opacity-40')}>
+                        <input type="checkbox" checked={on} disabled={!on && full} onChange={() => toggle(src, k)} />
+                        <span className="w-[11ch] tabular-nums text-fg">{src.on ? measText(src, k, value(src, k)) : '—'}</span>
                       </label>
                     </td>
                   );
@@ -220,4 +176,76 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
       </div>
     </div>
   );
+}
+
+// ---- The ZOYI's: CH1, CH2 and MATH (2), the picks in the store (MEAS_PICKS), the hardware counter FC.
+type Src = 0 | 1 | 2;
+const split = (p: MeasPick) => [+p[0] as Src, p.slice(2) as Kind] as const;
+// Which sources show: the channels that are on, MATH while its trace is shown.
+function useSources(): MeasSrc[] {
+  const ch = useDev((st) => st.scope.ch), math = useDev(mathShown), m = useDev((st) => st.math);
+  return [
+    ...([0, 1] as const).map((i) => ({ id: i, name: `CH${i + 1}`, color: CH_COLOR[i], on: ch[i].on })),
+    { id: 2, name: 'M', color: MATH_COLOR, on: math, unit: mathUnit(m.op, m.perR) },
+  ];
+}
+
+function current(ch: Src, k: Kind, fcnt: number[]): number {
+  if (k === 'fc') return fcnt[ch] > 0 && !io.scopeData.hist ? fcnt[ch] : NaN; // the meter's counter of the held record
+  return io.shownMeas()[ch]?.[k] ?? NaN;
+}
+
+function zoyiHint(ch: Src, k: Kind, v: number, fc: { trigSrc: number; qual: string }) {
+  const src = io.shownMeas()[ch]?.src ?? '', coarse = coarseWidth(k, v, io.shownMeas()[ch]?.pt ?? NaN);
+  const hint = k === 'freq' ? srcHintText(src) : k === 'fc' && fc.trigSrc === ch + 1 && fc.qual ? `${specHint(k)} · ${fc.qual}` : coarse ? `${specHint(k)} · ${coarse}` : specHint(k);
+  return { hint, approx: ((k === 'freq' || k === 'period') && approxFreq(src)) || coarse !== null };
+}
+
+export function MeasTable() {
+  useFrameTick();
+  const picks = useDev((st) => st.scopeMeas);
+  const chans = useDev((st) => st.scope.ch);
+  const srcs = useSources();
+  const { fcnt, qual } = useDev((st) => st.scopeStatus);
+  const trigSrc = useDev((st) => st.scope.trig.src);
+  const zoomed = useDev((st) => io.heldZoom(st) !== null), back = useDev((st) => st.scopeHistory);
+  const meas = io.shownMeas(), hist = io.scopeData.hist;
+  const rows = picks.map(split).filter(([ch]) => srcs[ch].on).map(([ch, k]): MeasRow => {
+    const v = current(ch, k, fcnt);
+    return { src: srcs[ch], k, v, st: k === 'fc' ? undefined : io.scopeData.stats.get(`${ch}:${k}`), ...zoyiHint(ch, k, v, { trigSrc, qual }) };
+  });
+  if (!meas.some(Boolean)) return <span className="text-muted">{t('No frame yet')}</span>;
+  if (!rows.length) return <span className="text-muted">{t('No readout chosen for a channel that is on: pick some with Measure.')}</span>;
+  const clipped = ([0, 1] as const).filter((ch) => chans[ch].on && meas[ch]?.clipped);
+  return (
+    <div className="overflow-x-auto">
+      {hist ? <p className="text-accent" title={t("Statistics, the counter and the FFT stay the held record's")}>{t("History −{back}: current values from that frame ({n} points, the browser's)", { back, n: hist.frames[0].volts.length })}</p>
+        : zoomed && <p className="text-accent" title={t("Readouts, statistics and the FFT are of the zoomed part of the record")}>{t('Zoomed: readouts of the part on screen')}</p>}
+      {clipped.map((ch) => (
+        <p key={ch} className="text-danger"><b>CH{ch + 1} {t('CLIP')}</b>{t(": the ADC clipped. Levels, rise time, pulse widths and CH2's phase and delay read wrong and stay out of the statistics.")}</p>
+      ))}
+      <MeasRows rows={rows} />
+    </div>
+  );
+}
+
+const KINDS = [...new Set(MEAS_PICKS.map((p) => split(p)[1]))];
+
+export function MeasPicker({ onClose }: { onClose: () => void }) {
+  useFrameTick();
+  const picks = useDev((st) => st.scopeMeas);
+  const all = useSources();
+  const one = oneInput(useDev((st) => st.model)); // ZT702S: no CH2 and MATH columns
+  const srcs = one ? all.slice(0, 1) : all;
+  // ZT702S: CH2/MATH picks saved with a two-channel meter can't be unticked here: they don't count, and the next tick drops them.
+  const shown = one ? picks.filter((p) => p.startsWith('0:')) : picks;
+  const fcnt = useDev((st) => st.scopeStatus.fcnt);
+  const pick = (src: MeasSrc, k: Kind) => `${src.id}:${k}` as MeasPick;
+  const toggle = (src: MeasSrc, k: Kind) => {
+    const p = pick(src, k), next = shown.includes(p) ? shown.filter((x) => x !== p) : [...shown, p];
+    useDev.getState().set({ scopeMeas: MEAS_PICKS.filter((x) => next.includes(x)) });
+  };
+  return <MeasPickDialog srcs={srcs} kinds={KINDS} count={shown.length} max={MEAS_MAX} onClose={onClose} toggle={toggle}
+    has={(src, k) => MEAS_PICKS.includes(pick(src, k))} picked={(src, k) => picks.includes(pick(src, k))} value={(src, k) => current(src.id as Src, k, fcnt)}
+    rowOff={(k) => (one && !MEAS_PICKS.includes(`0:${k}` as MeasPick) ? t(ONE_INPUT) : undefined)} />; // phase/delay: CH2 against CH1
 }

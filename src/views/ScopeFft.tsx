@@ -1,5 +1,7 @@
 // The scope's spectrum panel (controls, limits, canvas, markers, help), its row in the
 // measurements panel and its part of the PNG export. All of them show the same `model()`.
+// The VirtualBench scope (vb/views/VbFft.tsx) shows its own channels through the same parts: fftModel,
+// SpectrumBody, FftCells, FftViewControls.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import uPlot from 'uplot';
 import { LINK_LABEL, ONE_INPUT, oneInput, vdiv } from '../device';
@@ -7,7 +9,7 @@ import { clamp, fmtHz, fmtStable, fmtTime, fmtVolt } from '../format';
 import { extent, type Frame } from '../frame';
 import { FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, harmonics, MIN_FFT_SAMPLES, peakNear, spectrumOf, THD_FLOOR_PCT, THD_MAX_H, THD_MIN_PP_CODES, type FftNote, type FftWindow, type Spectrum, type Thd } from '../fft';
 import * as io from '../io';
-import { useDev, type FftScale } from '../store';
+import { useDev, type FftScale, type State } from '../store';
 import { colors } from '../theme';
 import { N_, t } from '../i18n';
 import { Columns, M, Seg } from '../ui';
@@ -77,13 +79,12 @@ function thdOf(f: Frame, hz: number) {
   return thdCache.thd;
 }
 
-// What the panel shows right now: the settings, and the latest data if it is the shown channel's.
-function model() {
-  const { fftSrc, fftWin, fftScale, fftSpan, fftMarkers, fftHarm, scope } = useDev.getState();
-  const ch = scope.ch[fftSrc].on ? fftSrc : ((1 - fftSrc) as 0 | 1); // as io reads: the enabled channel
-  const f = io.scopeData.fft?.ch === ch ? io.scopeData.fft : null;
+// The view's settings, and what it analyses: channel `ch` (0-based), its latest frame, its volts/div.
+export type FftView = Pick<State, 'fftWin' | 'fftScale' | 'fftSpan' | 'fftMarkers' | 'fftHarm'>;
+type FftInput = FftView & { ch: number; f: Frame | null; vd: number };
+
+export function fftModel({ ch, f, vd, fftWin, fftScale, fftSpan, fftMarkers, fftHarm }: FftInput) {
   const { sp, swing } = f ? analyse(f, fftWin) : { sp: null, swing: 0 };
-  const vd = vdiv(scope.ch[ch]);
   const read = (hz: number) => (sp && fftMarkers ? peakNear(sp, hz, sp.resHz) : null);
   const peak = sp ? findPeak(sp, vd, fftWin) : null;
   return {
@@ -93,15 +94,24 @@ function model() {
     a: read(marks.a), b: read(marks.b),
   };
 }
-type Model = ReturnType<typeof model>;
+type Model = ReturnType<typeof fftModel>;
+
+// What the ZOYI panel shows right now: the settings, and the latest data if it is the shown channel's.
+function model() {
+  const st = useDev.getState(), { fftSrc, scope } = st;
+  const ch = scope.ch[fftSrc].on ? fftSrc : ((1 - fftSrc) as 0 | 1); // as io reads: the enabled channel
+  return fftModel({ ...st, ch, f: io.scopeData.fft?.ch === ch ? io.scopeData.fft : null, vd: vdiv(scope.ch[ch]) });
+}
 
 // New data and marker moves arrive outside React: look once a frame, re-render on a change.
+// `data`: the frame shown; the marks move outside React too (a drag on the chart).
+export const fftMarks = () => marks;
 let snap = { data: null as Frame | null, marks };
 function snapshot() {
   if (snap.data !== io.scopeData.fft || snap.marks !== marks) snap = { data: io.scopeData.fft, marks };
   return snap;
 }
-function everyFrame(changed: () => void) {
+export function everyFrame(changed: () => void) {
   let raf = requestAnimationFrame(function tick() { changed(); raf = requestAnimationFrame(tick); });
   return () => cancelAnimationFrame(raf);
 }
@@ -114,13 +124,16 @@ function useSpectrum() {
 }
 
 
-function notes({ f, swing, vd, peak, spanHz, thd }: Model): string[] {
+// The notes that apply. link: the ZOYI's link, whose reads may be cut short (partial notes); null analyses
+// the whole frame (the VirtualBench's).
+export function fftNoteTexts({ f, swing, vd, peak, spanHz, thd }: Model, link: State['via'] | null): string[] {
   if (!f) return [];
-  const samples = f.volts.length, screen = f.screen ?? samples, via = useDev.getState().via;
-  const ids = fftNotes({ samples, screen, clipped: f.clipped === true, swing, vdiv: vd, peak, spanHz, wireless: via !== 'usb' && samples <= io.WIRELESS_FFT_MAX, thd });
+  const samples = f.volts.length, screen = (link && f.screen) || samples;
+  const ids = fftNotes({ samples, screen, clipped: f.clipped === true, swing, vdiv: vd, peak, spanHz, wireless: link !== null && link !== 'usb' && samples <= io.WIRELESS_FFT_MAX, thd });
   return ids.map((id) => t(NOTE[id]).replace('{n}', String(Math.round((100 * samples) / screen)))
-    .replace('{a}', fmtTime(samples * f.xinc)).replace('{s}', fmtTime(screen * f.xinc)).replace('{link}', LINK_LABEL[via]));
+    .replace('{a}', fmtTime(samples * f.xinc)).replace('{s}', fmtTime(screen * f.xinc)).replace('{link}', link ? LINK_LABEL[link] : ''));
 }
+const notes = (m: Model) => fftNoteTexts(m, useDev.getState().via);
 
 // --- readouts (measurements panel and PNG) --------------------------------------------------
 
@@ -178,13 +191,18 @@ function thdCell({ thd }: Model): Cell {
 
 const cells = (m: Model) => [...peakCells(m), thdCell(m), ...(m.markers ? markerCells(m) : [])];
 
-export const SpectrumReadout = memo(function SpectrumReadout() {
-  const m = useSpectrum(), onHistory = useDev(io.onHistory); // a history frame shown: still the held record's
+// The spectrum's row of readouts (peak, level, resolution, THD, markers).
+export function FftCells({ m, note }: { m: Model; note?: string | false }) {
   return (
-    <Columns className="border-t border-border pt-1.5" head={<span className="font-bold text-fft">FFT{onHistory && ` (${t('held record')})`}</span>}>
+    <Columns className="border-t border-border pt-1.5" head={<span className="font-bold text-fft">FFT{note && ` (${note})`}</span>}>
       {cells(m).map((c) => <M key={c.l} {...c} />)}
     </Columns>
   );
+}
+
+export const SpectrumReadout = memo(function SpectrumReadout() {
+  const m = useSpectrum(), onHistory = useDev(io.onHistory); // a history frame shown: still the held record's
+  return <FftCells m={m} note={onHistory && t('held record')} />;
 });
 
 // --- chart --------------------------------------------------------------------------------
@@ -229,39 +247,45 @@ function drawPeakTag(u: uPlot, { peak, spanHz, level, vd }: Model) {
   g.restore();
 }
 
-function caption({ ch, f, sp, win, level }: Model) {
+function caption({ ch, f, sp, win, level }: Pick<Model, 'ch' | 'f' | 'sp' | 'win' | 'level'>) {
   if (!f || !sp) return [`CH${ch + 1}`];
   return [`CH${ch + 1}`, t('{n} samples', { n: count(f.volts.length) }), t('resolution {res}', { res: fmtHz(sp.resHz, true) }), WINDOW_LABEL[win], t(level.name)];
 }
 
-// The spectrum's part of the PNG text: its readouts and the notes that apply.
+// The spectrum's part of the PNG text: its caption, readouts and the notes that apply (the ZOYI's: fftPngText).
+export const fftPngParts = (m: Model, notes: string[]) => ({ caption: caption(m), cells: cells(m).map((c) => `${c.l} ${c.v}`), notes });
 export function fftPngText() {
   const m = model();
-  return { caption: caption(m), cells: cells(m).map((c) => `${c.l} ${c.v}`), notes: notes(m) };
+  return fftPngParts(m, notes(m));
 }
 
 // --- panel ----------------------------------------------------------------------------------
 
-function Controls({ shown }: { shown: 0 | 1 }) {
-  const win = useDev((st) => st.fftWin);
-  const scale = useDev((st) => st.fftScale);
-  const span = useDev((st) => st.fftSpan);
-  const markers = useDev((st) => st.fftMarkers);
-  const harm = useDev((st) => st.fftHarm);
-  const ch = useDev((st) => st.scope.ch);
-  const one = oneInput(useDev((st) => st.model));
-  const setView = useDev((st) => st.set);
+// The control row: the channel pick (`source`), then the view's settings `v`, changed through `set`.
+export function FftViewControls({ source, v, set }: { source: React.ReactNode; v: FftView; set: (p: Partial<FftView>) => void }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-panel px-2 py-1">
       <span className="font-mono text-[11px] font-semibold text-fft">FFT</span>
-      <Seg size="xs" value={shown} options={([0, 1] as const).map((i) => ({ id: i, label: `CH${i + 1}`, disabled: !ch[i].on, title: i && one ? t(ONE_INPUT) : undefined }))} onChange={(fftSrc) => setView({ fftSrc })} />
-      <Seg size="xs" value={win} options={FFT_WINDOWS.map((id) => ({ id, label: WINDOW_LABEL[id] }))} onChange={(fftWin) => setView({ fftWin })} />
-      <Seg size="xs" value={scale} options={SCALES.map((o) => ({ ...o, label: t(o.label) }))} onChange={(fftScale) => setView({ fftScale })} />
-      <Seg size="xs" value={span} options={[{ id: 'AUTO', label: t('Auto span') }, { id: 'FULL', label: t('Full') }]} onChange={(fftSpan) => setView({ fftSpan })} />
-      <Seg size="xs" value={markers ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: t('No markers') }, { id: 'ON', label: t('Markers A B') }]} onChange={(v) => setView({ fftMarkers: v === 'ON' })} />
-      <Seg size="xs" value={harm ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: t('No table') }, { id: 'ON', label: t('Harmonics') }]} onChange={(v) => setView({ fftHarm: v === 'ON' })} />
+      {source}
+      <Seg size="xs" value={v.fftWin} options={FFT_WINDOWS.map((id) => ({ id, label: WINDOW_LABEL[id] }))} onChange={(fftWin) => set({ fftWin })} />
+      <Seg size="xs" value={v.fftScale} options={SCALES.map((o) => ({ ...o, label: t(o.label) }))} onChange={(fftScale) => set({ fftScale })} />
+      <Seg size="xs" value={v.fftSpan} options={[{ id: 'AUTO', label: t('Auto span') }, { id: 'FULL', label: t('Full') }]} onChange={(fftSpan) => set({ fftSpan })} />
+      <Seg size="xs" value={v.fftMarkers ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: t('No markers') }, { id: 'ON', label: t('Markers A B') }]} onChange={(x) => set({ fftMarkers: x === 'ON' })} />
+      <Seg size="xs" value={v.fftHarm ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: t('No table') }, { id: 'ON', label: t('Harmonics') }]} onChange={(x) => set({ fftHarm: x === 'ON' })} />
     </div>
   );
+}
+
+function Controls({ shown }: { shown: 0 | 1 }) {
+  const v: FftView = {
+    fftWin: useDev((st) => st.fftWin), fftScale: useDev((st) => st.fftScale), fftSpan: useDev((st) => st.fftSpan),
+    fftMarkers: useDev((st) => st.fftMarkers), fftHarm: useDev((st) => st.fftHarm),
+  };
+  const ch = useDev((st) => st.scope.ch);
+  const one = oneInput(useDev((st) => st.model));
+  const setView = useDev((st) => st.set);
+  const source = <Seg size="xs" value={shown} options={([0, 1] as const).map((i) => ({ id: i, label: `CH${i + 1}`, disabled: !ch[i].on, title: i && one ? t(ONE_INPUT) : undefined }))} onChange={(fftSrc) => setView({ fftSrc })} />;
+  return <FftViewControls source={source} v={v} set={setView} />;
 }
 
 // Each counted harmonic over the fundamental; "—" past the frequency limit. Muted while THD is withheld.
@@ -331,9 +355,15 @@ const HELD_NOTE = N_('FFT and THD of the held record: a history frame has too fe
 export const SpectrumPanel = memo(function SpectrumPanel({ canvas }: { canvas: React.RefObject<HTMLCanvasElement | null> }) {
   const m = useSpectrum();
   const onHistory = useDev(io.onHistory), shown = onHistory ? [t(HELD_NOTE), ...notes(m)] : notes(m);
+  return <SpectrumBody m={m} controls={<Controls shown={m.ch as 0 | 1} />} notes={shown} about={t(HELP[0][1])} canvas={canvas} />;
+});
+
+// The panel: controls, the notes that apply, caption, chart, harmonics, help (`about`: its first line, how the
+// data arrives).
+export function SpectrumBody({ m, controls, notes: shown, about, canvas }: { m: Model; controls: React.ReactNode; notes: string[]; about: string; canvas: React.RefObject<HTMLCanvasElement | null> }) {
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-plot">
-      <Controls shown={m.ch} />
+      {controls}
       {shown.length > 0 && (
         <div className="space-y-0.5 px-3 py-1.5 text-[11px]">
           {shown.map((n) => <p key={n} className="text-amber">{n}</p>)}
@@ -345,9 +375,10 @@ export const SpectrumPanel = memo(function SpectrumPanel({ canvas }: { canvas: R
       <details className="border-t border-border px-3 py-1.5 text-[11px] text-muted">
         <summary className="cursor-pointer select-none">{t('About this FFT')}</summary>
         <ul className="mt-1 list-disc space-y-1 pl-4">
-          {HELP.map(([head, text]) => <li key={text}>{head && <b className="text-fg">{t(head)} </b>}{t(text)}</li>)}
+          <li>{about}</li>
+          {HELP.slice(1).map(([head, text]) => <li key={text}>{head && <b className="text-fg">{t(head)} </b>}{t(text)}</li>)}
         </ul>
       </details>
     </div>
   );
-});
+}

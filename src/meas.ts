@@ -20,12 +20,12 @@ export const approxFreq = (src: string) => src === 'SPEC' || src === 'CNT?';
 export const MEAS_KEYS = ['freq', 'period', 'vpp', 'max', 'min', 'amp', 'top', 'base', 'mean', 'rms', 'acRms', 'duty', 'edges', 'rise', 'pwid', 'nwid', 'phase', 'delay'] as const;
 export type MeasKey = (typeof MEAS_KEYS)[number];
 
-// Statistics per `${ch}:${key}` (ch 2: MATH). `skipped`: readings left out, not measured (NaN) or read while the ADC
+// Statistics per `${ch}:${key}` (ZOYI ch 2: MATH; VirtualBench 0–3 and its MATH_KEY). `skipped`: readings left out, not measured (NaN) or read while the ADC
 // clipped; frequency, period, duty and edges stand through a clip, as the device marks them.
 export type MeasStat = { run: RunStats; skipped: number };
-const CLIP_SAFE: ReadonlySet<MeasKey> = new Set(['freq', 'period', 'duty', 'edges']);
+const CLIP_SAFE: ReadonlySet<keyof Meas> = new Set(['freq', 'period', 'duty', 'edges']);
 
-export function addMeas(stats: Map<string, MeasStat>, ch: 0 | 1 | 2, m: Meas) {
+export function addMeas(stats: Map<string, MeasStat>, ch: number, m: Meas) {
   for (const k of MEAS_KEYS) {
     const id = `${ch}:${k}`, s = stats.get(id) ?? { run: emptyRun(), skipped: 0 }, v = m[k];
     const ok = Number.isFinite(v) && (!m.clipped || CLIP_SAFE.has(k));
@@ -122,6 +122,28 @@ export function phaseDelay(a: Frame, b: Frame) {
   return { delay, phase: wrap180((-delay / T) * 360) };
 }
 
+// Top and base: the most common level of the upper and lower half (a histogram in ADC steps, scale.yinc, else 256
+// bins over the span), then the mean of the samples within two steps of it, so a code's noise averages out. A pulse
+// reads its flat tops, not its overshoot; a sine or triangle, near its peaks (where it spends the most time).
+function topBase(v: Float32Array, mn: number, mx: number, yinc: number) {
+  const span = mx - mn;
+  if (!(span > 0)) return { top: mx, base: mn };
+  const w = yinc > 0 ? Math.max(yinc, span / 4096) : span / 256, nb = Math.floor(span / w) + 1, hist = new Uint32Array(nb);
+  for (const x of v) hist[Math.floor((x - mn) / w)]++;
+  const half = Math.floor(nb / 2), peak = (from: number, to: number) => {
+    let best = from;
+    for (let b = from; b < to; b++) if (hist[b] > hist[best]) best = b;
+    return best;
+  };
+  const near = (bin: number) => {
+    const lo = mn + (bin - 2) * w, hi = mn + (bin + 3) * w;
+    let sum = 0, k = 0;
+    for (const x of v) if (x >= lo && x < hi) { sum += x; k++; }
+    return sum / k;
+  };
+  return { top: near(peak(half, nb)), base: near(peak(0, half)) };
+}
+
 export function measure(f: Frame): Meas {
   const v = f.volts, n = v.length, { mn, mx } = extent(v), span = mx - mn, mid = (mn + mx) / 2;
   let s = 0, s2 = 0;
@@ -138,9 +160,9 @@ export function measure(f: Frame): Meas {
     duty = (100 * high) / (b - a);
   }
   const widths = frameWidths(f, mn, mx);
-  const mean = s / n, rms = Math.sqrt(s2 / n);
+  const mean = s / n, rms = Math.sqrt(s2 / n), { top, base } = topBase(v, mn, mx, f.scale?.yinc ?? 0);
   return {
-    freq, period: 1 / freq, vpp: span, amp: NaN, top: NaN, base: NaN, max: mx, min: mn, mean, rms,
+    freq, period: 1 / freq, vpp: span, amp: top - base, top, base, max: mx, min: mn, mean, rms,
     acRms: Math.sqrt(Math.max(0, rms * rms - mean * mean)), duty, edges: rises.length, rise,
     pwid: widths.pos * f.xinc, nwid: widths.neg * f.xinc, pt: f.xinc, clipped: false, src: 'HOST', phase: NaN, delay: NaN,
   };

@@ -17,7 +17,9 @@ function read() {
   return {
     canvas: c('canvas'), plot: c('plot'), grid: c('grid'), axis: c('axis'), chartGrid: c('chart-grid'),
     muted: c('muted'), accent: c('accent'), amber: c('amber'), fft: c('fft'), math: c('math'), onChannel: c('on-channel'),
-    ch: [c('ch1'), c('ch2')],
+    ch: [c('ch1'), c('ch2'), c('ch3'), c('ch4')], // CH3, CH4: the VirtualBench's
+    dig: c('dig'), // the VirtualBench's logic lanes
+    fg: c('fg'), danger: c('danger'), // the VirtualBench's bus lanes: box text, errors
     trigAlpha: css.getPropertyValue('--trig-alpha').trim(),
   };
 }

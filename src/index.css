@@ -19,6 +19,9 @@
   --color-command: #3b82f6;
   --color-ch1: #facc15;
   --color-ch2: #22d3ee;
+  --color-ch3: #f472b6; /* VirtualBench CH3, CH4 */
+  --color-ch4: #a3e635;
+  --color-dig: #fb923c; /* VirtualBench logic lanes */
   --color-plot: #07090d;
   --color-grid: #465263;
   --color-axis: #5a6678;
@@ -56,6 +59,9 @@
   --color-command: #3fd8ff;
   --color-ch1: #ffe14d;
   --color-ch2: #3fd8ff;
+  --color-ch3: #ff7ad9; /* VirtualBench CH3, CH4 */
+  --color-ch4: #b4f04a;
+  --color-dig: #ff9f4a; /* VirtualBench logic lanes */
   --color-plot: #000000;
   --color-grid: #46464f;
   --color-axis: #62626c;
@@ -89,6 +95,9 @@
   --color-command: #1f5fd0;
   --color-ch1: #806000;
   --color-ch2: #006d86;
+  --color-ch3: #be185d; /* VirtualBench CH3, CH4 */
+  --color-ch4: #4d7c0f;
+  --color-dig: #b45309; /* VirtualBench logic lanes */
   --color-plot: #ffffff;
   --color-grid: #b4bfce;
   --color-axis: #8290a5;
@@ -122,6 +131,9 @@
   --color-command: #0b4f9c;
   --color-ch1: #6e5000;
   --color-ch2: #0b4f9c;
+  --color-ch3: #9d174d; /* VirtualBench CH3, CH4 */
+  --color-ch4: #3f6212;
+  --color-dig: #9a3412; /* VirtualBench logic lanes */
   --color-plot: #eef2e6;
   --color-grid: #a5af98;
   --color-axis: #747f68;

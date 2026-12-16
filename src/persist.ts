@@ -17,20 +17,20 @@ const GONE = 0.25;
 const FLOOR_ALPHA = 48;
 
 export type Persistence = {
-  grids: [Float32Array, Float32Array]; // row-major, row 0 at the top, as ImageData
-  max: [number, number]; // the highest weight in each grid
+  grids: Float32Array[]; // one a channel, row-major, row 0 at the top, as ImageData
+  max: number[]; // the highest weight in each grid
   records: number; // added since the last clear
   version: number; // moves on every add and clear
   pendingMs: number; // running time not faded yet: less than one fade step
 };
 
-export const newPersistence = (): Persistence =>
-  ({ grids: [new Float32Array(CELLS), new Float32Array(CELLS)], max: [0, 0], records: 0, version: 0, pendingMs: 0 });
+// n: the channels (the ZOYI's 2, the VirtualBench's up to 4).
+export const newPersistence = (n = 2): Persistence =>
+  ({ grids: Array.from({ length: n }, () => new Float32Array(CELLS)), max: Array<number>(n).fill(0), records: 0, version: 0, pendingMs: 0 });
 
 export function clearPersistence(p: Persistence) {
-  p.grids[0].fill(0);
-  p.grids[1].fill(0);
-  p.max = [0, 0];
+  for (const g of p.grids) g.fill(0);
+  p.max = p.max.map(() => 0);
   p.records = 0;
   p.pendingMs = 0;
   p.version++;
@@ -40,13 +40,23 @@ export function clearPersistence(p: Persistence) {
 // the previous record (the caller pauses it while stopped); `settingMs`: the persistence, Infinity for Infinite.
 export function addRecord(p: Persistence, frames: Frame[], s: State['scope'], interp: Interp, dtMs: number, settingMs: number) {
   if (!frames.length) return;
-  const { t0, span } = timeWindow(s, frames[0], null);
+  const traces = frames.map((f) => ({ k: f.ch, f, vd: vdiv(s.ch[f.ch]), offsetDiv: s.ch[f.ch].offsetDiv }));
+  addTraces(p, traces, timeWindow(s, frames[0], null), interp, dtMs, settingMs);
+}
+
+// One record's trace: its grid k (its channel), its frame, and its place on screen (V/div, position in divisions).
+type PersistTrace = { k: number; f: Frame; vd: number; offsetDiv: number };
+
+// addRecord for any scope: the traces over the screen's window `win`. joinSparse: join samples wider apart than a
+// column even in a frame without a record window (joins' `ref`: the VirtualBench's frames).
+export function addTraces(p: Persistence, traces: PersistTrace[], win: { t0: number; span: number }, interp: Interp, dtMs: number, settingMs: number, joinSparse = false) {
+  if (!traces.length) return;
   const factor = 0.5 ** (fadedMs(p, dtMs, settingMs) / (settingMs / 2));
-  for (const f of frames) {
-    const c = f.ch, grid = p.grids[c];
-    if (factor < 1) p.max[c] = fade(grid, factor);
-    traceSpans(f, t0, span, s.ch[c], interp);
-    p.max[c] = Math.max(p.max[c], splat(grid));
+  for (const { k, f, vd, offsetDiv } of traces) {
+    const grid = p.grids[k];
+    if (factor < 1) p.max[k] = fade(grid, factor);
+    traceSpans(f, win.t0, win.span, vd, offsetDiv, interp, joinSparse);
+    p.max[k] = Math.max(p.max[k], splat(grid));
   }
   p.records++;
   p.version++;
@@ -79,12 +89,12 @@ function fade(grid: Float32Array, factor: number) {
 // The rows (fractional, unclipped) each column's trace covers in this record: one span a column, as the meter.
 const colTop = new Float32Array(PERSIST_COLS), colBottom = new Float32Array(PERSIST_COLS);
 
-function traceSpans(f: Frame, t0: number, span: number, ch: State['scope']['ch'][number], interp: Interp) {
+function traceSpans(f: Frame, t0: number, span: number, vd: number, offsetDiv: number, interp: Interp, joinSparse: boolean) {
   colTop.fill(Infinity);
   colBottom.fill(-Infinity);
-  const vd = vdiv(ch), offs = ch.offsetDiv * vd, perDiv = PERSIST_ROWS / 8;
+  const offs = offsetDiv * vd, perDiv = PERSIST_ROWS / 8;
   const row = (v: number) => PERSIST_ROWS / 2 - ((v + offs) / vd) * perDiv;
-  if (!joins(f, span, PERSIST_COLS)) {
+  if (!joins(f, span, PERSIST_COLS, joinSparse)) {
     eachColumn(f, PERSIST_COLS, t0, span, (x, mn, mx) => cover(x, row(mx), row(mn)));
     return;
   }

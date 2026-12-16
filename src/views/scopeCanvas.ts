@@ -9,13 +9,8 @@ import { fitCanvas, strokeGrid } from '../ui';
 import { drawXy, type XyView } from './ScopeXy';
 import { clamp } from '../format';
 import { t } from '../i18n';
+import { hasT, hasV, type Cur } from './cursors';
 
-
-// Cursor lines: time a/b and level ya/yb, normalized to the plot (0 = left / top).
-export type CurLine = 'a' | 'b' | 'ya' | 'yb';
-export type Cur = Record<CurLine, number> & { drag: CurLine | null };
-export const hasT = (m: CursorMode) => m === 'T' || m === 'TV';
-export const hasV = (m: CursorMode) => m === 'V' || m === 'TV';
 
 // The MATH trace to draw (only while shown: mathShown) on its own scale and position.
 type MathTrace = { frame: Frame | null } & State['math'];
@@ -32,7 +27,7 @@ export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], r
     return;
   }
 
-  if (persist) drawPersistence(g, W, H, s, persist);
+  if (persist) drawPersistence(g, W, H, s.ch.map((c) => c.on), persist);
   drawTraces(g, W, H, s, frames, refs, math, zoom, interp, samples, dpr, hist);
   drawMarkers(g, W, H, s, trigX(s, frames[0], zoom), dpr);
   if (math) marker(g, 0, clampY(yAt(H, math.scale, math.offsetDiv)(0), H), colors().math, 'M', 'right', dpr);
@@ -43,24 +38,27 @@ export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], r
 // Each channel's persistence grid, colourized into its own small canvas only when the grid or the theme moved, then
 // stretched over the plot (smoothed: 256 rows ≈ the ADC's levels on screen, finer would only stripe).
 type Layer = { canvas: HTMLCanvasElement; img: ImageData; px: Uint32Array; key: string };
-const layers: (Layer | null)[] = [null, null];
+const layers = new WeakMap<Persistence, Layer[]>(); // per image: the ZOYI's and the VirtualBench's have their own
 
-function layer(c: 0 | 1) {
-  if (layers[c]) return layers[c];
+function layer(p: Persistence, c: number) {
+  const ls = layers.get(p) ?? [];
+  layers.set(p, ls);
+  if (ls[c]) return ls[c];
   const canvas = document.createElement('canvas');
   canvas.width = PERSIST_COLS;
   canvas.height = PERSIST_ROWS;
   const img = new ImageData(PERSIST_COLS, PERSIST_ROWS);
-  return (layers[c] = { canvas, img, px: new Uint32Array(img.data.buffer), key: '' });
+  return (ls[c] = { canvas, img, px: new Uint32Array(img.data.buffer), key: '' });
 }
 
 // '#rrggbb' → 0xBBGGRR, ImageData's byte order read as a little-endian word.
 const rgbWord = (hex: string) => { const n = parseInt(hex.slice(1, 7), 16); return ((n & 0xff) << 16) | (n & 0xff00) | (n >> 16); };
 
-function drawPersistence(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], p: Persistence) {
-  for (const c of [0, 1] as const) {
-    if (!s.ch[c].on || !p.max[c]) continue;
-    const l = layer(c), color = colors().ch[c], key = `${p.version} ${color}`;
+// shown: the channels on (their grids drawn, in their colours).
+export function drawPersistence(g: CanvasRenderingContext2D, W: number, H: number, shown: readonly boolean[], p: Persistence) {
+  for (const [c, on] of shown.entries()) {
+    if (!on || !p.max[c]) continue;
+    const l = layer(p, c), color = colors().ch[c], key = `${p.version} ${color}`;
     if (l.key !== key) {
       colourize(p.grids[c], p.max[c], rgbWord(color), l.px);
       l.canvas.getContext('2d')!.putImageData(l.img, 0, 0);
@@ -90,11 +88,11 @@ function heldGaps(g: CanvasRenderingContext2D, W: number, H: number, f0: Frame, 
   if (gaps) recordGaps(g, W, H, gaps, dpr);
 }
 
-function waiting(g: CanvasRenderingContext2D, W: number, H: number, dpr: number) {
+export function waiting(g: CanvasRenderingContext2D, W: number, H: number, dpr: number, text = t('Waiting for a frame…')) {
   g.fillStyle = colors().muted;
   g.font = `${13 * dpr}px "Geist Variable", sans-serif`;
   g.textAlign = 'center';
-  g.fillText(t('Waiting for a frame…'), W / 2, H / 2 - 12 * dpr);
+  g.fillText(text, W / 2, H / 2 - 12 * dpr);
   g.textAlign = 'start';
 }
 
@@ -134,7 +132,8 @@ function recordGaps(g: CanvasRenderingContext2D, W: number, H: number, w: Record
   }
 }
 
-function drawGrid(g: CanvasRenderingContext2D, W: number, H: number, dpr: number) {
+// Also the VirtualBench scope's (src/vb/views/vbCanvas.ts).
+export function drawGrid(g: CanvasRenderingContext2D, W: number, H: number, dpr: number) {
   const dx = W / 10, dy = H / 8;
   g.beginPath();
   for (let i = 1; i < 10; i++) { g.moveTo(i * dx, 0); g.lineTo(i * dx, H); }
@@ -162,7 +161,7 @@ const yOf = (H: number, ch: Channel) => yAt(H, vdiv(ch), ch.offsetDiv);
 // pixel column (frame.ts joins). 'ref': a reference waveform, dimmed and dashed so it reads apart from the live trace of
 // the same colour.
 // 'old': a history frame, the live look but joined like a reference (it keeps its points, as a ref does).
-function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, Y: (v: number) => number, color: string, style: 'live' | 'ref' | 'old', t0: number, span: number, interp: Interp, dpr: number) {
+export function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, Y: (v: number) => number, color: string, style: 'live' | 'ref' | 'old', t0: number, span: number, interp: Interp, dpr: number) {
   const ref = style === 'ref';
   g.strokeStyle = ref ? color + '73' : color; // 45 %: dimmer than the live trace (owner bench 0.38.0)
   g.lineWidth = (ref ? 1 : 1.3) * dpr;
@@ -208,21 +207,32 @@ function drawMarkers(g: CanvasRenderingContext2D, W: number, H: number, s: State
   g.fill();
 }
 
-function drawCursors(g: CanvasRenderingContext2D, W: number, H: number, cur: Cur, mode: CursorMode, dpr: number) {
-  g.strokeStyle = g.fillStyle = colors().accent;
-  g.lineWidth = 1.5 * dpr;
-  g.font = `${11 * dpr}px "Geist Mono Variable", monospace`;
-  g.setLineDash([5 * dpr, 4 * dpr]);
-  if (hasT(mode)) for (const p of [cur.a, cur.b]) line(g, p * W, 0, p * W, H);
-  if (hasV(mode)) for (const p of [cur.ya, cur.yb]) line(g, 0, p * H, W, p * H);
-  g.setLineDash([]);
-  if (hasT(mode)) { g.fillText('A', cur.a * W + 4 * dpr, 30 * dpr); g.fillText('B', cur.b * W + 4 * dpr, 30 * dpr); }
-  if (hasV(mode)) { g.fillText('a', 22 * dpr, cur.ya * H - 4 * dpr); g.fillText('b', 22 * dpr, cur.yb * H - 4 * dpr); }
+export const clampY = (y: number, H: number) => clamp(y, -2, H + 2);
+
+// The VirtualBench's and Tektronix scope's marks: each channel's 0 V tag on the left (Y: volts → canvas y), the
+// trigger level on its source (`level`, null elsewhere: a dashed line tagged T), the trigger point's triangle on top
+// when trigX (canvas x) is on screen.
+export function channelMarks(g: CanvasRenderingContext2D, W: number, H: number, chans: { i: number; Y: (v: number) => number; level: number | null }[], trigX: number, dpr: number) {
+  const c = colors();
+  for (const { i, Y, level } of chans) {
+    marker(g, 0, clampY(Y(0), H), c.ch[i], String(i + 1), 'right', dpr);
+    if (level === null) continue;
+    const y = clampY(Y(level), H);
+    g.strokeStyle = c.ch[i] + c.trigAlpha;
+    g.setLineDash([6 * dpr, 6 * dpr]);
+    g.lineWidth = 1;
+    line(g, 0, y, W, y);
+    g.setLineDash([]);
+    marker(g, W, y, c.ch[i], 'T', 'left', dpr);
+  }
+  if (trigX < 0 || trigX > W) return;
+  g.fillStyle = c.amber;
+  g.beginPath();
+  g.moveTo(trigX - 6 * dpr, 0); g.lineTo(trigX + 6 * dpr, 0); g.lineTo(trigX, 8 * dpr);
+  g.fill();
 }
 
-const clampY = (y: number, H: number) => clamp(y, -2, H + 2);
-
-function marker(g: CanvasRenderingContext2D, x: number, y: number, color: string, text: string, dir: 'left' | 'right', dpr: number) {
+export function marker(g: CanvasRenderingContext2D, x: number, y: number, color: string, text: string, dir: 'left' | 'right', dpr: number) {
   const w = 16 * dpr, h = 14 * dpr;
   const x0 = dir === 'right' ? x : x - w;
   g.fillStyle = color;
@@ -237,4 +247,42 @@ function marker(g: CanvasRenderingContext2D, x: number, y: number, color: string
 
 function line(g: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number) {
   g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+}
+
+// The A/B cursors' lines (views/cursors.ts) and their letters.
+// labels: false draws the lines alone (the VirtualBench's logic lanes).
+export function drawCursors(g: CanvasRenderingContext2D, W: number, H: number, cur: Cur, mode: CursorMode, dpr: number, labels = true) {
+  g.strokeStyle = g.fillStyle = colors().accent;
+  g.lineWidth = 1.5 * dpr;
+  g.font = `${11 * dpr}px "Geist Mono Variable", monospace`;
+  g.setLineDash([5 * dpr, 4 * dpr]);
+  if (hasT(mode)) for (const p of [cur.a, cur.b]) line(g, p * W, 0, p * W, H);
+  if (hasV(mode)) for (const p of [cur.ya, cur.yb]) line(g, 0, p * H, W, p * H);
+  g.setLineDash([]);
+  if (!labels) return;
+  if (hasT(mode)) { g.fillText('A', cur.a * W + 4 * dpr, 30 * dpr); g.fillText('B', cur.b * W + 4 * dpr, 30 * dpr); }
+  if (hasV(mode)) { g.fillText('a', 22 * dpr, cur.ya * H - 4 * dpr); g.fillText('b', 22 * dpr, cur.yb * H - 4 * dpr); }
+}
+
+// An overview bar's columns (the VirtualBench's deep memory, the Tektronix zoom): each one's minimum to maximum at x(j),
+// `w` wide, through Y (volts → bar y); a NaN column (no points) is left empty.
+export function barSpans(g: CanvasRenderingContext2D, H: number, lo: ArrayLike<number>, hi: ArrayLike<number>, x: (j: number) => number, w: number, Y: (v: number) => number, dpr: number) {
+  for (let j = 0; j < lo.length; j++) {
+    if (Number.isNaN(lo[j])) continue;
+    const top = Math.max(0, Y(hi[j])), bottom = Math.min(H, Y(lo[j]));
+    if (bottom >= 0 && top <= H) g.fillRect(x(j), top, w, Math.max(dpr, bottom - top));
+  }
+}
+
+// An overview bar's trigger (at x0) and the plot's window (a to b) lit, the rest dimmed.
+export function barWindow(g: CanvasRenderingContext2D, W: number, H: number, x0: number, a: number, b: number, dpr: number) {
+  const col = colors();
+  g.fillStyle = col.accent;
+  g.fillRect(Math.round(x0) - dpr / 2, 0, dpr, H);
+  g.fillStyle = `${col.plot}b0`;
+  g.fillRect(0, 0, a, H);
+  g.fillRect(b, 0, W - b, H);
+  g.strokeStyle = col.accent;
+  g.lineWidth = dpr;
+  g.strokeRect(a + dpr / 2, dpr / 2, Math.max(dpr, b - a - dpr), H - dpr);
 }

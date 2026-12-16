@@ -88,13 +88,8 @@ export async function stopLoop(): Promise<number> {
   return id;
 }
 
-export function download(name: string, blob: Blob) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-}
+export { download } from '../download';
+import { download } from '../download';
 
 // Every CSV export: `<stem>-<ms since 1970>.csv`.
 export const downloadCsv = (stem: string, parts: BlobPart[]) => download(`${stem}-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));

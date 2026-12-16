@@ -1,0 +1,376 @@
+// Tektronix MDO3000 / MDO4000 / MSO-DPO4000 scopes: the SCPI response format, the waveform preamble and data, the
+// panel's settings and the values the scope accepts. Pure, no device access (src/tek/io talks to the scope).
+// Programmer manual: "MDO4000/B, MSO/DPO4000B and MDO3000 Series Oscilloscopes Programmer Manual" (Rev A).
+import type { Frame } from '../frame';
+import { logicRuns, type Logic } from '../lanes';
+
+// ---------------------------------------------------------------- SCPI responses (IEEE 488.2)
+// Several queries in one write come back as one message: their answers joined by ';', ended by '\n'. An answer is
+// text, a quoted string (may hold ';' or '\n'), or a binary block '#N<N digits: length><bytes>' (may hold anything).
+const SEMI = 0x3b, NL = 0x0a, QUOTE = 0x22, HASH = 0x23;
+
+// The first message's length in `b` with its '\n', or -1 while incomplete: Inbox's cut (src/inbox.ts).
+export function scpiCut(b: Uint8Array) {
+  let i = 0, unitStart = true;
+  while (i < b.length) {
+    const c = b[i];
+    if (unitStart && c === HASH) {
+      const end = blockEnd(b, i);
+      if (end < 0) return -1;
+      i = end;
+      unitStart = false;
+      continue;
+    }
+    if (c === QUOTE) {
+      const close = b.indexOf(QUOTE, i + 1);
+      if (close < 0) return -1;
+      i = close + 1;
+      unitStart = false;
+      continue;
+    }
+    if (c === NL) return i + 1;
+    unitStart = c === SEMI;
+    i++;
+  }
+  return -1;
+}
+
+// Where the block starting at b[at] ('#') ends, or -1 while incomplete. '#0' (indefinite length) runs to the '\n'
+// ending the message: the scope does not send it.
+function blockEnd(b: Uint8Array, at: number) {
+  if (at + 2 > b.length) return -1;
+  const n = parseInt(String.fromCharCode(b[at + 1]), 16);
+  if (!(n > 0)) throw new Error('indefinite-length SCPI block');
+  if (at + 2 + n > b.length) return -1;
+  const size = +String.fromCharCode(...b.subarray(at + 2, at + 2 + n));
+  const end = at + 2 + n + size;
+  return end > b.length ? -1 : end;
+}
+
+// A message's answers: text (quotes kept, as sent) or a block's bytes. Without '\n'.
+export function units(msg: Uint8Array): (string | Uint8Array)[] {
+  const out: (string | Uint8Array)[] = [];
+  const dec = new TextDecoder();
+  for (let start = 0; start < msg.length;) {
+    const end = unitEnd(msg, start);
+    out.push(msg[start] === HASH ? blockData(msg, start) : dec.decode(msg.subarray(start, end)).trim());
+    if (msg[end] !== SEMI) break; // '\n' or the end
+    start = end + 1;
+  }
+  return out;
+}
+// Where the unit starting at `at` ends: its ';' or '\n', or the message's end.
+function unitEnd(msg: Uint8Array, at: number) {
+  if (msg[at] === HASH) return blockEnd(msg, at);
+  for (let i = at; i < msg.length; i++) {
+    if (msg[i] === QUOTE) i = msg.indexOf(QUOTE, i + 1) < 0 ? msg.length : msg.indexOf(QUOTE, i + 1);
+    else if (msg[i] === SEMI || msg[i] === NL) return i;
+  }
+  return msg.length;
+}
+function blockData(msg: Uint8Array, at: number) {
+  const n = parseInt(String.fromCharCode(msg[at + 1]), 16);
+  return msg.subarray(at + 2 + n, blockEnd(msg, at));
+}
+
+const unquote = (s: string) => (s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s);
+
+// ---------------------------------------------------------------- waveforms
+// WFMOutpre? answers, in order (manual, WFMOutpre?): BYT_Nr BIT_Nr ENCdg BN_Fmt BYT_Or WFId NR_Pt PT_Fmt PT_ORder
+// XUNit XINcr XZEro PT_Off YUNit YMUlt YOFf YZEro DOMain WFMTYPe CENTERFREQuency SPAN REFLEVel. With VERBose on
+// (the scope's power-on default; another program may turn it off) words come long: BINARY, LINEAR, TIME.
+export type Preamble = {
+  bytes: number; signed: boolean; msbFirst: boolean; id: string; points: number;
+  xincr: number; xzero: number; ptOff: number; yunit: string; ymult: number; yoff: number; yzero: number;
+};
+
+export function preamble(u: readonly (string | Uint8Array)[]): Preamble {
+  const s = (k: number) => String(u[k] ?? '');
+  if (u.length < 17 || !s(2).startsWith('BIN')) throw new Error(`unexpected waveform preamble: ${u.slice(0, 6).join(';')}`);
+  return {
+    bytes: +s(0), signed: s(3) === 'RI', msbFirst: s(4) === 'MSB', id: unquote(s(5)), points: +s(6),
+    xincr: +s(10), xzero: +s(11), ptOff: +s(12), yunit: unquote(s(13)), ymult: +s(14), yoff: +s(15), yzero: +s(16),
+  };
+}
+
+// The settings a waveform was taken with, from its WFId ("Ch1, DC coupling, 1.000V/div, 400.0us/div, 1000000 points,
+// Sample mode"): null for one that does not say. The scope answers a changed setting at once, but its waveform and
+// preamble stay the last capture's until the next one: a preamble is only kept for the settings it names.
+const PREFIX: Record<string, number> = { p: 1e-12, n: 1e-9, u: 1e-6, µ: 1e-6, m: 1e-3, '': 1, k: 1e3 };
+const val = (m: RegExpExecArray) => +(+m[1] * PREFIX[m[2]]).toPrecision(6);
+const S_DIV = /([\d.]+)\s*([pnuµmk]?)s\/div/;
+export function takenWith(id: string) {
+  const v = /([\d.]+)\s*([pnuµmk]?)V\/div/.exec(id), s = S_DIV.exec(id), n = /(\d+) points/.exec(id);
+  if (!v || !s || !n) return null;
+  return { vdiv: val(v), tdiv: val(s), points: +n[1] };
+}
+const same = (a: number, b: number) => Math.abs(a - b) <= 2e-3 * Math.abs(b);
+// The settings a capture's scaling depends on: its channel's V/div, position (div) and offset (V); the timebase, the
+// record length and where the record lies (delay, or the trigger position %: recordStart).
+export type TakenAt = { vdiv: number; pos: number; offset: number; tdiv: number; recLen: number; delayOn: boolean; delay: number; hpos: number };
+// Whether a preamble is of a capture at these settings. The WFId names V/div, s/div and length; position, offset and
+// the screen's start are in YOFF (+position × codes a division: live, 2 div → 50 at 1 byte), YZERO and XZERO. A
+// preamble that only matched the WFId was kept after a position or offset change: the scope's first answer is the
+// last capture's, and every capture after it was drawn moved by the change (live: +0.4 V at 0.2 V/div for 2 div).
+export function preambleFits(p: Preamble, now: TakenAt) {
+  const w = takenWith(p.id);
+  return !!w && same(w.vdiv, now.vdiv) && same(w.tdiv, now.tdiv) && w.points === now.recLen
+    && Math.abs((p.yoff * p.ymult) / now.vdiv - now.pos) < 0.01
+    && Math.abs(p.yzero - now.offset) <= 1e-3 * now.vdiv
+    && startFits(p, now, 1e-3);
+}
+// The record's start (XZERO) where the settings put it, within `tol` of the screen or 1.5 samples.
+const startFits = (p: Preamble, now: TakenAt, tol: number) =>
+  Math.abs(p.xzero - p.ptOff * p.xincr - recordStart(now, p.points * p.xincr)) <= Math.max(tol * DIVS_X * now.tdiv, 1.5 * p.xincr);
+
+// Where a record of `span` seconds starts, trigger-relative: centred on the delay, or with the trigger at the position
+// %. The record is the screen's 10 divisions unless the sample rate is at its limit (5 GS/s on the MDO3104): then it is
+// longer, the same way about the trigger (live: 1 M points at 4 µs/div are 200 µs, five screens, from −100 µs).
+const recordStart = (h: { delayOn: boolean; delay: number; hpos: number }, span: number) => (h.delayOn ? h.delay - span / 2 : -(h.hpos / 100) * span);
+
+// A channel's CURVe? block as a Frame: volts = (code − YOFF)·YMULT + YZERO, the first sample at XZERO (trigger-relative:
+// the trigger is at time 0). A sample at the ADC's end code is clipped (1-byte data: −128 or 127).
+export function curveFrame(data: Uint8Array, p: Preamble, seq: number): Frame {
+  const n = Math.floor(data.length / p.bytes);
+  const volts = new Float32Array(n);
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const lo = p.signed ? -(2 ** (8 * p.bytes - 1)) : 0, hi = p.signed ? 2 ** (8 * p.bytes - 1) - 1 : 2 ** (8 * p.bytes) - 1;
+  let clipped = false;
+  for (let i = 0; i < n; i++) {
+    const c = p.bytes === 1 ? (p.signed ? view.getInt8(i) : view.getUint8(i)) : p.signed ? view.getInt16(2 * i, !p.msbFirst) : view.getUint16(2 * i, !p.msbFirst);
+    if (c <= lo || c >= hi) clipped = true;
+    volts[i] = (c - p.yoff) * p.ymult + p.yzero;
+  }
+  return { ch: 0, seq, xinc: p.xincr, xorig: p.xzero - p.ptOff * p.xincr, volts, clipped, scale: { yinc: p.ymult, zero: 0, yref: 0 } };
+}
+
+// ---------------------------------------------------------------- digital lines
+// D0–D15 (MSO / MDO4000, MDO3000 with option MDO3MSO; CONFIGuration:DIGITAl:NUMCHANnels? says how many), read all
+// together as the digital collection: DATa:SOUrce DIGital, DATa:WIDth 4, a 32-bit word a sample, bit k = Dk (16–19:
+// CH1–CH4 as logic, not used here). On the MDO3104 (fw 1.30) a line alone costs as much as the collection: ~82 ms
+// stopped, ~500 ms running (the scope works the lines out of each acquisition; a channel's CURVe? then takes 180–200
+// ms too), whatever part is read. WFMOutpre? of it ~180 ms. Its WFId names no V/div ("Digital, unknown coupling,
+// 2.000ms/div, 100000 points, Digital mode"). The MDO3000 has two thresholds, D0–D7's and D8–D15's, −15 to 25 V; a
+// line's edge trigger level is its group's threshold (live: TRIGger:A:LEVel:D2 1.2 moved D0:THReshold to 1.2).
+export const DIG_LINES = 16;
+export const DIG_SRC = 4; // the trigger source: a line k as DIG_SRC + k (0–3: the channels)
+export const THRESHOLD = { min: -15, max: 25 } as const;
+export type TekDig = { on: boolean[]; thr: [number, number] }; // thr: D0–D7's, D8–D15's
+export const thrGroup = (k: number) => (k < 8 ? 0 : 1);
+export const digLabel = (k: number) => `D${k}`;
+export const DIG_QUERY = [...Array.from({ length: DIG_LINES }, (_, k) => `SELect:D${k}?`), 'D0:THReshold?', 'D8:THReshold?'].join(';:');
+export function digOf(u: readonly (string | Uint8Array)[]): TekDig {
+  const s = (k: number) => String(u[k] ?? '');
+  return { on: Array.from({ length: DIG_LINES }, (_, k) => s(k) === '1'), thr: [+s(DIG_LINES), +s(DIG_LINES + 1)] };
+}
+
+// Whether the collection's preamble is of a capture at these settings: its s/div and the record's start (the lines'
+// record is the channels' here, 100 k at 2 ms/div live; its XZERO was 16 µs off the screen's start: 0.08 %).
+export function digFits(p: Preamble, now: TakenAt) {
+  const s = S_DIV.exec(p.id);
+  return !!s && same(val(s), now.tdiv) && startFits(p, now, 2e-3);
+}
+
+// The collection's CURVe? block as entries of the `lines` (lanes.ts); `first`: the block's first point, 0-based in
+// the record (a part read keeps the whole record's XZERO in its preamble).
+export function digLogic(data: Uint8Array, p: Preamble, lines: number[], first = 0): Logic {
+  const n = Math.floor(data.length / 4), words = new Uint32Array(n);
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  for (let i = 0; i < n; i++) words[i] = view.getUint32(4 * i, !p.msbFirst);
+  return logicRuns(words, lines, p.xzero + (first - p.ptOff) * p.xincr, p.xincr);
+}
+
+// ---------------------------------------------------------------- the panel's settings
+export type TekVia = 'net' | 'usb'; // the socket server through the bridge, or USBTMC
+export const DIVS_X = 10, DIVS_Y = 8; // the scope's graticule (and the panel's grid)
+export const MATH_KEY = 4; // MATH's readouts and statistics: after CH1–CH4's (io scopeData.meas)
+export type TekCoupling = 'DC' | 'AC' | 'DCREJ';
+export type TekChannel = {
+  on: boolean;
+  scale: number; // V/div at the probe tip (the probe's gain applied)
+  pos: number; // divisions, the trace's 0 V (with offset) above the centre: CH<x>:POSition
+  offset: number; // volts subtracted before the scale: CH<x>:OFFSet
+  coupling: TekCoupling;
+  bw: number; // Hz; the scope's full bandwidth when unlimited
+  term: number; // Ω: 50 or 1e6
+  probeGain: number; // read only: 0.1 for a 10X probe
+};
+export type TekSlope = 'RIS' | 'FALL' | 'EITH';
+type TekRunMode = 'RUN' | 'STOP' | 'SINGLE';
+export type TekScope = {
+  ch: TekChannel[];
+  tdiv: number; // s/div
+  delayOn: boolean; // delay mode: the screen centre is `delay` seconds after the trigger; off: `pos` % before it
+  delay: number;
+  pos: number;
+  recLen: number;
+  trig: { src: number; slope: TekSlope; level: number; mode: 'AUTO' | 'NORM' }; // src: channel index, or DIG_SRC + line
+  run: TekRunMode;
+  dig: TekDig;
+  acqMode: 'SAM' | 'PEAK' | 'HIR' | 'AVE' | 'ENV';
+  zoom: TekZoom;
+};
+// The scope's own zoom (ZOOm:MODe, ZOOm:ZOOM1:SCAle / POSition): its window's s/div, and its centre in % of the record
+// (0: the record's first point, 100: its last; ZOOm:ZOOM1:TRIGPOS? gives that time). The scope's upper window then
+// shows the whole record at a tenth of it a division, its lower one the zoom; HORizontal:SCAle stays.
+type TekZoom = { on: boolean; scale: number; pos: number };
+export const RECORD_LENGTHS = [1000, 10_000, 100_000, 1_000_000, 5_000_000, 10_000_000];
+// Timebase: 1-2-4 a decade, as the front panel's knob steps (400 µs/div, not 500).
+export const TDIVS = [-9, -8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3].flatMap((e) => [1, 2, 4].map((m) => +(m * 10 ** e).toPrecision(1))).filter((x) => x <= 1000);
+// V/div at the probe tip: 1-2-5 from 1 mV to 10 V at the BNC (1 MΩ), times the probe's attenuation.
+export const vdivs = (probeGain: number) => [-3, -2, -1, 0, 1].flatMap((e) => [1, 2, 5].map((m) => +(m * 10 ** e).toPrecision(1))).filter((x) => x <= 10).map((x) => +(x / probeGain).toPrecision(3));
+const BANDWIDTHS = [20e6, 250e6]; // limits; the channel's full bandwidth besides
+// The choices for a scope of `full` Hz (CONFIGuration:ANALOg:BANDWidth?): the limits below it, then Full. Taken from
+// the channel's own setting, a 20 MHz limit made 250 MHz "Full" and the scope's real full bandwidth went missing.
+export const bandwidths = (full: number) => [...BANDWIDTHS.filter((b) => b < full * 0.999), full];
+
+// The step before or after `v` in `list` (sorted): the scope rounds a typed value, the panel steps through these.
+export function stepIn(list: readonly number[], v: number, dir: 1 | -1) {
+  if (dir > 0) return list.find((x) => x > v * (1 + 1e-9)) ?? list[list.length - 1];
+  return list.findLast((x) => x < v * (1 - 1e-9)) ?? list[0];
+}
+
+// ---------------------------------------------------------------- settings ⇄ SCPI
+// One message per group: the queries joined, the answers in the same order.
+export const chQuery = (k: number) => [`CH${k + 1}:SCAle?`, `:CH${k + 1}:POSition?`, `:CH${k + 1}:OFFSet?`, `:CH${k + 1}:COUPling?`, `:CH${k + 1}:BANdwidth?`, `:CH${k + 1}:TERmination?`, `:CH${k + 1}:PRObe:GAIN?`, `:SELect:CH${k + 1}?`].join(';');
+export function chOf(u: readonly (string | Uint8Array)[]): TekChannel {
+  const s = (k: number) => String(u[k] ?? '');
+  const coupling = s(3).startsWith('AC') ? 'AC' : s(3).startsWith('DCR') ? 'DCREJ' : 'DC';
+  return { scale: +s(0), pos: +s(1), offset: +s(2), coupling, bw: +s(4), term: +s(5), probeGain: +s(6) || 1, on: s(7) === '1' };
+}
+
+export const HORIZ_QUERY = 'HORizontal:SCAle?;:HORizontal:DELay:MODe?;:HORizontal:DELay:TIMe?;:HORizontal:POSition?;:HORizontal:RECOrdlength?';
+export function horizOf(u: readonly (string | Uint8Array)[]): Pick<TekScope, 'tdiv' | 'delayOn' | 'delay' | 'pos' | 'recLen'> {
+  const s = (k: number) => String(u[k] ?? '');
+  return { tdiv: +s(0), delayOn: s(1) === '1', delay: +s(2), pos: +s(3), recLen: +s(4) };
+}
+
+// ZOOm? answers mode; state; scale; position; factor (the state follows the mode on, not off: zoomCommands).
+export const ZOOM_QUERY = 'ZOOm?';
+export function zoomOf(u: readonly (string | Uint8Array)[]): TekZoom {
+  const s = (k: number) => String(u[k] ?? '');
+  return { on: s(0) === '1', scale: +s(2), pos: +s(3) };
+}
+
+// The edge trigger; its level is per source (TRIGger:A:LEVel:CH<x>), read for the source it names.
+export const TRIG_QUERY = 'TRIGger:A:EDGE:SOUrce?;:TRIGger:A:EDGE:SLOpe?;:TRIGger:A:MODe?';
+export const trigSrcOf = (s: string) => (/^CH[1-4]$/.test(s) ? +s[2] - 1 : /^D\d+$/.test(s) && +s.slice(1) < DIG_LINES ? DIG_SRC + +s.slice(1) : -1);
+export const isDigSrc = (src: number) => src >= DIG_SRC;
+export const ACQ_QUERY = 'ACQuire:STATE?;:ACQuire:STOPAfter?;:ACQuire:MODe?';
+export function acqOf(u: readonly (string | Uint8Array)[]): Pick<TekScope, 'run' | 'acqMode'> {
+  const s = (k: number) => String(u[k] ?? '');
+  const mode = (['SAM', 'PEAK', 'HIR', 'AVE', 'ENV'] as const).find((m) => s(2).startsWith(m)) ?? 'SAM';
+  return { run: s(0) === '1' ? (s(1).startsWith('SEQ') ? 'SINGLE' : 'RUN') : 'STOP', acqMode: mode };
+}
+
+// What changed between two settings, as commands (each answered by nothing; errors go to the event queue).
+// Each field that differs, as `header value` (value: the new one, through `text`).
+type Field<T> = [keyof T & string, string, ((v: never) => string)?];
+function changed<T>(a: T, b: T, fields: Field<T>[]) {
+  return fields.filter(([k]) => a[k as keyof T] !== b[k as keyof T]).map(([k, head, text]) => `${head} ${text ? text(b[k as keyof T] as never) : b[k as keyof T]}`);
+}
+const onOff = (v: boolean) => (v ? 'ON' : 'OFF');
+const chFields = (n: string): Field<TekChannel>[] => [
+  ['on', `SELect:${n}`, onOff], ['scale', `${n}:SCAle`], ['pos', `${n}:POSition`], ['offset', `${n}:OFFSet`],
+  ['coupling', `${n}:COUPling`], ['bw', `${n}:BANdwidth`], ['term', `${n}:TERmination`],
+];
+const SCOPE_FIELDS: Field<TekScope>[] = [
+  ['tdiv', 'HORizontal:SCAle'], ['delayOn', 'HORizontal:DELay:MODe', onOff], ['delay', 'HORizontal:DELay:TIMe'],
+  ['pos', 'HORizontal:POSition'], ['recLen', 'HORizontal:RECOrdlength'], ['acqMode', 'ACQuire:MODe'],
+];
+// The edge trigger: a new source sets its level too (each channel keeps its own; a line's is its group's threshold,
+// set as the threshold). A source the panel does not offer (src −1: AUX, AC line…) is left alone.
+function trigCommands(u: TekScope['trig'], t: TekScope['trig']) {
+  const out = changed(u, t, [['slope', 'TRIGger:A:EDGE:SLOpe'], ['mode', 'TRIGger:A:MODe']]);
+  if (t.src < 0) return out;
+  if (isDigSrc(t.src)) return t.src === u.src ? out : [`TRIGger:A:EDGE:SOUrce D${t.src - DIG_SRC}`, ...out];
+  if (t.src !== u.src) out.unshift(`TRIGger:A:EDGE:SOUrce CH${t.src + 1}`);
+  // From a line, the level held is its threshold: the channel keeps its own (read back after).
+  if (t.level !== u.level || (t.src !== u.src && !isDigSrc(u.src))) out.push(`TRIGger:A:LEVel:CH${t.src + 1} ${t.level}`);
+  return out;
+}
+
+// Zoom on: MODe ON (the window's STATE goes on with it); off: both off (MODe OFF alone leaves STATE on: SET? differs).
+// Live, turning it on also set REF1–4:HORizontal:SCAle to the main time/div.
+function zoomCommands(u: TekZoom, z: TekZoom) {
+  const out = changed(u, z, [['scale', 'ZOOm:ZOOM1:SCAle'], ['pos', 'ZOOm:ZOOM1:POSition', (p: number) => String(+p.toFixed(2))]]);
+  if (z.on === u.on) return out;
+  return z.on ? ['ZOOm:MODe ON', ...out] : [...out, 'ZOOm:MODe OFF', 'ZOOm:ZOOM1:STATE OFF'];
+}
+
+// The lines on or off, and each group's threshold (sent to its first line: the group follows).
+function digCommands(a: TekDig, b: TekDig) {
+  const out = b.on.flatMap((v, k) => (v !== a.on[k] ? [`SELect:D${k} ${onOff(v)}`] : []));
+  b.thr.forEach((v, i) => { if (v !== a.thr[i]) out.push(`D${8 * i}:THReshold ${v}`); });
+  return out;
+}
+
+export function settingCommands(a: TekScope, b: TekScope): string[] {
+  const chans = b.ch.flatMap((c, k) => (a.ch[k] ? changed(a.ch[k], c, chFields(`CH${k + 1}`)) : []));
+  return [...chans, ...digCommands(a.dig, b.dig), ...changed(a, b, SCOPE_FIELDS), ...trigCommands(a.trig, b.trig), ...(b.run !== a.run ? runCommands(b.run) : []), ...zoomCommands(a.zoom, b.zoom)];
+}
+
+const runCommands = (r: TekRunMode) =>
+  r === 'STOP' ? ['ACQuire:STATE STOP'] : r === 'SINGLE' ? ['ACQuire:STOPAfter SEQuence', 'ACQuire:STATE RUN'] : ['ACQuire:STOPAfter RUNSTop', 'ACQuire:STATE RUN'];
+
+// Where the screen's 10 divisions sit, trigger-relative (s): from the delay, or the pretrigger percentage.
+export function screenWindow(s: Pick<TekScope, 'tdiv' | 'delayOn' | 'delay' | 'pos'>) {
+  const span = DIVS_X * s.tdiv;
+  return { t0: s.delayOn ? s.delay - span / 2 : -(s.pos / 100) * span, span };
+}
+
+// The record's time span (trigger-relative): from its preamble once one is read (`rec`: XZERO, XINCR and the points),
+// else the model's (the screen's 10 divisions, placed as recordStart: right until the rate reaches its limit).
+export type TekRecord = { t0: number; span: number; xinc: number };
+export function recordWindow(s: Pick<TekScope, 'tdiv' | 'delayOn' | 'delay' | 'pos' | 'recLen'>, rec?: TekRecord | null): TekRecord {
+  if (rec) return rec;
+  const span = DIVS_X * s.tdiv;
+  return { t0: recordStart({ ...s, hpos: s.pos }, span), span, xinc: span / s.recLen };
+}
+
+// The time the plot shows: the zoom's window (10 divisions of its scale about its centre), else the screen's.
+export function viewWindow(s: TekScope, rec?: TekRecord | null) {
+  if (!s.zoom.on) return screenWindow(s);
+  const r = recordWindow(s, rec), span = DIVS_X * s.zoom.scale;
+  return { t0: r.t0 + (s.zoom.pos / 100) * r.span - span / 2, span };
+}
+
+// The zoom's s/div choices for a record: the timebase's 1-2-4 steps from 10 samples a division (or a 5000th of the
+// record's tenth, the scope's largest factor) to half the record's tenth (×2). Live, 10 k at 400 µs/div: 4 µs–200 µs;
+// 1 M at 4 µs/div (200 µs): 4 ns–10 µs. The scope rounds a value between them down.
+export function zoomScales(r: TekRecord) {
+  const lo = Math.max(10 * r.xinc, r.span / DIVS_X / 5000), hi = r.span / DIVS_X / 2;
+  return TDIVS.filter((x) => x >= lo * (1 - 1e-6) && x <= hi * (1 + 1e-6));
+}
+export const zoomFactor = (s: TekScope, r: TekRecord) => r.span / DIVS_X / s.zoom.scale;
+
+// The points (1-based, as DATa:STARt / STOP) to read for a zoom: its window and one more on each side (a drag shows
+// data before the next read; a part costs the scope's fixed ~55 ms whatever its size), within the record.
+export const zoomRange = (s: TekScope, r: TekRecord, recLen: number) => partRange(viewWindow(s, r), r, recLen);
+// The points of a record `r` of `recLen` covering the window `v` and one more on each side.
+export function partRange(v: { t0: number; span: number }, r: TekRecord, recLen: number) {
+  const a = Math.max(1, Math.floor((v.t0 - v.span - r.t0) / r.xinc) + 1), b = Math.min(recLen, Math.ceil((v.t0 + 2 * v.span - r.t0) / r.xinc) + 1);
+  return { start: Math.min(a, recLen), stop: Math.max(b, Math.min(a, recLen)) };
+}
+
+// The zoom's overview bar (views/tekThumb.ts): the scope sends no thinned record, so its columns are made here.
+// A frame's minimum and maximum in each of `n` columns across `r`; each column also takes its left neighbour's last
+// point, so a step between two columns shows as a line, not a gap. NaN: no point there.
+export function columns(f: Frame, r: TekRecord, n: number) {
+  const lo = new Float32Array(n).fill(Infinity), hi = new Float32Array(n).fill(-Infinity), last = new Float32Array(n).fill(NaN);
+  const k = n / r.span;
+  f.volts.forEach((x, i) => {
+    const j = Math.floor((f.xorig + i * f.xinc - r.t0) * k + 1e-9);
+    if (j < 0 || j >= n) return;
+    lo[j] = Math.min(lo[j], x);
+    hi[j] = Math.max(hi[j], x);
+    last[j] = x;
+  });
+  // Each column joined to the last point before it (an empty column after points: that point alone).
+  for (let j = 0, prev = NaN; j < n; j++) {
+    if (!Number.isNaN(prev)) { lo[j] = Math.min(lo[j], prev); hi[j] = Math.max(hi[j], prev); }
+    if (lo[j] === Infinity) lo[j] = hi[j] = NaN;
+    if (!Number.isNaN(last[j])) prev = last[j];
+  }
+  return { lo, hi };
+}

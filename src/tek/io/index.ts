@@ -1,0 +1,492 @@
+// The Tektronix scope's I/O: connect through the bridge, the settings both ways (edits out as commands, diffed; the
+// scope's values back, also after a change on its front panel), and the capture loop.
+// Measured on an MDO3104 over Ethernet (fw 1.30): CURVe? costs ~35 ms on the scope whatever the length (sometimes
+// ~180 ms), then ~6 MB/s; WFMOutpre? ~56 ms; a group of text settings ~8 ms. One channel per CURVe?.
+import { download } from '../../download';
+import { chMath, type Frame } from '../../frame';
+import { addMeas, measure, phaseDelay, type Meas, type MeasStat } from '../../meas';
+import { lanesCsv, type Logic } from '../../lanes';
+import { ACQ_QUERY, acqOf, chOf, chQuery, curveFrame, DIG_LINES, DIG_QUERY, DIG_SRC, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, isDigSrc, MATH_KEY, horizOf, partRange, preamble, preambleFits, settingCommands, thrGroup, TRIG_QUERY, trigSrcOf, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekRecord, type TekScope, type TekSlope } from '../model';
+import { TEK_INITIAL, useTek, type TekState } from '../store';
+import { NoAnswer, QUERY_MS, TekConn, wsLink } from './conn';
+import { pickUsb, usbLink } from './usbtmc';
+import { vxi11Link } from './vxi11';
+
+const get = useTek.getState;
+const set = (p: Partial<TekState>) => get().set(p);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+let errTimer: ReturnType<typeof setTimeout> | undefined;
+function fail(msg: string) {
+  console.warn('[tektronix]', msg);
+  set({ error: msg });
+  clearTimeout(errTimer);
+  errTimer = setTimeout(() => set({ error: null }), 8000);
+}
+
+// The scope's settings as last sent or read: edits are diffed against it, and a reading is dropped while the panel's
+// own edit is on its way (that edit's flush reads back after it).
+let conn: TekConn | null = null;
+let session = 0;
+let lastSent: TekScope | null = null;
+let applying = false;
+
+function remote(p: TekScope) {
+  if (lastSent && get().scope !== lastSent) return;
+  applying = true;
+  try {
+    // A change made on the scope (a probe's gain, a coupling…) may change the scaling: preambles are read again.
+    if (JSON.stringify(p) !== JSON.stringify(get().scope)) { set({ scope: p }); invalidate(); }
+    lastSent = get().scope;
+  } finally {
+    applying = false;
+  }
+}
+
+// Every setting in one message (~15 ms): the channels, timebase, edge trigger (with the level of every channel: it
+// is kept per source), acquisition, zoom and the digital lines (when the scope has them).
+async function readSettings(c: TekConn): Promise<TekScope> {
+  const n = get().info?.channels ?? 4, lines = (get().info?.lines ?? 0) > 0;
+  const chans = Array.from({ length: n }, (_, k) => chQuery(k));
+  const levels = Array.from({ length: n }, (_, k) => `TRIGger:A:LEVel:CH${k + 1}?`).join(';:');
+  const a = await c.query([...chans, HORIZ_QUERY, TRIG_QUERY, levels, ACQ_QUERY, ZOOM_QUERY, ...(lines ? [DIG_QUERY] : [])].join(';:'));
+  const at = (from: number, len: number) => a.slice(from, from + len);
+  const ch = chans.map((_, k) => chOf(at(8 * k, 8)));
+  const h = horizOf(at(8 * n, 5));
+  const [srcS, slopeS, modeS] = at(8 * n + 5, 3).map(String);
+  const src = trigSrcOf(srcS);
+  const slope: TekSlope = slopeS.startsWith('F') ? 'FALL' : slopeS.startsWith('E') ? 'EITH' : 'RIS';
+  const dig = lines ? digOf(at(8 * n + 16 + n, DIG_LINES + 2)) : get().scope.dig;
+  // A line's level: its group's threshold.
+  const level = isDigSrc(src) ? dig.thr[thrGroup(src - DIG_SRC)] : src >= 0 ? +String(a[8 * n + 8 + src]) : 0;
+  return { ch, ...h, trig: { src, slope, level, mode: modeS.startsWith('N') ? 'NORM' : 'AUTO' }, ...acqOf(at(8 * n + 8 + n, 3)), zoom: zoomOf(at(8 * n + 11 + n, 5)), dig };
+}
+
+// ---------------------------------------------------------------- edits → scope
+let flushTimer: ReturnType<typeof setTimeout> | undefined;
+let flushing: Promise<void> | null = null, again = false;
+let writes = 0; // the panel's setting writes, counted as queued (TekConn sends in call order)
+
+async function flushNow() {
+  const c = conn;
+  if (!c || get().link !== 'connected') return;
+  const cur = get().scope, prev = lastSent ?? cur;
+  lastSent = cur;
+  const cmds = settingCommands(prev, cur);
+  if (!cmds.length) return;
+  writes++;
+  await c.write(cmds);
+  if (cmds.every((x) => x.startsWith('ZOOm:'))) wake = true; // the zoom changes no waveform: its window is read again
+  else invalidate();
+  const errs = await c.errors();
+  if (errs.length) fail(errs.join('; '));
+  remote(await readSettings(c));
+}
+// One run at a time; edits made meanwhile go out together in one more run.
+function flush() {
+  if (flushing) { again = true; return; }
+  flushing = (async () => {
+    try {
+      do { again = false; await flushNow(); } while (again);
+    } catch (e) {
+      if (!conn?.closed) fail(errText(e));
+    } finally {
+      flushing = null;
+    }
+  })();
+}
+// Edits within 60 ms go out together; a drag sends at that pace while it goes on (not only when it stops). A zoom
+// moved (here or on the scope) is read at once, also while stopped: the panel reads its window itself.
+useTek.subscribe((s, prev) => {
+  if (s.scope.zoom !== prev.scope.zoom && JSON.stringify(s.scope.zoom) !== JSON.stringify(prev.scope.zoom)) wake = true;
+  if (applying || s.link !== 'connected' || s.scope === prev.scope || flushTimer) return;
+  flushTimer = setTimeout(() => { flushTimer = undefined; flush(); }, 60);
+});
+
+// Run / Stop / Single, Force and Autoset: the scope's own buttons.
+export const setRun = (run: TekScope['run']) => get().patch('scope', { run });
+// The scope's FORCE TRIG: a capture now, without waiting for the trigger.
+export async function force() {
+  try {
+    await conn?.write('TRIGger FORCe');
+    wake = true;
+  } catch (e) {
+    fail(errText(e));
+  }
+}
+export async function autoset() {
+  const c = conn;
+  if (!c) return;
+  autosetting = true; // it may turn channels off: no waveform is asked for until its settings are read
+  try {
+    await c.write('AUTOSet EXECute');
+    await c.query('*OPC?', 15_000);
+    invalidate();
+    remote(await readSettings(c));
+  } catch (e) {
+    fail(errText(e));
+  } finally {
+    autosetting = false;
+  }
+}
+let autosetting = false;
+
+// Whether channel k's waveform may be asked for now. The scope never answers CURVe? of a channel that is off (event
+// 2244; VXI-11: a timeout and a device clear), and a pass reads the channels the status gave in turn: one turned off
+// in the panel meanwhile has its SELect OFF queued, so its CURVe? must not follow. The link sends in the order asked,
+// so this check and the query that follows it at once cannot be overtaken. (Turned off on the scope's own front panel
+// mid-pass, a channel still goes unanswered once.)
+const readable = (k: number) => !autosetting && get().scope.ch[k]?.on === true;
+// The same for the digital collection: lines on at the scope (the status) and still on in the panel. Its CURVe? with
+// none on was not tried live (a channel's is never answered): it is never asked then.
+const readableLines = (w: Watch) => (autosetting ? [] : w.dig.filter((k) => get().scope.dig.on[k]));
+
+// ---------------------------------------------------------------- capture
+// The traces shown (one per channel on), outside the store: frames are large.
+export type TekTrace = { ch: number; frame: Frame };
+// traces: what the plot draws (zoomed into a long record: its window's part alone); record: the whole record's time
+// span (from the preamble); overview: the whole record's traces, for the zoom's overview bar, and their capture.
+// math: MATH of the traces (null when off or a source is missing); meas: each trace's readouts (by channel, MATH's at
+// MATH_KEY); stats: their statistics (by pick, `${source}:${readout}`).
+// logic: the digital lines on, of the same pass (null when none is).
+export const scopeData = {
+  logic: null as Logic | null,
+  traces: [] as TekTrace[], readMs: 0, record: null as TekRecord | null, overview: [] as TekTrace[], overviewSeq: 0,
+  math: null as Frame | null, meas: new Map<number, Meas>(), stats: new Map<string, MeasStat>(),
+};
+
+// ---- readouts (meas.ts), of the traces read: the whole record (zoomed into one over WHOLE_MAX points, the part read). CH2–CH4's phase and delay are against
+// CH1, from the same pass: each channel is its own acquisition (one CURVe? each), so they hold for a stable triggered
+// signal only. The statistics take each acquisition once (a stopped one read again for a pan is not counted twice)
+// and only one whose preambles name the settings (the scope's waveform lags a change by a capture or two); a setting
+// change starts them over, Run / Stop does not. MATH, the panel's own, from the same pass's traces: like phase, of two
+// acquisitions, so it holds for a stable triggered signal (Single: one acquisition, exact).
+let statsAcq = '';
+function measureTraces(traces: TekTrace[], acq: string, current: boolean) {
+  const ch1 = traces.find((t) => t.ch === 0)?.frame;
+  scopeData.meas = new Map(traces.map((t) => [t.ch, {
+    ...measure(t.frame), clipped: !!t.frame.clipped, ...(ch1 && t.ch > 0 ? phaseDelay(ch1, t.frame) : { phase: NaN, delay: NaN }),
+  }]));
+  remath();
+  if (!current || acq === statsAcq) return;
+  statsAcq = acq;
+  for (const [ch, m] of scopeData.meas) addMeas(scopeData.stats, ch, m);
+}
+function remath() {
+  const { math, mathR } = get(), m = (scopeData.math = chMath(scopeData.traces, math, mathR));
+  if (m) scopeData.meas.set(MATH_KEY, { ...measure(m), clipped: !!m.clipped, phase: NaN, delay: NaN });
+  else scopeData.meas.delete(MATH_KEY);
+}
+export const resetStats = () => scopeData.stats.clear();
+const settingsOf = ({ run: _, ...rest }: TekScope) => JSON.stringify(rest);
+useTek.subscribe((s, prev) => {
+  const mathMoved = s.math !== prev.math || s.mathR !== prev.mathR;
+  if (mathMoved || (s.scope !== prev.scope && settingsOf(s.scope) !== settingsOf(prev.scope))) resetStats();
+  // A stopped scope shows MATH's change at once too: worked out again from the traces held.
+  if (mathMoved) { remath(); set({ mathSeq: s.mathSeq + 1 }); }
+});
+
+// The preamble per channel and the settings it was read under (channel scale, position, offset; timebase and record
+// length): read again when those change, so a frame is never scaled by another setting's preamble.
+let pre: ({ key: string; p: Preamble } | null)[] = [];
+let preDig: { key: string; p: Preamble } | null = null; // the digital collection's
+const invalidate = () => { pre = []; preDig = null; wake = true; };
+let wake = true;
+
+// ~7 ms: the acquisition count (a new capture to read?), the trigger state, which channels the scope has on (only
+// those can be read: CURVe? of one that is off is never answered), and the settings each frame's scaling depends on.
+// With digital lines, which are on as well (~6 ms more: 16 answers).
+function statusQuery(n: number, lines: number) {
+  const per = Array.from({ length: n }, (_, k) => `SELect:CH${k + 1}?;:CH${k + 1}:SCAle?;:CH${k + 1}:POSition?;:CH${k + 1}:OFFSet?`).join(';:');
+  const dig = Array.from({ length: lines }, (_, k) => `;:SELect:D${k}?`).join('');
+  return `ACQuire:NUMACq?;:TRIGger:STATE?;:HORizontal:SCAle?;:HORizontal:RECOrdlength?;:HORizontal:DELay:TIMe?;:HORizontal:POSition?;:${per};:HORizontal:DELay:MODe?${dig}`;
+}
+
+const SETTINGS_POLL_MS = 1000;
+// A whole record at ~6 MB/s plus the scope's own time: 10 M points take ~2 s.
+const curveLimit = (recLen: number) => QUERY_MS + recLen / 2000;
+
+// What the loop knows between passes: the last acquisition count and status key, when the settings were last read,
+// the channels on, and per channel the settings a preamble must be of to be kept (preambleFits).
+// writes: the count when this pass's status query was queued; changed: when the status last showed other settings.
+// dig: the lines the scope has on.
+type Watch = { acq: string; key: string; polled: number; on: number[]; dig: number[]; recLen: number; at: TakenAt[]; writes: number; changed: number };
+
+// Whether there is a capture to read: a new acquisition, or settings that changed (the screen must follow them even
+// when stopped). Reads the settings once a second, and at once after the status shows a change.
+async function newCapture(c: TekConn, n: number, lines: number, w: Watch) {
+  if (performance.now() - w.polled > SETTINGS_POLL_MS && !flushing) {
+    w.polled = performance.now();
+    remote(await readSettings(c));
+  }
+  w.writes = writes;
+  const st = (await c.query(statusQuery(n, lines))).map(String);
+  if (st[1] !== get().trigState) set({ trigState: st[1] });
+  const key = st.slice(2, 7 + 4 * n).join(';'); // the timebase and channels (not the lines: they scale nothing)
+  if (key !== w.key) {
+    if (w.key) { w.polled = 0; invalidate(); }
+    w.key = key;
+    w.changed = performance.now();
+  }
+  w.on = Array.from({ length: n }, (_, k) => k).filter((k) => st[6 + 4 * k] === '1');
+  w.dig = Array.from({ length: lines }, (_, k) => k).filter((k) => st[7 + 4 * n + k] === '1');
+  w.recLen = +st[3];
+  const h = { tdiv: +st[2], recLen: w.recLen, delayOn: st[6 + 4 * n] === '1', delay: +st[4], hpos: +st[5] };
+  w.at = Array.from({ length: n }, (_, k) => ({ vdiv: +st[7 + 4 * k], pos: +st[8 + 4 * k], offset: +st[9 + 4 * k], ...h }));
+  const fresh = st[0] !== w.acq || wake;
+  w.acq = st[0];
+  wake = false;
+  return fresh;
+}
+
+// Each channel on. The preamble (WFMOutpre?, ~56 ms on the scope) is read with the data until one names the
+// settings the status gave (the scope's waveform lags a change until its next capture), then kept while they hold.
+// A capture whose length is not its preamble's is left out: the two came from different captures.
+// Zoomed into a record longer than WHOLE_MAX, only the zoom's part (zoomRange) is read: the scope takes ~55 ms for
+// any part and ~6 MB/s on top (1 M: 130–180 ms, 10 M ~2 s). Its preamble keeps the whole record's XZERO and only the
+// points follow DATa:STARt / STOP (live), so a part's first point is at XZERO + (start − 1)·XINCR. The whole record,
+// for the overview bar, is read again when the settings changed, or after OVERVIEW_MS up to OVERVIEW_MAX points.
+const WHOLE_MAX = 200_000, OVERVIEW_MAX = 1_000_000, OVERVIEW_MS = 1000;
+let partial = false, overviewAt = { key: '', ms: 0, acq: '' };
+// wide: DATa:WIDth was set to 4 for the lines (a channel's read sets 1 again; the scope does on a source change too).
+let wide = false;
+const source = (k: number) => { const w = wide; wide = false; return `DATa:SOUrce CH${k + 1};:${w ? 'DATa:WIDth 1;:' : ''}`; };
+const WHOLE = 'DATa:STARt 1;:DATa:STOP 20000000;:';
+
+// A frame whose samples may not be its preamble's is left out of the pass (the plot keeps the last one: its volts are
+// the same at any position, so it follows a dragged trace): live, frames right after a position drag were drawn
+// 0.3–0.7 division off. Suspect: a setting of the panel's went out between the pass's status query and the CURVe?
+// (a capture under it may land before the CURVe?), or, within SETTLE_MS of a change, a preamble not yet of the
+// settings (the change's capture may land between WFMOutpre? and CURVe?). Asking the preamble again after CURVe? would
+// tell for sure, but costs ~70 ms a channel on the scope. After SETTLE_MS (or two screens' time at slow timebases)
+// without a change, frames show as read.
+const SETTLE_MS = 1000;
+let suspect = false;
+const settling = (w: Watch) => performance.now() - w.changed < Math.max(SETTLE_MS, 2 * DIVS_X * (w.at[0]?.tdiv ?? 0) * 1000);
+const unsure = (w: Watch, moved: boolean, fits: boolean) => { if (moved || (!fits && settling(w))) suspect = true; };
+
+// The pass's channels, then its lines; null: left out (suspect).
+async function readPass(c: TekConn, w: Watch, seq: number): Promise<{ traces: TekTrace[]; logic: Logic | null } | null> {
+  const traces = await readTraces(c, w, seq);
+  if (!traces) return null;
+  const logic = await readLogic(c, w);
+  return suspect ? null : { traces, logic };
+}
+
+// The digital collection: its preamble (~180 ms) when the settings it was read under changed, kept while they hold
+// (digFits), then the lines. A record over WHOLE_MAX points: the part about the plot's window (partRange), as a
+// zoomed channel's.
+async function readLogic(c: TekConn, w: Watch): Promise<Logic | null> {
+  const lines = readableLines(w);
+  if (!lines.length) return null;
+  const moved = writes !== w.writes;
+  let p = preDig?.key === w.key ? preDig.p : null;
+  if (!p) {
+    p = preamble(await c.query(`${partial ? WHOLE : ''}DATa:SOUrce DIGital;:DATa:WIDth 4;:WFMOutpre?`));
+    partial = false;
+    wide = true;
+    if (!readableLines(w).length) return null; // turned off meanwhile
+  }
+  const rec = { t0: p.xzero - p.ptOff * p.xincr, span: p.points * p.xincr, xinc: p.xincr };
+  const part = p.points > WHOLE_MAX ? partRange(viewWindow(get().scope, scopeData.record ?? rec), rec, p.points) : null;
+  const range = part ? `DATa:STARt ${part.start};:DATa:STOP ${part.stop};:` : partial ? WHOLE : '';
+  const a = await c.query(`DATa:SOUrce DIGital;:DATa:WIDth 4;:${range}CURVe?`, curveLimit(4 * (part ? part.stop - part.start + 1 : p.points)));
+  partial = !!part;
+  wide = true;
+  const block = a.at(-1), n = part ? Math.min(part.stop, p.points) - part.start + 1 : p.points;
+  if (!(block instanceof Uint8Array) || block.length !== 4 * n) { preDig = null; return null; }
+  const fits = digFits(p, w.at[0]);
+  preDig = fits ? { key: w.key, p } : null;
+  unsure(w, moved, fits);
+  return digLogic(block, p, lines, part ? part.start - 1 : 0);
+}
+
+async function readTraces(c: TekConn, w: Watch, seq: number): Promise<TekTrace[] | null> {
+  const s = get().scope, longZoom = s.zoom.on && w.recLen > WHOLE_MAX;
+  suspect = false;
+  if (longZoom && scopeData.record && !overviewDue(w) && pre.some((x) => x?.key.startsWith(`${w.key}|`))) {
+    const parts = await readParts(c, w, seq, s, scopeData.record);
+    return suspect ? null : parts;
+  }
+  const traces = await readWhole(c, w, seq);
+  if (suspect) return null;
+  keepOverview(traces, w, seq);
+  // Zoomed into a long record: the plot keeps its window's part, the same capture's.
+  const r = scopeData.record;
+  return longZoom && r ? traces.map((t) => ({ ch: t.ch, frame: cut(t.frame, zoomRange(s, r, w.recLen)) })) : traces;
+}
+
+// A new whole read for the overview: other settings, or a newer capture (not while stopped) after OVERVIEW_MS.
+const overviewDue = (w: Watch) =>
+  overviewAt.key !== w.key || (w.recLen <= OVERVIEW_MAX && w.acq !== overviewAt.acq && performance.now() - overviewAt.ms > OVERVIEW_MS);
+
+function keepOverview(traces: TekTrace[], w: Watch, seq: number) {
+  const f = traces[0]?.frame;
+  scopeData.record = f ? { t0: f.xorig, span: f.volts.length * f.xinc, xinc: f.xinc } : null;
+  scopeData.overview = traces;
+  scopeData.overviewSeq = seq;
+  overviewAt = { key: w.key, ms: performance.now(), acq: w.acq };
+}
+
+async function readWhole(c: TekConn, w: Watch, seq: number) {
+  const traces: TekTrace[] = [];
+  for (const k of w.on) {
+    if (!readable(k)) continue;
+    const key = `${w.key}|${k}`;
+    const cached = pre[k]?.key === key ? pre[k]!.p : null, moved = writes !== w.writes;
+    const a = await c.query(`${partial ? WHOLE : ''}${source(k)}${cached ? '' : 'WFMOutpre?;:'}CURVe?`, curveLimit(w.recLen));
+    partial = false;
+    const p = cached ?? preamble(a.slice(0, -1));
+    const block = a.at(-1);
+    if (!(block instanceof Uint8Array) || block.length !== p.points * p.bytes) { pre[k] = null; continue; }
+    const fits = preambleFits(p, w.at[k]);
+    pre[k] = fits ? { key, p } : null;
+    unsure(w, moved, fits);
+    traces.push({ ch: k, frame: curveFrame(block, p, seq) });
+  }
+  return traces;
+}
+
+// The zoom's part of each channel on, read alone (the preambles are the whole record's, kept).
+async function readParts(c: TekConn, w: Watch, seq: number, s: TekScope, r: TekRecord) {
+  const { start, stop } = zoomRange(s, r, w.recLen), traces: TekTrace[] = [];
+  for (const k of w.on) {
+    const p = pre[k]?.key === `${w.key}|${k}` ? pre[k]!.p : null;
+    if (!p || !readable(k)) continue;
+    unsure(w, writes !== w.writes, true);
+    const a = await c.query(`${source(k)}DATa:STARt ${start};:DATa:STOP ${stop};:CURVe?`, curveLimit(stop - start + 1));
+    partial = true;
+    const block = a.at(-1), n = Math.min(stop, p.points) - start + 1;
+    if (!(block instanceof Uint8Array) || block.length !== n * p.bytes) continue;
+    const f = curveFrame(block, { ...p, points: n }, seq);
+    traces.push({ ch: k, frame: { ...f, xorig: f.xorig + (start - 1) * p.xincr } });
+  }
+  return traces;
+}
+
+// Points start..stop (1-based) of a whole frame.
+const cut = (f: Frame, { start, stop }: { start: number; stop: number }): Frame =>
+  ({ ...f, xorig: f.xorig + (start - 1) * f.xinc, volts: f.volts.subarray(start - 1, stop) });
+
+async function captureLoop(c: TekConn, alive: () => boolean) {
+  const n = get().info?.channels ?? 4, lines = get().info?.lines ?? 0;
+  const w: Watch = { acq: '', key: '', polled: 0, on: [], dig: [], recLen: 0, at: [], writes: 0, changed: 0 };
+  for (let seq = 1; alive();) {
+    let pass: Awaited<ReturnType<typeof readPass>>;
+    const t0 = performance.now();
+    try {
+      if (!(await newCapture(c, n, lines, w))) { await sleep(15); continue; }
+      pass = await readPass(c, w, seq);
+    } catch (e) {
+      // A query the scope left unanswered, cleared (VXI-11): this pass is lost, the link goes on.
+      if (!(e instanceof NoAnswer) || !alive()) throw e;
+      fail(errText(e));
+      invalidate();
+      await sleep(200);
+      continue;
+    }
+    if (!alive()) return;
+    if (!pass) { wake = true; continue; } // read again (also a stopped scope's capture)
+    const { traces } = pass;
+    scopeData.traces = traces;
+    scopeData.logic = pass.logic;
+    measureTraces(traces, w.acq, traces.every((t) => pre[t.ch]));
+    scopeData.readMs = performance.now() - t0;
+    set({ frameSeq: seq++ });
+  }
+}
+
+// ---------------------------------------------------------------- connect / disconnect
+// The bridge's socket for a scope address (path /vxi11 or /tek). A page the bridge serves itself reaches it on its
+// own origin.
+function bridgeUrl(bridge: string, host: string, path: string) {
+  const secure = typeof location !== 'undefined' && location.protocol === 'https:' && bridge === location.host;
+  return `${secure ? 'wss' : 'ws'}://${bridge}${path}?host=${encodeURIComponent(host.trim())}`;
+}
+
+// The transfer format the panel reads in: signed bytes, the whole record (DATa:STOP may exceed it), no headers.
+const SETUP = ['HEADer OFF', 'DATa:ENCdg RIBinary', 'DATa:WIDth 1', 'DATa:STARt 1', 'DATa:STOP 20000000'];
+
+// Network: the scope's address and the bridge's; USB: a scope picked in the browser (or one granted before).
+// `net` tries VXI-11 first (no setting on the scope; an unanswered query is cleared, not the end of the link), then the
+// socket server (a scope without VXI-11, or a bridge from before it: they keep the panel's older way).
+type TekTarget = { via: 'net'; host: string; bridge: string; net?: 'vxi11' | 'socket' } | { via: 'usb' };
+async function openLink(to: TekTarget) {
+  if (to.via === 'usb') return new TekConn(await usbLink(await pickUsb()));
+  if (to.net !== 'socket') {
+    try {
+      return new TekConn(await vxi11Link(bridgeUrl(to.bridge, to.host, '/vxi11')));
+    } catch (e) {
+      if (to.net === 'vxi11') throw e;
+      console.info('[tektronix] no VXI-11, the socket server instead:', errText(e));
+    }
+  }
+  return new TekConn(await wsLink(bridgeUrl(to.bridge, to.host, '/tek')));
+}
+
+export async function connect(to: TekTarget) {
+  const s = ++session;
+  // The panel's own view settings stay from the last session: readouts, MATH, the spectrum.
+  const { measPicks, math, mathR, fft, fftSrc, fftWin, fftScale, fftSpan, fftMarkers, fftHarm } = get();
+  set({ ...TEK_INITIAL, measPicks, math, mathR, fft, fftSrc, fftWin, fftScale, fftSpan, fftMarkers, fftHarm, link: 'connecting' });
+  lastSent = null;
+  pre = [];
+  scopeData.traces = [];
+  scopeData.logic = null;
+  preDig = null;
+  wide = false;
+  scopeData.meas = new Map();
+  scopeData.math = null;
+  resetStats();
+  let c: TekConn | null = null;
+  try {
+    c = await openLink(to);
+    const [idn] = (await c.query('*IDN?')).map(String);
+    const [maker, model, serial, fw] = idn.split(',');
+    if (!/^TEKTRONIX/i.test(maker)) throw new Error(`not a Tektronix scope: ${idn}`);
+    await c.write(SETUP); // headers off before any other query: *IDN? alone answers without one
+    const [chans, bw, digital] = (await c.query('CONFIGuration:ANALOg:NUMCHANnels?;:CONFIGuration:ANALOg:BANDWidth?;:CONFIGuration:DIGITAl:NUMCHANnels?')).map(String);
+    const lines = Math.min(DIG_LINES, Math.max(0, Math.round(+digital) || 0));
+    set({ info: { maker, model, serial, fw: fw?.replace(/^.*FV:/, '') ?? '', channels: +chans || 4, lines, bandwidth: +bw || 1e9, via: c.via, link: c.name } });
+    await c.errors(); // empties the queue: earlier sessions' events are not this one's
+    const settings = await readSettings(c);
+    if (s !== session) { c.close(); return; }
+    conn = c;
+    c.onClose = (why) => lost(s, why);
+    applying = true;
+    set({ scope: settings, link: 'connected' });
+    applying = false;
+    lastSent = get().scope;
+    void captureLoop(c, () => s === session && !c!.closed).catch((e) => { if (s === session && !c!.closed) fail(errText(e)); });
+  } catch (e) {
+    c?.close();
+    if (s !== session) return;
+    set({ link: 'disconnected' });
+    fail(errText(e));
+  }
+}
+
+function lost(s: number, why: string) {
+  if (s !== session) return;
+  session++;
+  conn = null;
+  set({ link: 'disconnected' });
+  fail(`The Tektronix link was lost: ${why}`);
+}
+
+export function disconnect() {
+  session++;
+  void conn?.closeAfterPending(curveLimit(get().scope.recLen));
+  conn = null;
+  set({ link: 'disconnected' });
+}
+
+// ---------------------------------------------------------------- export
+// The traces and lines shown as CSV (lanes.ts lanesCsv): time, each channel's volts, each line's level (channels and
+// lines read under one capture loop pass come from consecutive acquisitions unless the scope ran Single).
+export const csvParts = () => lanesCsv(scopeData.traces, scopeData.logic, digLabel);
+export function exportCsv() {
+  const parts = csvParts();
+  if (parts) download(`tektronix-scope-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));
+}

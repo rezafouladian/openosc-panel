@@ -1,7 +1,7 @@
 import { Activity } from 'lucide-react';
 import { useEffect, useRef, type PointerEvent, type RefObject } from 'react';
 import { fwHas, ONE_INPUT, oneInput, vdiv, XY_TB_MAX, type Model } from '../device';
-import { ADC_PER_DIV, mathUnit, meanNear, xyAxis, xyPair, xyRatio, xySource, type Frame, type MathOp, type XySrc } from '../frame';
+import { ADC_PER_DIV, mathUnit, meanNear, xyAxis, xyPair, xyRatio, xySource, type Frame, type MathOp, type XyAxisData, type XySrc } from '../frame';
 import { fmtStable, fmtVolt } from '../format';
 import { mathBlocker, mathShown, useDev, type CursorMode, type State, type XyStyle } from '../store';
 import { colors } from '../theme';
@@ -19,6 +19,11 @@ const blocker = (s: State['scope'], fw: string | undefined, model: Model) =>
   oneInput(model) ? t(ONE_INPUT)
     : !fwHas(fw, 'desktop') ? t('X-Y needs firmware 0.21.9 or newer (both channels from one acquisition)')
     : !(s.ch[0].on && s.ch[1].on) ? t('X-Y needs CH1 and CH2 on') : null;
+
+// The trace style: dots or lines (the VirtualBench's X-Y too).
+export function XyStylePick({ value, onChange }: { value: XyStyle; onChange: (s: XyStyle) => void }) {
+  return <Seg size="xs" value={value} options={STYLES.map((o) => ({ ...o, label: t(o.label), title: t(o.title) }))} onChange={onChange} />;
+}
 
 // Y-T | XY, and in XY the trace style. Entering XY does what the meter's own X-Y does (trace_move.cpp
 // XyMode::enter): Auto sweep, timebase at most 100 ms/div.
@@ -41,7 +46,7 @@ export function XyControls() {
       {xy && <>
         <AxisPicker axis="x" />
         <AxisPicker axis="y" />
-        <Seg size="xs" value={style} options={STYLES.map((o) => ({ ...o, label: t(o.label), title: t(o.title) }))} onChange={(xyStyle) => useDev.getState().set({ xyStyle })} />
+        <XyStylePick value={style} onChange={(xyStyle) => useDev.getState().set({ xyStyle })} />
         <Btn onClick={() => void io.curveTrace()} title={t(TRACE_HINT)}><Activity size={13} /> <span className="@max-6xl/bar:sr-only">{t('Curve trace')}</span></Btn>
       </>}
     </>
@@ -168,11 +173,15 @@ function pointText(vx: number, vy: number, n: number, ux: string, uy: string, fl
 
 type Ax = { at: number; perV: number };
 
+// How to plot two axes: style, the readout's pointer, the axes' units (V, A, V², W), the current under which V ÷ A
+// isn't shown (one ADC step), the colour.
+type XyLook = { style: XyStyle; pointer: XyPointer; ux: string; uy: string; floor: number; color: string };
+
 // The curve's value at the pointer (meanNear): ringed, and into the readout.
-function drawHit(g: CanvasRenderingContext2D, W: number, H: number, pts: { vx: Float32Array; vy: Float32Array; ax: Ax; ay: Ax }, view: XyView, floor: number, dpr: number) {
-  const { vx, vy, ax, ay } = pts, p = view.pointer, m = p && meanNear(vx, vy, ax, ay, H, p.x * W, p.y * H, HIT_PX * dpr);
+function drawHit(g: CanvasRenderingContext2D, W: number, H: number, pts: { vx: Float32Array; vy: Float32Array; ax: Ax; ay: Ax }, look: XyLook, dpr: number) {
+  const { vx, vy, ax, ay } = pts, p = look.pointer, m = p && meanNear(vx, vy, ax, ay, H, p.x * W, p.y * H, HIT_PX * dpr);
   if (!m) return;
-  readout = pointText(m.x, m.y, m.n, unitOf(view.axes.x, view.math), unitOf(view.axes.y, view.math), floor);
+  readout = pointText(m.x, m.y, m.n, look.ux, look.uy, look.floor);
   g.beginPath();
   g.arc(ax.at + m.x * ax.perV, H - (ay.at + m.y * ay.perV), 5 * dpr, 0, 2 * Math.PI);
   g.strokeStyle = colors().accent; g.lineWidth = 1.5 * dpr; g.stroke();
@@ -187,24 +196,30 @@ export function drawXy(g: CanvasRenderingContext2D, W: number, H: number, s: Sta
   const m = view.math && view.math.op !== 'OFF' ? { op: view.math.op as MathOp, scale: view.math.scale, offsetDiv: view.math.offsetDiv, r } : null;
   const X = xySource(held, view.axes.x, ch, m), Y = xySource(held, view.axes.y, ch, m);
   if (!X || !Y) return false;
-  const vx = X.v, vy = Y.v, style = view.style;
+  plotXy(g, W, H, X, Y, { style: view.style, pointer: view.pointer, ux: unitOf(view.axes.x, view.math), uy: unitOf(view.axes.y, view.math), floor: Math.max(ch[0].scale, ch[1].scale) / ADC_PER_DIV / r, color: colors().ch[0] }, dpr);
+  return true;
+}
+
+// Y against X, sample by sample (the axes from one acquisition), the point at the pointer and the XY tag.
+export function plotXy(g: CanvasRenderingContext2D, W: number, H: number, X: XyAxisData, Y: XyAxisData, look: XyLook, dpr: number) {
+  readout = HINT;
+  const vx = X.v, vy = Y.v, style = look.style;
   const ax = xyAxis(X.scale, X.offsetDiv, W, 10), ay = xyAxis(Y.scale, Y.offsetDiv, H, 8);
   const dot = 1.6 * dpr;
   g.beginPath();
-  for (let i = 0; i < vx.length; i++) {
+  for (let i = 0; i < Math.min(vx.length, vy.length); i++) {
     const x = ax.at + vx[i] * ax.perV, y = H - (ay.at + vy[i] * ay.perV);
     if (style === 'dots') g.rect(x - dot / 2, y - dot / 2, dot, dot);
     else if (i) g.lineTo(x, y);
     else g.moveTo(x, y);
   }
   const c = colors();
-  if (style === 'dots') { g.fillStyle = c.ch[0]; g.fill(); }
-  else { g.strokeStyle = c.ch[0]; g.lineWidth = 1.3 * dpr; g.stroke(); }
-  drawHit(g, W, H, { vx, vy, ax, ay }, view, Math.max(ch[0].scale, ch[1].scale) / ADC_PER_DIV / r, dpr);
+  if (style === 'dots') { g.fillStyle = look.color; g.fill(); }
+  else { g.strokeStyle = look.color; g.lineWidth = 1.3 * dpr; g.stroke(); }
+  drawHit(g, W, H, { vx, vy, ax, ay }, look, dpr);
   g.fillStyle = c.muted;
   g.font = `bold ${11 * dpr}px "Geist Mono Variable", monospace`;
   g.textAlign = 'right';
   g.fillText('XY', W - 8 * dpr, H - 8 * dpr);
   g.textAlign = 'start';
-  return true;
 }

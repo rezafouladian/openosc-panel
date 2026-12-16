@@ -57,6 +57,7 @@ export type XyStyle = 'dots' | 'lines';
 export const FFT_SCALES = ['DBV', 'DBFS', 'LIN'] as const;
 export type FftScale = (typeof FFT_SCALES)[number];
 export type SaveOff = 'unavailable' | 'full' | 'other-tab' | 'failed'; // why the DMM recording isn't saved
+export type SaveState = { kind: 'idle' } | { kind: 'saved'; at: number } | { kind: 'off'; why: SaveOff }; // its copy in storage (savedRec.ts)
 export type Cond = { above: boolean; v: number }; // a logging trigger condition, `v` in the base unit
 // The logging trigger (dmmlog.ts). `key`: the function and unit the conditions were entered in.
 export type Trig = { key: string; start: Cond | null; stop: Cond | null; repeat: boolean };
@@ -148,7 +149,7 @@ export type State = {
   recorded: { func: DmmFunc; fahrenheit: boolean; rangeMax?: number; tc?: TcType } | null; // what the recording holds (no `tc`: type K)
   // A recording found in storage at page load, not restored or discarded yet (io/saved.ts).
   savedOffer: { func: DmmFunc; fahrenheit: boolean; tc?: TcType; valid: number; last: number; known: boolean } | null;
-  saveState: { kind: 'idle' } | { kind: 'saved'; at: number } | { kind: 'off'; why: SaveOff };
+  saveState: SaveState;
   junctionNeeded: boolean; // CONF:TEMP was refused: Type K has no cold junction configured
 
   scope: {

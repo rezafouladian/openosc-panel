@@ -1,17 +1,23 @@
 import { clsx } from 'clsx';
 import {
-  Activity, AudioWaveform, Binary, Camera, ChartSpline, Check, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
-  Bluetooth, FolderOpen, Heart, Languages, MoreVertical, Palette, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
+  Activity, AudioWaveform, Binary, Camera, ChartSpline, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
+  Bluetooth, FolderOpen, Heart, MoreVertical, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
 } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { FW, fwHas, genSummary, workspaceBlocker, LINK_LABEL, MODELS, NO_BODE, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
 import * as io from './io';
 import { choicesAt, here, linksAt, onModule } from './transports';
-import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
-import { setWorkspace, THEMES, unsavedData, useDev } from './store';
-import { setTheme } from './theme';
-import { Btn, Menu, MenuItem, Modal, Seg } from './ui';
+import { N_, t } from './i18n';
+import { setWorkspace, unsavedData, useDev } from './store';
+import { Btn, ErrorNote, Menu, MenuItem, Modal, Seg } from './ui';
+import { ConnectFrame, saveFamily, savedFamily, VB_BUILT_IN, type Family } from './views/ConnectFrame';
+import { LanguagePicker, ThemePicker } from './views/Pickers';
+
+// The VirtualBench panel (src/vb), loaded when picked; not built into the Wireless Module's page.
+const VbRoot = VB_BUILT_IN ? lazy(() => import('./vb/views/VbRoot')) : null;
+// The Tektronix scope panel (src/tek), likewise.
+const TekRoot = VB_BUILT_IN ? lazy(() => import('./tek/views/TekRoot')) : null;
 import { FilesDialog } from './views/Files';
 import version from '../VERSION?raw';
 import { Dmm } from './views/Dmm';
@@ -61,7 +67,12 @@ export function App() {
   const lease = useDev((s) => s.lease);
   const consoleOpen = useDev((s) => s.console);
 
-  if (link === 'disconnected' || link === 'connecting') return <><ConnectScreen /><FwDialog /><ErrorToast /><UpdateToast /></>;
+  const [family, setFamily] = useState(savedFamily);
+  const pick = (f: Family) => { saveFamily(f); setFamily(f); };
+  const offline = link === 'disconnected' || link === 'connecting';
+  if (offline && family === 'vb' && VbRoot) return <Suspense><VbRoot onFamily={pick} /><UpdateToast /></Suspense>;
+  if (offline && family === 'tek' && TekRoot) return <Suspense><TekRoot onFamily={pick} /><UpdateToast /></Suspense>;
+  if (offline) return <><ConnectScreen onFamily={pick} /><FwDialog /><ErrorToast /><UpdateToast /></>;
 
   return (
     <div className="flex h-dvh flex-col">
@@ -211,38 +222,6 @@ function WorkspaceRow() {
   );
 }
 
-function ThemePicker() {
-  const choice = useDev((s) => s.themeChoice);
-  const items = [{ id: 'system', label: t('System'), kind: t('auto') } as const, ...THEMES.map((theme) => ({ ...theme, label: t(theme.label), kind: t(theme.kind) }))];
-  return (
-    <Menu id="theme-menu" trigger={<Palette size={14} />} title={t('Theme')} className="w-56 text-sm">
-      {items.map((item) => (
-        <MenuItem key={item.id} keepOpen onClick={() => setTheme(item.id)} pressed={item.id === choice}>
-          <span data-swatch={item.id} className="h-4 w-4 shrink-0 rounded-full border border-muted" />
-          <span className="flex-1">{item.label}</span>
-          <span className="text-[11px] text-muted">{item.kind}</span>
-          <Check size={14} className={item.id === choice ? 'text-accent' : 'invisible'} />
-        </MenuItem>
-      ))}
-    </Menu>
-  );
-}
-
-// Each language's name is in that language.
-function LanguagePicker() {
-  const choice = language();
-  return (
-    <Menu id="language-menu" trigger={<Languages size={14} />} title={t('Language')} className="w-48 text-sm">
-      {LANGUAGES.map((item) => (
-        <MenuItem key={item.id} keepOpen onClick={() => setLanguage(item.id)} pressed={item.id === choice} lang={item.id}>
-          <span className="flex-1">{item.name}</span>
-          <Check size={14} className={item.id === choice ? 'text-accent' : 'invisible'} />
-        </MenuItem>
-      ))}
-    </Menu>
-  );
-}
-
 // A DMM log, or a trigger waiting to start one, goes on in any other view: say so outside the multimeter's
 // Live workspace (its own screen shows it), and lead back to it.
 function RecButton() {
@@ -328,14 +307,7 @@ function SignalWarning() {
 
 function ErrorToast() {
   const error = useDev((s) => s.error);
-  if (!error) return null;
-  return (
-    <div className="fixed bottom-8 left-1/2 z-40 flex max-w-xl -translate-x-1/2 items-start gap-2 rounded-md border border-danger/50 bg-panel px-3 py-2 text-xs text-fg shadow-xl">
-      <TriangleAlert size={14} className="mt-0.5 shrink-0 text-danger" />
-      <span className="break-words">{error}</span>
-      <button aria-label={t('Dismiss')} onClick={() => useDev.getState().set({ error: null })} className="text-muted hover:text-fg"><X size={13} /></button>
-    </div>
-  );
+  return error && <ErrorNote text={error} onDismiss={() => useDev.getState().set({ error: null })} />;
 }
 
 // Never reloads on its own: an open session may hold an unexported DMM log or Bode result.
@@ -364,7 +336,7 @@ const LINK_ICON = { usb: Usb, ble: Bluetooth, wifi: Wifi } satisfies Record<Link
 const MODULE_PANEL = 'http://openosc.local/panel/';
 const PAGES_PANEL = 'https://fyfar.github.io/openosc-panel/';
 
-function ConnectScreen() {
+function ConnectScreen({ onFamily }: { onFamily: (f: Family) => void }) {
   const link = useDev((s) => s.link);
   const [place] = useState(here); // fixed for the page's life
   const links = linksAt(place);
@@ -373,48 +345,40 @@ function ConnectScreen() {
   const away = kind === 'wifi' && !links.includes('wifi'); // Wi-Fi only from the module's page
   const Icon = kind && LINK_ICON[kind];
   return (
-    <div className="flex min-h-dvh items-center justify-center p-4">
-      <div className="w-full max-w-lg space-y-4">
-        <div className="flex items-center gap-2 text-lg font-semibold">
-          <Activity size={22} className="text-accent" /> OpenOSC Panel
-          <div className="-my-0.5 ml-auto flex"><LanguagePicker /><ThemePicker /></div>
+    <ConnectFrame family="zoyi" onFamily={onFamily} busy={link === 'connecting'}>
+      <h1 className="text-xl font-semibold">{t('Connect your ZT702S, ZT703S or ZT706S')}</h1>
+      <p className="mt-1 text-sm text-muted">{t('Multimeter, oscilloscope, generator and Bode analysis in the browser. No drivers.')}</p>
+      {choices.length > 1 && kind && (
+        <Seg
+          className="mt-4"
+          value={kind}
+          onChange={setKind}
+          options={choices.map((k) => {
+            const I = LINK_ICON[k];
+            return { id: k, label: <span className="flex items-center gap-1.5"><I size={13} /> {LINK_LABEL[k]}</span>, disabled: link === 'connecting' };
+          })}
+        />
+      )}
+      {kind && <Checklist kind={kind} away={away} />}
+      {kind === 'usb' && (
+        <div className="mt-4 flex gap-3 rounded-md border border-amber/40 bg-amber/10 p-3 text-sm text-amber">
+          <ShieldAlert size={18} className="shrink-0" />
+          <span>{rich(t("The USB port is <b>not isolated</b>. Probe ground is tied to your computer's ground. Never measure mains while the cable is connected."))}</span>
         </div>
-        <div className="rounded-lg border border-border bg-panel p-5">
-          <h1 className="text-xl font-semibold">{t('Connect your ZT702S, ZT703S or ZT706S')}</h1>
-          <p className="mt-1 text-sm text-muted">{t('Multimeter, oscilloscope, generator and Bode analysis in the browser. No drivers.')}</p>
-          {choices.length > 1 && kind && (
-            <Seg
-              className="mt-4"
-              value={kind}
-              onChange={setKind}
-              options={choices.map((k) => {
-                const I = LINK_ICON[k];
-                return { id: k, label: <span className="flex items-center gap-1.5"><I size={13} /> {LINK_LABEL[k]}</span>, disabled: link === 'connecting' };
-              })}
-            />
-          )}
-          {kind && <Checklist kind={kind} away={away} />}
-          {kind === 'usb' && (
-            <div className="mt-4 flex gap-3 rounded-md border border-amber/40 bg-amber/10 p-3 text-sm text-amber">
-              <ShieldAlert size={18} className="shrink-0" />
-              <span>{rich(t("The USB port is <b>not isolated</b>. Probe ground is tied to your computer's ground. Never measure mains while the cable is connected."))}</span>
-            </div>
-          )}
-          {kind && Icon && (
-            <Btn tone="accent" className="mt-5 w-full py-2.5 text-sm" onClick={() => (away ? location.assign(MODULE_PANEL) : void io.connect(kind))} disabled={link === 'connecting'}>
-              {link === 'connecting' ? <><Loader2 size={15} className="animate-spin" /> {t('Connecting…')}</>
-                : <><Icon size={15} /> {away ? t('Open the Wi-Fi panel') : t('Connect over {link}', { link: LINK_LABEL[kind] })}</>}
-            </Btn>
-          )}
-          {!links.length && (
-            <p className="mt-4 text-xs text-muted">
-              {t('This browser has neither Web Serial nor Web Bluetooth: use Chrome, Edge or Opera on a desktop for USB and Bluetooth.')}
-            </p>
-          )}
-          {onModule(place) && <SecureLinks />}
-        </div>
-      </div>
-    </div>
+      )}
+      {kind && Icon && (
+        <Btn tone="accent" className="mt-5 w-full py-2.5 text-sm" onClick={() => (away ? location.assign(MODULE_PANEL) : void io.connect(kind))} disabled={link === 'connecting'}>
+          {link === 'connecting' ? <><Loader2 size={15} className="animate-spin" /> {t('Connecting…')}</>
+            : <><Icon size={15} /> {away ? t('Open the Wi-Fi panel') : t('Connect over {link}', { link: LINK_LABEL[kind] })}</>}
+        </Btn>
+      )}
+      {!links.length && (
+        <p className="mt-4 text-xs text-muted">
+          {t('This browser has neither Web Serial nor Web Bluetooth: use Chrome, Edge or Opera on a desktop for USB and Bluetooth.')}
+        </p>
+      )}
+      {onModule(place) && <SecureLinks />}
+    </ConnectFrame>
   );
 }
 

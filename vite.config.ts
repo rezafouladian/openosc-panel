@@ -2,6 +2,7 @@ import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
+import { attachBridge, HELLO } from './scripts/vb-bridge.mjs';
 
 // Relative asset URLs: the same build works at / (dev, preview) and at /openosc-panel/ on GitHub Pages.
 // `--mode single`: dist/single/openosc-panel.html with JS, CSS and fonts inlined, runs from file:// (no PWA files).
@@ -41,6 +42,17 @@ const languageFiles: Plugin = {
   },
 };
 
+// The Wireless Module's page leaves the VirtualBench and Tektronix panels out (src/views/ConnectFrame.tsx VB_BUILT_IN): their import
+// resolves to an empty module, so the build never sees that graph. Dropping the import after the fact is not enough:
+// a dynamic import makes every module it shares with the page lazily initialized, ~4.7 kB gzipped (measured).
+const VB_OFF = '\0vb-off';
+const noVb: Plugin = {
+  name: 'no-vb',
+  enforce: 'pre',
+  resolveId: (id) => (id === './vb/views/VbRoot' || id === './tek/views/TekRoot' ? VB_OFF : null),
+  load: (id) => (id === VB_OFF ? 'export default () => null;' : null),
+};
+
 // Debugging only (`npm run dev`, no build has it): the module refuses a WebSocket from http://localhost (403), so
 // /scpi is proxied to it with the Origin it accepts. `OPENOSC_HOST=192.168.4.1 npm run dev` for another address.
 // Node's lookup of openosc.local waits ~5 s for an IPv6 answer the module never sends (measured), longer than
@@ -54,13 +66,22 @@ async function moduleProxy(mode: string) {
   return { '/scpi': { target: `http://${ip}:5026`, ws: true, headers: { origin: `http://${host}` } } };
 }
 
+// The VirtualBench bridge (scripts/vb-bridge.mjs) on the dev and preview servers: /vb relays a WebSocket to a
+// VirtualBench's TCP 9090, /vb/hello tells the panel it is there.
+type Hello = { middlewares: { use(path: string, fn: (req: unknown, res: { setHeader(k: string, v: string): void; end(s: string): void }) => void): void }; httpServer: unknown };
+const withBridge = (server: Hello) => {
+  if (server.httpServer) attachBridge(server.httpServer as never, { log: (m) => console.log(`[vb-bridge] ${m}`) });
+  server.middlewares.use('/vb/hello', (_req, res) => { res.setHeader('Content-Type', 'application/json'); res.end(HELLO); });
+};
+const vbBridge: Plugin = { name: 'vb-bridge', configureServer: (s) => withBridge(s as never), configurePreviewServer: (s) => withBridge(s as never) };
+
 export default defineConfig(async ({ mode, command }) => {
   const oneFile = mode === 'single' || mode === 'bundle';
   return {
     base: './',
     server: command === 'serve' ? { proxy: await moduleProxy(mode) } : {},
     define: { __PANEL_REMOTE__: mode === 'bundle' },
-    plugins: [react(), tailwindcss(), oneFile && single, mode === 'bundle' && noFonts, !oneFile && languageFiles],
+    plugins: [react(), tailwindcss(), oneFile && single, mode === 'bundle' && noFonts, mode === 'bundle' && noVb, !oneFile && languageFiles, vbBridge],
     build: oneFile ? { outDir: `dist/${mode}`, copyPublicDir: false } : {},
   };
 });

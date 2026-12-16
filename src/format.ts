@@ -116,3 +116,10 @@ export function parseHz(text: string): number | null {
 export function startsFreqEntry(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>): boolean {
   return /^[\d.]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey;
 }
+
+// The next 1-2-5 value above (dir 1) or below (-1) v. The decade is parsed, exact: 10 ** −n differs by an ulp
+// between V8 versions (Node 22 vs 26), and the zoom length with it.
+export function step125(v: number, dir: 1 | -1) {
+  const d = Number(`1e${Math.floor(Math.log10(v))}`), all = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].map((m) => m * d);
+  return dir > 0 ? all.find((x) => x > v * (1 + 1e-9))! : all.findLast((x) => x < v * (1 - 1e-9))!;
+}

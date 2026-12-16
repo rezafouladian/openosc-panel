@@ -1,0 +1,133 @@
+// The VirtualBench's bus decoders (../bus.ts): up to four, each SPI or I2C on logic lines, decoded by the device, or
+// parallel (values built from the lines), drawn as lanes under the logic lanes (vbBus.ts). A bus turns its lines on:
+// only lines the device records decode.
+import { useState } from 'react';
+import { fmtTime } from '../../format';
+import { t } from '../../i18n';
+import { Refusal, Row, Seg, Select } from '../../ui';
+import { Fold } from '../../views/ScopeCapture';
+import { BUS_DEFAULTS, BUS_SLOTS, busLines, PAR_LINES, SPI_BITS, type VbBus, type VbI2c, type VbParallel, type VbSpi } from '../bus';
+import { DIG_LINES, digLabel } from '../model';
+import { useVb } from '../store';
+import { NumField } from './NumField';
+import { busTag } from './vbBus';
+import { ARROW } from './vbText';
+
+const get = useVb.getState;
+const IDLE = { min: 10e-9, max: 1 } as const; // s
+
+// A slot's bus (null: none), with its lines turned on.
+function setBus(slot: number, b: VbBus | null) {
+  const s = get().scope, lines = b ? busLines(b) : [];
+  get().patch('scope', { buses: s.buses.map((x, i) => (i === slot ? b : x)), dig: { ...s.dig, on: s.dig.on.map((on, k) => on || lines.includes(k)) } });
+}
+
+export function DecodeFold({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  const buses = useVb((s) => s.scope.buses);
+  const on = useVb((s) => s.scope.dig.on);
+  const [slot, setSlot] = useState(0);
+  const b = buses[slot], set = (p: Partial<VbBus>) => b && setBus(slot, { ...b, ...p } as VbBus);
+  const off = b ? busLines(b).filter((k) => !on[k]) : [];
+  const summary = buses.flatMap((x, i) => (x ? [busTag(x.kind, i)] : [])).join(' · ') || t('off');
+  return (
+    <Fold title={t('Decode')} summary={summary} {...{ open, onToggle }}>
+      <div className="space-y-3">
+        <Row label={t('Bus')}>
+          <Seg size="xs" value={slot} onChange={setSlot} options={Array.from({ length: BUS_SLOTS }, (_, i) => ({ id: i, label: buses[i] ? busTag(buses[i]!.kind, i) : String(i + 1) }))} />
+        </Row>
+        <Row label={t('Protocol')}>
+          <Seg size="xs" value={b?.kind ?? 'off'} onChange={(k) => setBus(slot, k === 'off' ? null : { ...BUS_DEFAULTS[k] })}
+            options={[{ id: 'off', label: t('Off') }, { id: 'spi', label: 'SPI' }, { id: 'i2c', label: 'I2C' }, { id: 'par', label: t('Parallel') }]} />
+        </Row>
+        {b?.kind === 'spi' && <SpiControls b={b} set={set} />}
+        {b?.kind === 'i2c' && <I2cControls b={b} set={set} />}
+        {b?.kind === 'par' && <ParControls b={b} set={set} />}
+        {off.length > 0 && <Refusal className="text-xs" text={t('{lines} off: the device decodes only lines that are on.', { lines: off.map(digLabel).join(', ') })} />}
+      </div>
+    </Fold>
+  );
+}
+
+function LinePick({ label, value, onChange, count = DIG_LINES }: { label: string; value: number; onChange: (k: number) => void; count?: number }) {
+  return (
+    <Row label={label}>
+      <Select label={label} value={value} onChange={onChange} options={Array.from({ length: count }, (_, k) => ({ id: k, label: digLabel(k) }))} />
+    </Row>
+  );
+}
+
+function SpiControls({ b, set }: { b: VbSpi; set: (p: Partial<VbSpi>) => void }) {
+  const [note, setNote] = useState<string | null>(null);
+  return (
+    <>
+      <LinePick label={t('Clock')} value={b.clk} onChange={(clk) => set({ clk })} />
+      <LinePick label={t('Data')} value={b.data} onChange={(data) => set({ data })} />
+      <LinePick label={t('Chip select')} value={b.cs} onChange={(cs) => set({ cs })} />
+      <Row label={t('Words')}>
+        <Seg size="xs" value={b.framing} onChange={(framing) => set({ framing })} options={[
+          { id: 'cs', label: t('Chip select'), title: t('A word starts when the chip select becomes active') },
+          { id: 'idle', label: t('Clock idle'), title: t('A word starts after the clock has been idle for the time set') },
+        ]} />
+      </Row>
+      {b.framing === 'cs'
+        ? <Row label={t('Select active')}>
+          <Seg size="xs" value={b.csIdle} onChange={(csIdle) => set({ csIdle })} options={[{ id: 'IdleHigh', label: t('Low') }, { id: 'IdleLow', label: t('High') }]} />
+        </Row>
+        : <NumField label={t('Idle time')} value={b.idle} unit="s" lo={IDLE.min} hi={IDLE.max} fmt={fmtTime} onSet={(idle) => set({ idle })} setNote={setNote} />}
+      <Row label={t('Sample on')}>
+        <Seg size="xs" value={b.edge} onChange={(edge) => set({ edge })} options={(['Rising', 'Falling'] as const).map((x) => ({ id: x, label: ARROW[x], title: t(x) }))} />
+      </Row>
+      <Row label={t('Word length')}>
+        <Select label={t('Word length')} value={b.bits} onChange={(bits) => set({ bits })}
+          options={Array.from({ length: SPI_BITS.max - SPI_BITS.min + 1 }, (_, i) => ({ id: SPI_BITS.min + i, label: t('{n} bits', { n: SPI_BITS.min + i }) }))} />
+      </Row>
+      <Row label={t('Bit order')}>
+        <Seg size="xs" value={b.order} onChange={(order) => set({ order })} options={[{ id: 'MSBFirst', label: t('MSB first') }, { id: 'LSBFirst', label: t('LSB first') }]} />
+      </Row>
+      <Refusal text={note} className="text-xs" />
+    </>
+  );
+}
+
+function I2cControls({ b, set }: { b: VbI2c; set: (p: Partial<VbI2c>) => void }) {
+  return (
+    <>
+      <LinePick label="SDA" value={b.sda} onChange={(sda) => set({ sda })} />
+      <LinePick label="SCL" value={b.scl} onChange={(scl) => set({ scl })} />
+      <p className="text-xs text-muted">{t('Addresses in hex, 7-bit, with R or W. S start, Sr repeated start, P stop, A ack, N nack.')}</p>
+    </>
+  );
+}
+
+// A run of D lines (the device takes up to 32, not mixed with CLK), and which end is the most significant bit. A bus
+// set elsewhere on other lines shows them; a change makes it the run from its lowest to its highest line.
+function ParControls({ b, set }: { b: VbParallel; set: (p: Partial<VbParallel>) => void }) {
+  const lo = Math.min(...b.lines), hi = Math.max(...b.lines);
+  const run = (a: number, z: number) => Array.from({ length: Math.abs(z - a) + 1 }, (_, i) => Math.min(a, z) + i);
+  const msb = (b.order === 'MSBFirst') === (b.lines[0] === lo) ? lo : hi; // MSBFirst: the first listed
+  const contiguous = b.lines.length === hi - lo + 1 && b.lines.every((k, i) => k === lo + i);
+  return (
+    <>
+      <LinePick label={t('From')} value={lo} count={PAR_LINES} onChange={(k) => set({ lines: run(k, hi), order: msb === lo ? 'MSBFirst' : 'LSBFirst' })} />
+      <LinePick label={t('To')} value={hi} count={PAR_LINES} onChange={(k) => set({ lines: run(lo, k), order: msb === lo ? 'MSBFirst' : 'LSBFirst' })} />
+      <Row label={t('Most significant')}>
+        <Seg size="xs" value={msb === lo ? 'lo' : 'hi'} onChange={(e) => set({ lines: run(lo, hi), order: e === 'lo' ? 'MSBFirst' : 'LSBFirst' })}
+          options={[{ id: 'hi', label: digLabel(hi) }, { id: 'lo', label: digLabel(lo) }]} />
+      </Row>
+      <Row label={t('Clock')}>
+        <Select label={t('Clock')} value={b.clk ?? -1} onChange={(k) => set({ clk: k < 0 ? null : k })}
+          options={[{ id: -1, label: t('None') }, ...Array.from({ length: DIG_LINES }, (_, k) => ({ id: k, label: digLabel(k) }))]} />
+      </Row>
+      {b.clk !== null && <Row label={t('Sample on')}>
+        <Seg size="xs" value={b.clkEdge} onChange={(clkEdge) => set({ clkEdge })} options={(['Rising', 'Falling', 'Either'] as const).map((x) => ({ id: x, label: ARROW[x], title: t(x) }))} />
+      </Row>}
+      {!contiguous && <p className="text-xs text-muted">
+        {t('Set elsewhere on {lines}, most significant first.', { lines: (b.order === 'MSBFirst' ? b.lines : [...b.lines].reverse()).map(digLabel).join(', ') })}
+      </p>}
+      <p className="text-xs text-muted">
+        {b.clk === null ? t('{n}-bit values in hex, one at each change of the lines: lines that change a little apart show the values between.', { n: b.lines.length })
+          : t('{n}-bit values in hex, one at each clock edge, as the lines were just before it. Clock and lines come from the capture: a clock level, or data settling before the edge, shorter than a logic sample is missed.', { n: b.lines.length })}
+      </p>
+    </>
+  );
+}

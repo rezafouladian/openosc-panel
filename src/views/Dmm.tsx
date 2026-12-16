@@ -1,16 +1,18 @@
 import { clsx } from 'clsx';
 import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import uPlot from 'uplot';
 import { dmmBase, dmmLabel, dmmFormatter, dmmLimits, dmmScale, funcInfo, fwHas, hazard, HOLD_MODES, MODELS, scaleFor, type DmmFunc } from '../device';
 import { dmmRangeText, fmtCharge, fmtStable, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
-import { heldIdx, histogram, spanAtLeast, stdDev, windowExtent } from '../stats';
+import { heldIdx, histogram, stdDev, windowExtent } from '../stats';
 import * as io from '../io';
 import { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
 import { axis, legendIn, legendValue, Plot } from '../Plot';
+import { ChartNote, gapTicks, histData, histNote, histOpts, ManualY, RangeNotes, TrendPanel, yAuto, YInput, type TrendKind } from './dmmTrend';
+import { SavedOffer, SaveStatus } from './SavedRec';
 import { decimate, REC_MAX, type Trace } from '../recording';
-import { useDev, type Cond, type SaveOff, type State } from '../store';
+import { useDev, type Cond, type State } from '../store';
 import { colors } from '../theme';
 import { N_, t } from '../i18n';
 import { Btn, Panel, Refusal, Row, Seg, SIDE, SPLIT, Stat, Toggle, useNow } from '../ui';
@@ -19,11 +21,8 @@ import { Btn, Panel, Refusal, Row, Seg, SIDE, SPLIT, Stat, Toggle, useNow } from
 // the mA jack). A pair is one button: clicking it again flips DC ⇄ AC.
 const GROUPS: DmmFunc[][] = [['VDC', 'VAC'], ['RES'], ['CONT'], ['DIOD'], ['CAP'], ['ADC', 'AAC'], ['MVDC', 'MVAC'], ['TEMP'], ['MADC', 'MAAC']];
 
-const WINDOWS = [{ id: 10, label: '10s' }, { id: 60, label: '1m' }, { id: 600, label: '10m' }, { id: 3600, label: '1h' }, { id: 0, label: 'all' }];
-const KINDS = [{ id: 'line' as const, label: 'Line' }, { id: 'hist' as const, label: 'Histogram' }];
 // A reading holds until the next one: the meter never shows the values a sloped segment would claim.
 const STEPPED = uPlot.paths.stepped!({ align: 1 });
-const BARS = uPlot.paths.bars!({ size: [0.92, 100] });
 const CLOCK = uPlot.fmtDate('{HH}:{mm}:{ss}');
 // uPlot picks the tick step from these (whole seconds: readings come ~3/s) and formats with its
 // template table: [min step, format, year, month, day, hour, min, sec, mode]; day shown on change.
@@ -316,7 +315,7 @@ function Trend({ sc }: { sc: Scale }) {
   const recRev = useDev((s) => s.recRev);
   const dstats = useDev((s) => s.dstats);
   const center = useDev((s) => s.reading?.v ?? 0);
-  const [kind, setKind] = useState<'line' | 'hist'>('line');
+  const [kind, setKind] = useState<TrendKind>('line');
   const win = useDev((s) => s.trendWin);
   const [manual, setManual] = useManualY();
   const legend = useRef<HTMLDivElement>(null);
@@ -337,71 +336,28 @@ function Trend({ sc }: { sc: Scale }) {
   );
   const data = useMemo<uPlot.AlignedData>(
     () => (kind === 'hist'
-      ? [bins.map((b) => b.value), bins.map((b) => (b.kind === 'in' ? b.count : null)), bins.map((b) => (b.kind === 'in' ? null : b.count))]
+      ? histData(bins)
       // The last reading holds until now: a stepped line ends at its last point, so without this tail
       // HOLD or a slow function (large CAP) scrolls the trace out of a short window.
       : trace.v.at(-1) != null && end > trace.t.at(-1)! ? [[...trace.t, end], [...trace.v, trace.v.at(-1)!]] : [trace.t, trace.v]),
     [kind, bins, trace, end],
   );
 
-  // `x` is the value typed, `lo`/`hi` the range it makes.
-  const setY = (x: number, lo: number, hi: number) => {
-    const why = unreadable(x, chartFunc(useDev.getState()));
-    if (why) return why;
-    if (lo >= hi) return t('Min must be below Max');
-    setManual({ lo, hi });
-    return null;
-  };
   return (
-    <Panel
-      title={kind === 'line' ? t('Trend') : t('Distribution')}
-      right={
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
-          {/* One trace: clicking the legend must not hide it. */}
-          <div ref={legend} className="head-legend dmm-legend pointer-events-none font-mono text-xs" />
-          <Seg size="xs" value={kind} options={KINDS.map((k) => ({ ...k, label: t(k.label) }))} onChange={setKind} />
-          {kind === 'line' && <Seg size="xs" value={win} options={WINDOWS.map((w) => ({ ...w, label: w.id === 0 ? t(w.label) : w.label }))} onChange={(trendWin) => useDev.getState().set({ trendWin })} />}
-        </div>
-      }
-    >
+    <TrendPanel kind={kind} setKind={setKind} win={win} setWin={(trendWin) => useDev.getState().set({ trendWin })} legend={legend}>
       <div className="relative">
         <Plot opts={opts} data={data} x={kind === 'line' ? [x0, x1] : undefined} className="h-64" />
         <ChartNotes manual={kind === 'line' ? manual : null} trace={trace} x0={x0} x1={x1} sc={sc} />
       </div>
       {kind === 'line' ? (
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <div className="w-36"><Toggle label={t("Auto Y")} on={!manual} onChange={(auto) => {
-            if (auto) return setManual(null);
-            const [lo, hi] = yAuto(...windowExtent(trace.t, trace.v, x0, x1), sc.lsd);
-            setManual({ lo, hi });
-          }} /></div>
-          {manual && <YInput label={t("Min")} v={manual.lo} sc={sc} onCommit={(lo) => setY(lo, lo, manual.hi)} />}
-          {manual && <YInput label={t("Max")} v={manual.hi} sc={sc} onCommit={(hi) => setY(hi, manual.lo, hi)} />}
-        </div>
+        <ManualY manual={manual} setManual={setManual} sc={sc} auto={() => yAuto(...windowExtent(trace.t, trace.v, x0, x1), sc.lsd)}
+          check={(x) => unreadable(x, chartFunc(useDev.getState()))} />
       ) : (
-        <p className="mt-3 text-[11px] text-muted">{bins.some((b) => b.kind !== 'in') ? t('{n} readings recorded, one bar per display count · amber: beyond ±100 counts.', { n: dstats.n.toLocaleString('en') }) : t('{n} readings recorded, one bar per display count.', { n: dstats.n.toLocaleString('en') })}</p>
+        <p className="mt-3 text-[11px] text-muted">{histNote(bins, dstats.n)}</p>
       )}
-    </Panel>
+    </TrendPanel>
   );
 }
-
-// An amber tick at the bottom of the plot for each gap (OL, blank, pause): on a wide window a short one
-// is narrower than a pixel, so the line's own break can't show it.
-const gapTicks = (gaps: RefObject<number[]>) => (u: uPlot) => {
-  const { ctx, bbox } = u, dpr = devicePixelRatio, bottom = bbox.top + bbox.height;
-  ctx.save();
-  ctx.strokeStyle = colors().amber;
-  ctx.lineWidth = Math.max(1, dpr);
-  ctx.beginPath();
-  for (const t of gaps.current) {
-    const x = Math.round(u.valToPos(t, 'x', true));
-    if (x < bbox.left || x > bbox.left + bbox.width) continue;
-    ctx.moveTo(x, bottom);
-    ctx.lineTo(x, bottom - 6 * dpr);
-  }
-  ctx.stroke();
-  ctx.restore();
-};
 
 // The line view's x window. A bounded one starts at the first reading while it fills (the trace grows
 // rightward), then rolls with the clock while logging (also when HOLD stops new readings). Not logging,
@@ -421,14 +377,7 @@ function ChartNotes({ manual, trace, x0, x1, sc }: { manual: { lo: number; hi: n
   if (!dmmRec.length) return <EmptyNote sc={sc} />;
   if (!manual) return null;
   const [lo, hi] = windowExtent(trace.t, trace.v, x0, x1);
-  const value = (x: number) => fmtIn(x, sc);
-  const label = 'pointer-events-none absolute right-2 z-10 rounded border border-amber/50 bg-panel px-2 py-0.5 font-mono text-[11px] text-amber';
-  return (
-    <>
-      {hi > manual.hi && <span className={clsx(label, 'top-1')}>{t('▲ above range: {value}', { value: value(hi) })}</span>}
-      {lo < manual.lo && <span className={clsx(label, 'bottom-14')}>{t('▼ below range: {value}', { value: value(lo) })}</span>}
-    </>
-  );
+  return <RangeNotes manual={manual} lo={lo} hi={hi} fmt={(x) => fmtIn(x, sc)} />;
 }
 
 const fmtIn = (x: number, sc: Scale) => Object.values(dmmRangeText(x, sc)).join(' '); // chart text: the axis's unit
@@ -442,11 +391,7 @@ function EmptyNote({ sc }: { sc: Scale }) {
   const text = armed && start
     ? (start.above ? t('Waiting for the start condition: above {value}', { value: fmtIn(start.v, sc) }) : t('Waiting for the start condition: below {value}', { value: fmtIn(start.v, sc) }))
     : start ? t('Press "Arm" to chart readings and collect statistics') : t('Press "Start logging" to chart readings and collect statistics');
-  return (
-    <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center pr-3 pb-6 pl-18">
-      <p className="rounded-md border border-border bg-panel px-3 py-2 text-center text-sm text-muted">{text}</p>
-    </div>
-  );
+  return <ChartNote text={text} />;
 }
 
 // Null when the meter can read `x` in that function, else why not (dmmLimits). The top range is known
@@ -473,30 +418,11 @@ function useManualY() {
   return [y?.key === key ? y : null, (r: { lo: number; hi: number } | null) => useDev.getState().set({ trendY: r && { key, ...r } })] as const;
 }
 
-// Never narrower than ±20 counts.
-const yAuto = (mn: number, mx: number, lsd: number) => uPlot.rangeNum(...spanAtLeast(mn, mx, 40 * lsd), 0.1, true) as [number, number];
 
 // Line: time axis, x window set by Plot's `x`; Histogram: ordinal x over the bin values.
 function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: { lo: number; hi: number } | null, hdp: number): Omit<uPlot.Options, 'width' | 'height'> {
   const cursor = { y: false, drag: { x: false } }, c = colors();
-  // A histogram bin; the edge ones (series 2) hold everything beyond the window: ≤ / ≥ their value.
-  const bin = (u: uPlot, v: number) => {
-    const i = u.data[0].indexOf(v), edge = u.data[2][i] != null ? (i === 0 ? '≤' : '≥') : '';
-    return edge + (v / sc.div).toFixed(hdp);
-  };
-  if (kind === 'hist') return {
-    cursor,
-    scales: { x: { time: false, distr: 2 }, y: { range: { min: { pad: 0, soft: 0, mode: 1 }, max: { pad: 0.1, soft: 0, mode: 3 } } } },
-    axes: [
-      { ...axis(), values: (u, t) => t.map((v) => bin(u, v)) },
-      { ...axis(), size: 56 },
-    ],
-    series: [
-      { label: t('Value'), value: (u, v) => (v == null ? '—' : `${bin(u, v)} ${sc.unit}`) },
-      { label: t('Count'), value: legendValue(String), stroke: c.accent, fill: `${c.accent}99`, paths: BARS, points: { show: false } },
-      { label: t('Beyond'), value: legendValue(String), stroke: c.amber, fill: `${c.amber}b3`, paths: BARS, points: { show: false } },
-    ],
-  };
+  if (kind === 'hist') return histOpts((v) => (v / sc.div).toFixed(hdp), sc.unit);
   return {
     // The value under the cursor is the one the stepped line shows there, with that reading's time.
     cursor: { ...cursor, dataIdx: (u, _series, near, x) => heldIdx(u.data[0], near, x) },
@@ -516,35 +442,6 @@ function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: { lo: number; hi: n
 }
 
 
-// Typed in the display unit; an unparseable value, or one onCommit refuses (returning why), snaps back
-// to the current one with a note. The field shows rounded text, so left untouched it commits nothing.
-function YInput({ label, v, sc, onCommit, disabled }: { label: string; v: number; sc: Scale; onCommit: (x: number) => string | null; disabled?: boolean }) {
-  const shown = (v / sc.div).toFixed(sc.dp);
-  const [note, setNote] = useState<string | null>(null);
-  return (
-    <label className="flex items-center gap-2 text-xs">
-      <span className="text-muted">{label}</span>
-      <input
-        key={shown}
-        type="number"
-        step={10 ** -sc.dp}
-        defaultValue={shown}
-        disabled={disabled}
-        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-        onBlur={(e) => {
-          const x = e.target.value.trim() === '' ? NaN : +e.target.value * sc.div;
-          if (e.target.validity.badInput) setNote(t('Not a number'));
-          else if (e.target.value !== shown && Number.isFinite(x)) setNote(onCommit(x));
-          else setNote(null);
-          e.target.value = shown;
-        }}
-        className="w-24 rounded border border-border bg-canvas px-2 py-1 text-right font-mono disabled:opacity-40"
-      />
-      <span className="text-muted">{sc.unit}</span>
-      {note && <span role="alert" className="text-[11px] text-danger">{note}</span>}
-    </label>
-  );
-}
 
 function FunctionPanel() {
   const func = useDev((s) => shownFunc(s).func); // °C lights up for an app thermocouple type too
@@ -644,7 +541,7 @@ function LogPanel({ sc }: { sc: Scale }) {
     <Panel title={t('Logging')}>
       <div className="space-y-2">
         <Row label={t('Logged rows')}><span className="font-mono">{logged.toLocaleString('en')}</span></Row>
-        <SaveStatus />
+        <SaveStatusRow />
         <TriggerRows sc={sc} />
         <StartButton blocked={blocked || null} />
         <div className="grid grid-cols-2 gap-2">
@@ -708,34 +605,13 @@ function CondRow({ label, c, sc, disabled, onChange }: { label: string; c: Cond 
   );
 }
 
-const NOT_SAVED: Record<SaveOff, string> = { unavailable: N_('storage unavailable'), full: N_('storage full'), 'other-tab': N_('another tab holds the saved recording'), failed: N_('storage error') };
-
 // Whether the recording would survive a reload.
-function SaveStatus() {
-  const st = useDev((s) => s.saveState);
-  if (st.kind !== 'off') return <Row label={t('Saved')}><span className="font-mono">{st.kind === 'saved' ? CLOCK(new Date(st.at)) : '—'}</span></Row>;
-  return <p className="text-[11px] text-amber">{t('Not saved: {reason}. A reload loses this recording.', { reason: t(NOT_SAVED[st.why]) })}</p>;
-}
+const SaveStatusRow = () => <SaveStatus st={useDev((s) => s.saveState)} />;
 
-// A recording found in storage when the page opened: nothing comes back without a choice.
+// A recording found in storage when the page opened.
 function SavedNotice() {
   const offer = useDev((s) => s.savedOffer);
-  const [busy, setBusy] = useState(false);
-  if (!offer) return null;
-  const run = (action: () => Promise<void>) => () => { setBusy(true); void action().finally(() => setBusy(false)); };
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-accent/50 bg-panel px-4 py-3 text-sm">
-      <p className="min-w-0 flex-1">
-        {offer.known
-          ? t('Saved recording: {name}, {n} readings, last at {time}.', { name: funcName(offer.func, offer.fahrenheit, offer.tc), n: offer.valid.toLocaleString('en'), time: new Date(offer.last * 1000).toLocaleString() })
-          : t('A recording saved by another version of the app cannot be restored.')}
-      </p>
-      <div className="flex gap-2">
-        {offer.known && <Btn tone="success" disabled={busy} onClick={run(io.restoreSaved)}>{busy ? t('Restoring…') : t('Restore')}</Btn>}
-        <Btn tone="danger" disabled={busy} onClick={run(io.discardSaved)}>{t('Discard')}</Btn>
-      </div>
-    </div>
-  );
+  return offer && <SavedOffer offer={offer} name={funcName(offer.func, offer.fahrenheit, offer.tc)} restore={io.restoreSaved} discard={io.discardSaved} />;
 }
 
 // A function as the message names it; temperature with its unit, which also has to match.

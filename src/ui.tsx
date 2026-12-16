@@ -1,5 +1,5 @@
 import { clsx } from 'clsx';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, TriangleAlert, X, type LucideIcon } from 'lucide-react';
 import { t } from './i18n';
 import { Children, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { IMP_R } from './bodeMath';
@@ -7,7 +7,7 @@ import { parseR } from './format';
 import { colors } from './theme';
 
 // For DOM styles; canvas code takes colors().ch.
-export const CH_COLOR = ['var(--color-ch1)', 'var(--color-ch2)'];
+export const CH_COLOR = ['var(--color-ch1)', 'var(--color-ch2)', 'var(--color-ch3)', 'var(--color-ch4)']; // CH3, CH4: the VirtualBench's
 
 // A typed number (parseSI notation): shows fmt(value), focus selects it, Enter or blur commits. Text left
 // as shown commits nothing: the field shows rounded digits, so applying them would change the value, or
@@ -183,7 +183,7 @@ export function Seg<T extends string | number>({ value, options, onChange, size 
 }
 
 // An xs Seg that turns into a Select where its toolbar (an @container/bar) is narrow.
-export function SegOrSelect<T extends string>({ label, value, options, onChange }: {
+export function SegOrSelect<T extends string | number>({ label, value, options, onChange }: {
   label: string; value: T; options: { id: T; label: string; title?: string; disabled?: boolean }[]; onChange: (v: T) => void;
 }) {
   // A pointer pick gives the focus up: Space and the arrows are the scope's keys, and typingIn counts a select.
@@ -321,6 +321,17 @@ export function Slider({ label, value, min, max, step, show, onChange, color, re
   );
 }
 
+// The error toast at the bottom of the page.
+export function ErrorNote({ text, onDismiss }: { text: string; onDismiss: () => void }) {
+  return (
+    <div className="fixed bottom-8 left-1/2 z-40 flex max-w-xl -translate-x-1/2 items-start gap-2 rounded-md border border-danger/50 bg-panel px-3 py-2 text-xs text-fg shadow-xl">
+      <TriangleAlert size={14} className="mt-0.5 shrink-0 text-danger" />
+      <span className="break-words">{text}</span>
+      <button aria-label={t('Dismiss')} onClick={onDismiss} className="text-muted hover:text-fg"><X size={13} /></button>
+    </div>
+  );
+}
+
 // A native popover menu under its button: Escape or a click outside closes it. `className`: width and text size.
 export function Menu({ id, trigger, title, className, children }: { id: string; trigger: ReactNode; title: string; className: string; children: ReactNode }) {
   return (
@@ -374,5 +385,18 @@ export function Modal({ onClose, alert, labelledBy, className, children }: {
     >
       {children}
     </dialog>
+  );
+}
+
+// An icon, a bold label and a hint under it: one row of a menu (the scopes' Export and History).
+export function ItemText({ Icon, label, hint }: { Icon: LucideIcon; label: string; hint?: string }) {
+  return (
+    <>
+      <Icon size={15} className="shrink-0 text-muted" />
+      <span className="flex flex-col">
+        <span className="font-semibold">{label}</span>
+        {hint && <span className="text-[11px] text-muted">{hint}</span>}
+      </span>
+    </>
   );
 }
