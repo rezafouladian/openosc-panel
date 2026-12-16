@@ -588,7 +588,14 @@ globalThis.WebSocket = class extends Plain {
   // Stop: no new captures; Single: one more, then stopped.
   setRun('STOP');
   await until(() => !fake.acq.on, 'stopped');
-  await new Promise((r) => setTimeout(r, 150));
+  // The STOP write releases the preambles and wakes one last pass of the held record: let that pass finish (a
+  // slower CI can take longer than any fixed wait), then see that the loop is quiet.
+  let last = tek().frameSeq, quiet = performance.now();
+  for (const end = performance.now() + 3000; performance.now() < end; ) {
+    await new Promise((r) => setTimeout(r, 20));
+    if (tek().frameSeq !== last) { last = tek().frameSeq; quiet = performance.now(); }
+    else if (performance.now() - quiet >= 300) break;
+  }
   const held = tek().frameSeq;
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(tek().frameSeq, held, 'no captures while stopped');
