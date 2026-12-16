@@ -18,6 +18,7 @@ import { deepOf, fitTiming, flushScope, openScope, scopeLoop, zoomStart } from '
 export { clearTrend, discardDmm, exportDmmCsv, pauseDmm, recFull, restoreDmm, trend } from './dmm';
 export { clearHistory, clearPersist, clearRef, deepBar, deepOf, exportScopeCsv, freezeRef, historyOn, loadRefCsv, resetScopeStats, showHistory, stepHistory, resetZoom, scopeAuto, scopeData, scopeForce, zoomScope } from './scope';
 export { hid } from './pipes';
+export { devFft, type DevFft } from './fft';
 export { MATH_KEY } from '../model';
 export { benchResults, benchRows, benchText, runBench } from './bench';
 
@@ -98,7 +99,7 @@ async function openPipes(t: VbTarget): Promise<MsgPipe[]> {
   const devices = await pickHid();
   if (!devices.length) throw new Error('no VirtualBench was chosen');
   const pipes: MsgPipe[] = [];
-  for (const d of devices.slice(0, 3)) pipes.push(await hidPipe(d));
+  for (const d of devices.slice(0, 4)) pipes.push(await hidPipe(d)); // the fourth: zoom's event session (openEvents)
   return pipes;
 }
 
@@ -124,17 +125,17 @@ export async function connect(t: VbTarget) {
   let pipes: MsgPipe[] = [];
   try {
     pipes = await openPipes(t);
-    const c = pipes.map((p) => new VbConn(p));
+    const inst = pipes.slice(0, 3), c = inst.map((p) => new VbConn(p));
     conns.scope = c[0];
     conns.dmm = c[1] ?? c[0];
     conns.aux = c[2] ?? c[1] ?? c[0];
-    for (const p of pipes) p.onClose = (why) => lost(s, why);
+    for (const p of inst) p.onClose = (why) => lost(s, why);
     const info = await conns.aux.call<{ DeviceName: string; SerialNumber: number; ProductID: number; FirmwareVersion: string; InterfaceClass: number }>(
       'LCI_GetDeviceInfo', { TrafficType: 0 });
     const product = productOf(info.ProductID);
     set({ info: { name: info.DeviceName, model: product.model, serial: (info.SerialNumber >>> 0).toString(16).toUpperCase(), fw: info.FirmwareVersion, channels: product.channels, iface: t.via === 'usb' ? 'USB' : 'Ethernet' } });
     await openInstruments();
-    await openEvents(t, s); // first: with zoom on (the default), the record fitted next is deep memory's
+    await openEvents(t, s, pipes[3]); // first: with zoom on (the default), the record fitted next is deep memory's
     // The zoom's last view (scope.ts zoomStart), as a readback: what was sent follows, so the next edit is diffed from it.
     if (deepOf(get())) remote('scope', zoomStart());
     if (handles.scope >= 0) await fitTiming().catch((e) => fail(errText(e)));
@@ -153,12 +154,13 @@ export async function connect(t: VbTarget) {
   }
 }
 
-// Deep memory's event session (./deep), on a connection of its own: the network link only (over USB the HID
-// interfaces are the instruments'). Without it deep memory stays off.
-async function openEvents(t: VbTarget, s: number) {
-  if (t.via !== 'net' || handles.scope < 0) return;
+// Deep memory's event session (./deep), on a connection of its own: over the network another socket, over USB the
+// fourth HID interface, `spare` (live VB-8034, 2026-12-16: DataReady ~11 ms after the capture, as on the network).
+// Without it deep memory stays off.
+async function openEvents(t: VbTarget, s: number, spare: MsgPipe | undefined) {
+  if (handles.scope < 0 || (t.via === 'usb' && !spare)) return spare?.close();
   try {
-    const p = await wsPipe(bridgeUrl(t.bridge, t.host));
+    const p = spare ?? (t.via === 'net' ? await wsPipe(bridgeUrl(t.bridge, t.host)) : null)!;
     p.onClose = () => { if (s === session) set({ deepOk: false }); };
     conns.events = new VbConn(p);
     set({ deepOk: await openMonitor(conns.events, () => s === session) });

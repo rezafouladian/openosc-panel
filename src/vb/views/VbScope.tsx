@@ -409,10 +409,10 @@ function HorizontalFold({ open, onToggle }: FoldProps) {
 }
 
 // Zoom: deep memory (../deep.ts). The record fills the memory and the plot shows a window of it, zoomed live with the
-// bar above. Needs the event session, opened on the network link only.
+// bar above. Needs the event session (over USB the fourth HID interface).
 function VbZoomToggle() {
   const deep = useVb((s) => s.scope.deep), ok = useVb((s) => s.deepOk), via = useVb((s) => s.via);
-  const title = !ok ? (via === 'usb' ? t('Zoom needs the network link.') : t('Zoom is not available: its event session did not open.'))
+  const title = !ok ? (via === 'usb' ? t('Zoom needs the VirtualBench\'s fourth USB HID interface for its event session, and it did not open.') : t('Zoom is not available: its event session did not open.'))
     : t('Zoom: a record of up to 1 M samples a channel, 16 screens up to 100 ms, viewed at the time/div, as NI\'s app (its deep memory)');
   return <ZoomToggle on={deep && ok} disabled={!ok} title={title} onChange={(on) => patchScope({ deep: on })} />;
 }

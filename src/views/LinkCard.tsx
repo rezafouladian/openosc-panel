@@ -80,6 +80,7 @@ function NetFields({ saved, update, own, text, protocols, busy, onEnter }: {
       ) : own === false && (
         <>
           <p className="rounded-md border border-amber/40 bg-amber/10 p-3 text-xs text-amber">{text.noBridge}</p>
+          {location.protocol === 'https:' && <HttpsNote />}
           <label className="block">
             <span className="mb-1 block text-xs text-muted">{t('Bridge address')}</span>
             <input className={field} value={saved.bridge} onChange={(e) => update({ bridge: e.target.value })} onKeyDown={enter} spellCheck={false} autoComplete="off" />
@@ -87,6 +88,19 @@ function NetFields({ saved, update, own, text, protocols, busy, onEnter }: {
         </>
       )}
     </div>
+  );
+}
+
+// A page from https (the published site) may not open a ws:// socket: Safari blocks it, Chrome and Firefox allow it to
+// loopback only, and the bridge must be told to take this origin. Served by the bridge itself, any browser works.
+function HttpsNote() {
+  const here = location.origin + location.pathname.replace(/[^/]*$/, '');
+  return (
+    <p className="text-xs text-muted">
+      {t('This page comes over https, so Safari will not let it reach a bridge on this computer. In any browser: start the bridge with --app {app} and open', { app: here })}{' '}
+      <a className="text-accent underline" href={`http://${DEFAULT_BRIDGE}/`}>{`http://${DEFAULT_BRIDGE}/`}</a>.{' '}
+      {t('In Chrome, Edge or Firefox this page can use it too if the bridge runs with --allow-origin {origin} (allow access to the local network if asked).', { origin: location.origin })}
+    </p>
   );
 }
 

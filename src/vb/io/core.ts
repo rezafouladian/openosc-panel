@@ -13,8 +13,8 @@ export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 // Three connections, each with its own instrument sessions, so a slow scope read never holds up the meter: the
-// scope; the DMM; the generator and supply. Over USB with fewer HID interfaces granted they share. A fourth, on the
-// network link only, carries deep memory's event session (./deep).
+// scope; the DMM; the generator and supply. Over USB with fewer HID interfaces granted they share. A fourth (over USB
+// the fourth HID interface) carries deep memory's event session (./deep).
 export const conns: { scope: VbConn | null; dmm: VbConn | null; aux: VbConn | null; events: VbConn | null } = { scope: null, dmm: null, aux: null, events: null };
 export const handles = { scope: -1, dmm: -1, gen: -1, ps: -1 };
 

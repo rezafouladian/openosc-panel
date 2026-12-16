@@ -6,7 +6,7 @@ import { useSyncExternalStore } from 'react';
 import type { Frame } from '../frame';
 import { useDev } from '../store';
 import { Seg } from '../ui';
-import { everyFrame, FftCells, fftMarks, fftModel, fftNoteTexts, FftViewControls, SpectrumBody, type FftView } from './ScopeFft';
+import { everyFrame, FftCells, fftMarks, fftModel, fftNoteTexts, FftViewControls, SpectrumBody, type ExtSpectrum, type FftModel, type FftView } from './ScopeFft';
 
 const REFRESH_MS = 120;
 
@@ -16,6 +16,9 @@ type Spec<S extends FftFields> = {
   use: <T>(sel: (s: S) => T) => T; get: () => S; set: (p: Partial<FftFields>) => void;
   channels: (s: S) => number; on: (s: S, i: number) => boolean; vdiv: (s: S, i: number) => number;
   frame: (ch: number) => Frame | null; about: () => string; // about: called at render (the language may change)
+  // A spectrum of channel `ch` made elsewhere (the VirtualBench's device FFT), the same object until it changes;
+  // undefined: the panel makes it. Windows: the control in place of the panel's window choice; notes: more of them.
+  ext?: (s: S, ch: number) => ExtSpectrum | undefined; Windows?: () => React.ReactNode; notes?: (m: FftModel) => string[];
 };
 
 export function chanSpectrum<S extends FftFields>(spec: Spec<S>) {
@@ -29,13 +32,13 @@ export function chanSpectrum<S extends FftFields>(spec: Spec<S>) {
   };
 
   // New captures arrive outside React: a new snapshot (a re-render) on a newer frame after REFRESH_MS, at once on
-  // another channel or a marker move.
-  let snap = { ch: -1, f: null as Frame | null, marks: fftMarks() }, at = 0;
+  // another channel, a marker move or another spectrum made elsewhere (its maker paces it).
+  let snap = { ch: -1, f: null as Frame | null, marks: fftMarks(), ext: undefined as ExtSpectrum | undefined }, at = 0;
   function snapshot() {
-    const ch = shownCh(get()), f = spec.frame(ch), marks = fftMarks(), now = performance.now();
+    const s = get(), ch = shownCh(s), f = spec.frame(ch), marks = fftMarks(), ext = spec.ext?.(s, ch), now = performance.now();
     const data = f !== snap.f && (ch !== snap.ch || !snap.f || now - at >= REFRESH_MS);
     if (data) at = now;
-    if (data || marks !== snap.marks || ch !== snap.ch) snap = { ch, f: data ? f : snap.f, marks };
+    if (data || marks !== snap.marks || ch !== snap.ch || ext !== snap.ext) snap = { ch, f: data ? f : snap.f, marks, ext };
     return snap;
   }
 
@@ -44,17 +47,17 @@ export function chanSpectrum<S extends FftFields>(spec: Spec<S>) {
     fftMarkers: use((s) => s.fftMarkers), fftHarm: use((s) => s.fftHarm),
   });
   function useSpectrum(v: FftView) {
-    const { ch, f } = useSyncExternalStore(everyFrame, snapshot);
+    const { ch, f, ext } = useSyncExternalStore(everyFrame, snapshot);
     const vd = use((s) => spec.vdiv(s, ch));
     useDev((s) => s.theme);
-    return fftModel({ ...v, ch, f, vd });
+    return fftModel({ ...v, ch, f, vd, ext });
   }
 
   // The spectrum's canvas while shown (a PNG export takes it) and its model then, outside React.
   const canvas: React.RefObject<HTMLCanvasElement | null> = { current: null };
   const model = () => {
     const s = get(), ch = shownCh(s);
-    return fftModel({ fftWin: s.fftWin, fftScale: s.fftScale, fftSpan: s.fftSpan, fftMarkers: s.fftMarkers, fftHarm: s.fftHarm, ch, f: spec.frame(ch), vd: spec.vdiv(s, ch) });
+    return fftModel({ fftWin: s.fftWin, fftScale: s.fftScale, fftSpan: s.fftSpan, fftMarkers: s.fftMarkers, fftHarm: s.fftHarm, ch, f: spec.frame(ch), vd: spec.vdiv(s, ch), ext: spec.ext?.(s, ch) });
   };
 
   function Spectrum() {
@@ -62,10 +65,13 @@ export function chanSpectrum<S extends FftFields>(spec: Spec<S>) {
     const n = use(spec.channels), on = use((s) => Array.from({ length: n }, (_, i) => spec.on(s, i)).join());
     const options = on.split(',').map((x, i) => ({ id: i, label: `CH${i + 1}`, disabled: x !== 'true' }));
     const source = <Seg size="xs" value={m.ch} options={options} onChange={(fftSrc) => spec.set({ fftSrc })} />;
-    return <SpectrumBody m={m} controls={<FftViewControls source={source} v={v} set={spec.set} />} notes={fftNoteTexts(m, null)} about={spec.about()} canvas={canvas} />;
+    const windows = spec.Windows && <spec.Windows />;
+    return <SpectrumBody m={m} controls={<FftViewControls source={source} v={v} set={spec.set} windows={windows} />} notes={notes(m)} about={spec.about()} canvas={canvas} />;
   }
+  // The notes that apply (the PNG's too).
+  const notes = (m: FftModel) => [...fftNoteTexts(m, null), ...(spec.notes?.(m) ?? [])];
   // Its row in the measurements panel.
   const Cells = () => <FftCells m={useSpectrum(useView())} />;
 
-  return { Spectrum, Cells, canvas, model };
+  return { Spectrum, Cells, canvas, model, notes };
 }

@@ -66,17 +66,19 @@ export function spectrum(v: Float32Array, win: FftWindow): Float32Array {
 
 // `amp` plus what its bins mean: spacing, the resolution of the analysed samples (1 / their time,
 // coarser than the zero-padded spacing) and half the sample rate.
-export type Spectrum = { amp: Float32Array; binHz: number; resHz: number; topHz: number };
+// from: the first bin to read (1 when absent: bin 0 is the DC leftover); x0: the frequency of bin 0 (0 when absent).
+// The VirtualBench's device FFT starts past its DC's lobe (it leaves DC in) with from 0.
+export type Spectrum = { amp: Float32Array; binHz: number; resHz: number; topHz: number; from?: number; x0?: number };
 
 export function spectrumOf(f: Frame, win: FftWindow): Spectrum {
   const amp = spectrum(f.volts, win), topHz = 1 / (2 * f.xinc);
   return { amp, binHz: topHz / amp.length, resHz: 1 / (f.volts.length * f.xinc), topHz };
 }
 
-// Highest bin in lo…hi (never bin 0, the window's DC leftover) as a fractional bin and level. A local
+// Highest bin in lo…hi (never below `first`: bin 0 is the window's DC leftover) as a fractional bin and level. A local
 // maximum is refined by a parabola through the logs of its three bins; null when the range is empty.
-export function peakIn(amp: Float32Array, lo: number, hi: number): { bin: number; amp: number } | null {
-  const from = Math.max(1, Math.round(lo)), to = Math.min(amp.length - 1, Math.round(hi));
+export function peakIn(amp: Float32Array, lo: number, hi: number, first = 1): { bin: number; amp: number } | null {
+  const from = Math.max(first, Math.round(lo)), to = Math.min(amp.length - 1, Math.round(hi));
   if (from > to) return null;
   let k = from;
   for (let i = from + 1; i <= to; i++) if (amp[i] > amp[k]) k = i;
@@ -90,8 +92,8 @@ export function peakIn(amp: Float32Array, lo: number, hi: number): { bin: number
 // The highest point within `reachHz` of `hz` (a marker's reading); null above half the sample rate.
 export function peakNear(s: Spectrum, hz: number, reachHz: number): { hz: number; amp: number } | null {
   if (!(hz <= s.topHz)) return null;
-  const found = peakIn(s.amp, (hz - reachHz) / s.binHz, (hz + reachHz) / s.binHz);
-  return found && { hz: found.bin * s.binHz, amp: found.amp };
+  const x0 = s.x0 ?? 0, found = peakIn(s.amp, (hz - reachHz - x0) / s.binHz, (hz + reachHz - x0) / s.binHz, s.from ?? 1);
+  return found && { hz: x0 + found.bin * s.binHz, amp: found.amp };
 }
 
 // Auto shows 1000 resolution steps (100 kHz at 1 ms/div), never past half the sample rate.
@@ -106,8 +108,8 @@ type Peak = {
 };
 
 export function findPeak(s: Spectrum, vdiv: number, win: FftWindow): Peak {
-  const found = peakIn(s.amp, 1, s.amp.length - 1) ?? { bin: 0, amp: 0 };
-  const hz = found.bin * s.binHz, periods = hz / s.resHz;
+  const found = peakIn(s.amp, s.from ?? 1, s.amp.length - 1, s.from ?? 1) ?? { bin: 0, amp: 0 };
+  const hz = (s.x0 ?? 0) + found.bin * s.binHz, periods = hz / s.resHz;
   let withheld: Peak['withheld'] = null;
   if (found.amp < vdiv / 50) withheld = 'none';
   else if (periods < 2) withheld = 'low';
@@ -227,7 +229,7 @@ export function harmonics(f: Frame, hz: number): Thd {
 export const MIN_FFT_SAMPLES = 64;
 type FftState = {
   samples: number; screen: number; clipped: boolean; swing: number; vdiv: number; peak: Peak | null; spanHz: number;
-  wireless: boolean; thd: Thd | null;
+  wireless: boolean; thd: Thd | null; coarse?: boolean; // coarse: a point holds many bins (its frequency rough, not the window)
 };
 export type FftNote = 'partial' | 'partialLink' | 'clipped' | 'small' | 'few' | 'low' | 'limit' | 'periods' | 'rect' | 'beyond' | 'thdSmall' | 'thdLimit';
 
@@ -242,7 +244,7 @@ export function fftNotes(s: FftState): FftNote[] {
     low: p?.withheld === 'low',
     limit: p?.withheld === 'limit',
     periods: p?.withheld === null && p.fewPeriods,
-    rect: p?.approxHz === true,
+    rect: p?.approxHz === true && !s.coarse,
     beyond: p != null && p.withheld !== 'none' && p.hz > s.spanHz,
     thdSmall: s.thd?.why === 'small',
     thdLimit: s.thd?.why === 'limit',
@@ -251,7 +253,7 @@ export function fftNotes(s: FftState): FftNote[] {
 }
 
 // Radix-2 decimation in time; N a power of two.
-function fftInPlace(re: Float64Array, im: Float64Array) {
+export function fftInPlace(re: Float64Array, im: Float64Array) {
   const N = re.length, { cos, sin } = twiddlesFor(N);
   for (let i = 1, j = 0; i < N; i++) {
     let bit = N >> 1;

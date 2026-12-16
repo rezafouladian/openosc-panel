@@ -19,6 +19,7 @@ import { VbError } from '../thrift';
 import { useVb, type VbChannel, type VbScope, type VbState } from '../store';
 import type { VbConn } from './conn';
 import { configure, conns, download, errText, fail, get, handles, initArgs, remote, set, sleep } from './core';
+import { readDevFft } from './fft';
 import { anyDigital, configureBuses, configureDigital, configureTrigger, fitDigital, readBuses, readDecoded, readDeepLogic, readDigital, readTrigger } from './logic';
 
 const REASON = ENUMS.LCI_MSO_TriggerReason;
@@ -499,6 +500,7 @@ async function acquire(alive: () => boolean): Promise<boolean> {
       const f = await deepCapture(alive, gen);
       if (!f || cfgGen !== gen) return false;
       record(f.r, f.logic, f.buses, f.thumb);
+      await readDevFft();
       return true;
     }
     const r = await capture(alive, gen);
@@ -506,6 +508,7 @@ async function acquire(alive: () => boolean): Promise<boolean> {
     const logic = readLogic(r), buses = await readDecoded(logic);
     if (cfgGen !== gen) return false;
     record(r, logic, buses);
+    await readDevFft();
     return true;
   } catch (e) {
     return superseded(e);

@@ -9,6 +9,7 @@
 import { createServer, type Socket } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { ENUMS, type Method } from '../src/vb/schema.ts';
+import { fftInPlace } from '../src/fft.ts';
 import { decodeCall, encodeReply, type Value } from '../src/vb/thrift.ts';
 import { framed, framedCut } from '../src/vb/io/pipes.ts';
 import { Inbox } from '../src/inbox.ts';
@@ -16,6 +17,14 @@ import { listening } from './fake-net.mts';
 import { BusError, busLine, busPeriod, FakeBuses, type Rec } from './vb-fake-bus.mts';
 
 const RANGES = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 0.02];
+// The device FFT's windows as cosine sums (w = Σ (−1)^k a_k cos(2πkj / (n − 1))).
+const FFT_WINDOWS: Record<string, number[]> = {
+  Rectangle: [1], Hanning: [0.5, 0.5], Hamming: [0.54, 0.46], Blackman: [0.42, 0.5, 0.08], ExactBlackman: [7938 / 18608, 9240 / 18608, 1430 / 18608],
+  BlackmanHarris: [0.42323, 0.49755, 0.07922], BlackmanHarris4Term: [0.35875, 0.48829, 0.14128, 0.01168], BlackmanNuttall: [0.3635819, 0.4891775, 0.1365995, 0.0106411],
+  BlackmanHarris7Term: [0.27105140069342, 0.43329793923448, 0.21812299954311, 0.06592544638803, 0.01081174209837, 0.00077658482522, 0.00001388721735],
+  FlatTop: [0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368], LowSidelobe: [0.323215218, 0.471492057, 0.17553428, 0.028497078, 0.001261367],
+};
+const FFT_US_PER_SAMPLE = 0.5; // the device's time (live VB-8034: 62.5 k samples 30 ms, 1 M 0.52 s)
 const MAX_POINTS = 1_048_575;
 class LciError extends Error {
   code: number;
@@ -305,7 +314,11 @@ export class FakeVb {
     const { rate, acq, pre } = this.timing;
     this.held = { t0: this.acq.reason === 0 ? this.acq.at : Math.random(), acq, pre, rate, ch: this.ch.map((c) => ({ ...c })), configId: this.configId, dataId: ++this.dataId, reason: this.acq.reason };
     this.rec = { trig: this.held.t0, acq, pre, laPeriod: 1 / this.laRate(), lines: this.dig.on.flatMap((on, k) => (on ? [k] : [])) };
+    if (this.fftLeftOn) this.fftBusyUntil = Date.now() + (Math.min(this.fftLeftOn, acq * rate) * FFT_US_PER_SAMPLE) / 1000;
   }
+  // The device's FFT left on by the last zoom read (its window's samples), and when the FFT of the last capture ends.
+  fftLeftOn = 0;
+  fftBusyUntil = 0;
   // The live daemon holds a Read until the acquisition completes, or ~250 ms: then it answers TimedOut with no
   // samples and stays armed. A stopped scope refuses it (−375909). The connection's later calls wait behind it.
   // GetNextEvent waits up to ~1 s for an event.
@@ -313,6 +326,15 @@ export class FakeVb {
     if (method === 'LCI_GetNextEvent') {
       if (this.pendingEvent(a.InstrumentHandleIn as number)) return 0;
       return this.acq.state === 1 ? Math.max(1, Math.min(EVENT_WAIT_MS, this.acq.done - Date.now() + 1)) : EVENT_WAIT_MS;
+    }
+    // Left on, the device's FFT runs after every capture, and the next Run or zoom read waits for it (live VB-8034).
+    const busy = this.fftBusyUntil - Date.now();
+    if ((method === 'LCI_MSO_Run' || method === 'LCI_MSO_ZoomReadScope') && busy > 0) return busy + (method === 'LCI_MSO_ZoomReadScope' && a.EnableFFT ? 1 : 0);
+    // The device's FFT takes its time, unless it is the same call again (live: ~1 ms).
+    if (method === 'LCI_MSO_ZoomReadScope' && a.EnableFFT && this.held) {
+      if (JSON.stringify(a) === this.fftKey) return 1;
+      const n = Math.min((a.MainZoomWindowSize as number) / 3e9, this.held.acq) * this.held.rate;
+      return Math.round((n * FFT_US_PER_SAMPLE) / 1000);
     }
     if (method !== 'LCI_MSO_Read' || this.acq.state !== 1) return 0;
     return Math.max(0, Math.min(READ_HOLD_MS, this.acq.done - Date.now()));
@@ -364,13 +386,50 @@ export class FakeVb {
       return { raw: new Uint8Array(raw.buffer), per, t0: Math.round(lo * 1e12) };
     };
     const main = part(a.MainZoomSamplePeriod as number, a.MainZoomWindowSize as number, a.MainZoomOffset as number, a.MainZoomSampleMode === ENUMS.LCI_MSO_SamplingMode.PeakDetect);
+    this.fftLeftOn = a.EnableFFT ? Math.round(((a.MainZoomWindowSize as number) / 3e9) * c.rate) : 0;
+    const fft = a.EnableFFT ? this.fftOf(a, on[a.FFTChannel as number]) : { FFTRealSamples: new Uint8Array(0), FFTImaginarySamples: new Uint8Array(0), FFTDeltaFrequency: 0, FFTStartFrequency: 0, FFTSize: 0 };
     const thumb = a.ZoomThumb ? part(a.ThumbZoomSamplePeriod as number, a.ThumbZoomWindowSize as number, a.ThumbZoomOffset as number, true) : { raw: new Uint8Array(0), per: 0, t0: 0 };
     return {
       TriggerReason: c.reason, Channels: on.map(([, i]) => i), VerticalRanges: on.map(([ch]) => RANGES.indexOf(ch.range / ch.probe)), VoltageOffsets: on.map(([ch]) => ch.offset),
       ProbeAttenuations: on.map(([ch]) => ch.probe), DataID: c.dataId, ThumbRawSamples: thumb.raw, ThumbCoercedSamplePeriod: thumb.per, ThumbT0OffsetFromTrigger: thumb.t0,
-      MainRawSamples: main.raw, MainCoercedSamplePeriod: main.per, MainT0OffsetFromTrigger: main.t0, FFTRealSamples: new Uint8Array(0), FFTImaginarySamples: new Uint8Array(0),
-      FFTDeltaFrequency: 0, FFTStartFrequency: 0, FFTSize: 0, ScopeDataFormat: 1,
+      MainRawSamples: main.raw, MainCoercedSamplePeriod: main.per, MainT0OffsetFromTrigger: main.t0, ...fft, ScopeDataFormat: 1,
     };
+  }
+  // The device's FFT of a channel over the main window (live VB-8034, src/vb/devFft.ts): every sample at the record's
+  // rate, as codes (volts × 120 ÷ range: the DC left in), windowed and divided by the window's mean, zero-padded to a
+  // power of two; buckets of whole bins from the lowest frequency asked rounded down to a whole step, to the highest,
+  // each the bin of largest magnitude. A step under a bin: −375994.
+  fftKey = '';
+  private fftOf(a: Req, chan: readonly [Ch, number] | undefined) {
+    const c = this.held!;
+    if (!chan) throw new LciError(-375902, '{}');
+    const [ch, i] = chan, mid = (a.MainZoomOffset as number) / 3e9, half = (a.MainZoomWindowSize as number) / 6e9, dt = 1 / c.rate;
+    const lo = Math.max(-c.pre, mid - half), hi = Math.min(c.acq - c.pre, mid + half), n = Math.max(2, Math.floor((hi - lo) / dt) + 1);
+    const P = 2 ** Math.ceil(Math.log2(n)), bin = c.rate / P, per = Math.floor((a.FFTZoomDeltaFrequency as number) / bin);
+    if (per < 1) throw new LciError(-375994, '{"error":"Can\'t zoom in"}');
+    const name = Object.entries(ENUMS.LCI_MSO_FFTWindow).find(([, v]) => v === a.FFTWindowType)?.[0] ?? 'Hanning', co = FFT_WINDOWS[name];
+    const re = new Float64Array(P), im = new Float64Array(P);
+    let wsum = 0;
+    for (let j = 0; j < n; j++) {
+      let w = 0;
+      for (let k = 0; k < co.length; k++) w += (k % 2 ? -1 : 1) * co[k] * Math.cos((2 * Math.PI * k * j) / (n - 1));
+      wsum += w;
+      const v = this.signal(i, c.t0 + lo + j * dt) + (Math.random() - 0.5) * ch.range * 0.004;
+      re[j] = w * Math.max(-128, Math.min(127, Math.round(((v - ch.offset) * 120) / ch.range))) + (w * ch.offset * 120) / ch.range;
+    }
+    for (let j = 0; j < n; j++) re[j] *= n / wsum;
+    fftInPlace(re, im);
+    const s0 = Math.floor((a.FFTZoomMinFrequency as number) / (per * bin)) * per;
+    const count = Math.max(0, Math.min(Math.floor(((a.FFTZoomMaxFrequency as number) - s0 * bin) / (per * bin)) + 1, Math.ceil((P / 2 + 1 - s0) / per)));
+    const outRe = new DataView(new ArrayBuffer(4 * count)), outIm = new DataView(new ArrayBuffer(4 * count));
+    for (let b = 0; b < count; b++) {
+      let best = s0 + b * per;
+      for (let k = best + 1; k < Math.min(s0 + (b + 1) * per, P / 2 + 1); k++) if (Math.hypot(re[k], im[k]) > Math.hypot(re[best], im[best])) best = k;
+      outRe.setFloat32(4 * b, re[best], true);
+      outIm.setFloat32(4 * b, im[best], true);
+    }
+    this.fftKey = JSON.stringify(a);
+    return { FFTRealSamples: new Uint8Array(outRe.buffer), FFTImaginarySamples: new Uint8Array(outIm.buffer), FFTDeltaFrequency: per * bin, FFTStartFrequency: s0 * bin, FFTSize: n };
   }
   // The enabled lines, transition-encoded: an entry (u32 LE sample index, u64 LE word with bit k = line k) at the
   // record's start and at every change, then an end marker at the record length (live VB-8034).

@@ -13,7 +13,7 @@ export const THUMB_POINTS = 1000; // the overview bar's buckets, until the bar g
 // The rate filling the memory over `acq` seconds (model.ts pickRate keeps within it).
 export const deepRate = (acq: number) => pickRate(acq, MAX_POINTS);
 
-const ticksOf = (v: VbView) => ({ size: Math.round(v.span * TICKS), offset: Math.round((v.t0 + v.span / 2) * TICKS) });
+export const ticksOf = (v: VbView) => ({ size: Math.round(v.span * TICKS), offset: Math.round((v.t0 + v.span / 2) * TICKS) });
 
 // The thumbnail's window: about `buckets` buckets over the record, each a whole number of samples, with the trigger
 // in the middle of one. The trigger falls anywhere within a sample from one capture to the next, so an edge on a

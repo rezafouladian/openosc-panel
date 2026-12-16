@@ -52,6 +52,7 @@
     "check:vb": "node --import ./scripts/ts-resolve.mjs scripts/check-vb.mts",
     "check:tek": "node --import ./scripts/ts-resolve.mjs scripts/check-tek.mts",
     "vb:bridge": "node scripts/vb-bridge.mjs",
+    "vb:bridge:pages": "node scripts/vb-bridge.mjs --app https://rezafouladian.github.io/openosc-panel/",
     "vb:schema": "node scripts/gen-vb-schema.mjs",
     "vb:fake": "node --import ./scripts/ts-resolve.mjs scripts/vb-fake.mts",
     "tek:fake": "node --import ./scripts/ts-resolve.mjs scripts/tek-fake.mts"

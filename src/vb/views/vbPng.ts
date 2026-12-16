@@ -5,12 +5,12 @@ import { fmtStable, fmtVolt } from '../../format';
 import { t } from '../../i18n';
 import { colors } from '../../theme';
 import { savePlotPng, type PngText } from '../../views/plotPng';
-import { fftNoteTexts, fftPngParts } from '../../views/ScopeFft';
+import { fftPngParts } from '../../views/ScopeFft';
 import { persistLine } from '../../views/ScopePersist';
 import * as vb from '../io';
 import { DIG_LINES, digLabel } from '../model';
 import { useVb, type VbState } from '../store';
-import { vbFftCanvas, vbFftModel } from './VbFft';
+import { vbFftCanvas, vbFftModel, vbFftNotes } from './VbFft';
 import { chText } from './vbText';
 import { vbMathLabel } from './VbMath';
 import { xyTag } from './VbXy';
@@ -48,7 +48,7 @@ function pngLines(add: PngText, s: VbState, withFft: boolean) {
   const cells = s.xy ? [] : cursorCells(s.cursors, s.cur, s.scope, s.zoom);
   if (cells.length) add(['CUR', ...cells.map((x) => `${x.l} ${x.v}`)], '   ', c.accent);
   if (withFft) {
-    const m = vbFftModel(), fft = fftPngParts(m, fftNoteTexts(m, null));
+    const m = vbFftModel(), fft = fftPngParts(m, vbFftNotes(m));
     add(fft.caption, ' · ', c.fft);
     add(fft.cells, '   ', c.fft);
     notes.push(...fft.notes);

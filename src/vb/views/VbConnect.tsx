@@ -20,7 +20,7 @@ export function VbConnect() {
         host: t('VirtualBench address (IP or host name)'),
         placeholder: '192.168.1.50',
         ownBridge: t('The bridge serving this page relays to the VirtualBench (TCP 9090).'),
-        noBridge: t('A browser cannot open the VirtualBench\'s TCP port itself. Run the bridge on this computer: npm run build, then npm run vb:bridge, and open http://localhost:8090/. Or enter the address of a bridge that is running.'),
+        noBridge: t('A browser cannot open the VirtualBench\'s TCP port itself. Run the bridge on this computer: npm run vb:bridge:pages (nothing to build), or npm run build, then npm run vb:bridge; and open http://localhost:8090/. Or enter the address of a bridge that is running.'),
         usb: [t('No driver: the browser talks to the VirtualBench\'s HID interface (WebHID)'), t('Pick the "NI VB-80xx" or Digilent ADP entry in the browser\'s list'), t('USB is slower than Ethernet: the scope reads fewer points per frame')],
         noUsb: t('This browser or page has no WebHID: use Chrome, Edge or Opera on a desktop, from https or localhost.'),
       }}

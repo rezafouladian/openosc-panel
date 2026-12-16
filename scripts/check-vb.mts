@@ -9,6 +9,9 @@ import { MEAS_KEYS, measure } from '../src/meas.ts';
 import { histogram } from '../src/stats.ts';
 import { decimate, REC_MAX } from '../src/recording.ts';
 import { localBridge } from './fake-net.mts';
+import { createServer } from 'node:http';
+import { createConnection, type Socket } from 'node:net';
+import { appServer } from './vb-bridge.mjs';
 import { decodeCall, decodeReply, encodeCall, encodeReply, messageEnd, rangeOf, VbError } from '../src/vb/thrift.ts';
 import { framed, framedCut, type MsgPipe } from '../src/vb/io/pipes.ts';
 import { Inbox } from '../src/inbox.ts';
@@ -21,7 +24,10 @@ import { levelRange, vbDragPatch, vbHandles } from '../src/vb/views/vbHandles.ts
 import { BUS_DEFAULTS, BUS_TYPE, busArgs, busLines, busMark, busOf, parallelOf, readBusBlob, sameOnDevice, withPanelSide, withParallel, type VbBus, STATE, zoomWindow, type VbBus, type VbDecoded } from '../src/vb/bus.ts';
 import { ENUMS } from '../src/vb/schema.ts';
 import { dataReady, deepRate, joinedSpans, mainRead, readThumb, THUMB_POINTS, zoomLogic, zoomScopeArgs } from '../src/vb/deep.ts';
-import { deepOf } from '../src/vb/io/index.ts';
+import { deepOf, devFft } from '../src/vb/io/index.ts';
+import { devFftArgs, devSpectrum, DEV_FFT_POINTS } from '../src/vb/devFft.ts';
+import { findPeak, spectrumOf } from '../src/fft.ts';
+import { voltsPerCode } from '../src/vb/model.ts';
 
 const vb = useVb.getState;
 // The browser's storage, in memory (the zoom's view is kept there: io/scope.ts zoomStart).
@@ -360,6 +366,33 @@ assert.equal(await opens(Page), true, 'the bridge relays for its own pages');
 assert.equal(await opens(class extends Page { constructor(u: string | URL) { super(u, 'https://elsewhere.example'); } }), false, 'and refuses other sites');
 assert.equal(await opens(Plain), false, 'and clients without an origin');
 globalThis.WebSocket = Page;
+
+// --app: the published panel served by the bridge from its site, the last copy kept when the site is down.
+{
+  const site = createServer((req, res) => {
+    const body = req.url === '/panel/' ? 'index' : req.url === '/panel/a.js?v=1' ? 'script' : null;
+    res.writeHead(body ? 200 : 404, { 'Content-Type': req.url?.includes('.js') ? 'text/javascript' : 'text/html' });
+    res.end(body ?? 'not found');
+  });
+  await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+  const at = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
+  const front = createServer(appServer(`${at}/panel`, null));
+  await new Promise<void>((ok) => front.listen(0, '127.0.0.1', ok));
+  const get = async (path: string) => {
+    const r = await fetch(`http://127.0.0.1:${(front.address() as { port: number }).port}${path}`);
+    return [r.status, await r.text(), r.headers.get('content-type')] as const;
+  };
+  assert.deepEqual(await get('/'), [200, 'index', 'text/html'], '--app serves the site\'s page at /');
+  assert.deepEqual(await get('/a.js?v=1'), [200, 'script', 'text/javascript'], 'and its files, query and type kept');
+  assert.equal((await get('/missing'))[0], 404, 'and its 404s');
+  assert.equal((await get('/%2e%2e/secret'))[0], 404, 'nothing outside the site\'s path: ../ stays inside');
+  assert.equal(JSON.parse((await get('/vb/hello'))[1]).bridge, 'virtualbench', 'the bridge still answers /vb/hello');
+  await new Promise((ok) => site.close(ok));
+  site.closeAllConnections();
+  assert.deepEqual(await get('/'), [200, 'index', 'text/html'], 'the site down: the last copy');
+  assert.equal((await get('/other'))[0], 502, 'and with no copy and no build, 502');
+  front.close();
+}
 
 // Plot handles (as the ZOYI scope's): where the tags sit, and what a drag sets.
 {
@@ -873,10 +906,101 @@ await until(() => fake.autoTimeout === autoFor(tdiv0), 'timeout back with the ti
   await until(() => fake.ch[0].on && vb().frameSeq > n + 3, 'and come back on', 4000);
 }
 // Pattern and pulse-width triggers, in Normal sweep with D0–D7 on (the simulator's 100 kHz counter) and CH1 the
+// ---------------------------------------------------------------- the device's FFT (devFft.ts)
+{
+  // 80 ms at 12.5 MS/s: 1 M samples, padded to 2^20 (bins of 11.92 Hz); Auto: 1000 resolutions of 12.5 Hz in bins,
+  // Full: half the rate in buckets of 128 bins (4096).
+  const rec = { t0: -0.04, span: 0.08 }, bin = 12.5e6 / 2 ** 20;
+  const auto = devFftArgs(rec, 12.5e6, 1, false, 'Hanning'), full = devFftArgs(rec, 12.5e6, 1, true, 'FlatTop');
+  assert.deepEqual([auto.MainZoomWindowSize, auto.MainZoomOffset, auto.FFTChannel, auto.FFTWindowType], [240e6, 0, 1, 'Hanning']);
+  near(auto.FFTZoomMaxFrequency, 12500, 1e-6, 'Auto: 1000 resolutions');
+  near(auto.FFTZoomDeltaFrequency / bin, 1, 1e-5, 'a bin a point');
+  near(full.FFTZoomMaxFrequency, 6.25e6, 1e-3, 'Full: half the rate');
+  assert.equal(Math.round(full.FFTZoomDeltaFrequency / bin), 128, 'buckets of 128 bins');
+  assert.ok(full.FFTZoomMaxFrequency / full.FFTZoomDeltaFrequency <= DEV_FFT_POINTS, 'at most DEV_FFT_POINTS');
+  assert.ok(full.FFTZoomDeltaFrequency / bin > 128, 'a hair over: the device takes whole bins');
+  assert.equal(auto.MainZoomSamplePeriod, Math.floor(240e6 / 256), 'a few samples of the window');
+  // From past the DC's lobe: Hanning's 2 resolutions are 2.1 bins, so from bin 3 (asked half a bin on).
+  near(auto.FFTZoomMinFrequency / bin, 3.5, 1e-9, 'past the DC\'s lobe');
+  near(full.FFTZoomMinFrequency / bin, 6.5, 1e-9, 'Flat Top: 5 resolutions, 5.2 bins (the device starts at 0 for buckets so wide)');
+  // An answer: 1000 samples at 1 MS/s (bins of 1e6 / 1024 Hz) from bin 3, CH3 second among those on at 1 V × 10; a
+  // sine's bin 100 (point 97, |X| = 3 + 4i → 5): amplitude 2 × 5 ÷ 1000 codes.
+  const b1 = 1e6 / 1024, re = new DataView(new ArrayBuffer(4 * 200)), im = new DataView(new ArrayBuffer(4 * 200));
+  re.setFloat32(4 * 97, 3, true); im.setFloat32(4 * 97, 4, true);
+  const d = devSpectrum({ FFTRealSamples: new Uint8Array(re.buffer), FFTImaginarySamples: new Uint8Array(im.buffer), FFTSize: 1000, FFTDeltaFrequency: b1, FFTStartFrequency: 3 * b1,
+    VerticalRanges: [3, 4], ProbeAttenuations: [1, 10] }, 1, 1e6, 'Hanning')!;
+  assert.deepEqual([d.samples, d.per, d.sp.amp.length, d.sp.from], [1000, 1, 200, 0], 'every point read: no DC in them');
+  near(d.sp.x0!, 3 * b1, 1e-9, 'from the start frequency');
+  near(d.sp.amp[97], (2 * 5 * voltsPerCode(4, 10)) / 1000, 1e-9, 'peak volts');
+  near(d.sp.resHz, 1000, 1e-9);
+  near(d.sp.topHz, 5e5, 1e-9);
+  near(findPeak(d.sp, 0.01, 'HANN').hz, 100 * b1, 1e-6, 'the peak\'s frequency');
+  // Buckets of 8 bins (the device starts at 0): a point at the middle of its bucket, the first (the DC's) left out.
+  const c = devSpectrum({ FFTRealSamples: new Uint8Array(re.buffer), FFTImaginarySamples: new Uint8Array(im.buffer), FFTSize: 1000, FFTDeltaFrequency: 8 * b1, FFTStartFrequency: 0 }, 0, 1e6, 'Hanning')!;
+  assert.deepEqual([c.per, c.sp.from], [8, 1]);
+  near(c.sp.x0!, 4 * b1, 1e-9, 'the first bucket\'s middle');
+  // FlatTop's lobe: 5 resolutions, 5.12 bins: from bin 6, the first point past it when the answer starts at bin 3.
+  assert.equal(devSpectrum({ FFTRealSamples: new Uint8Array(re.buffer), FFTImaginarySamples: new Uint8Array(im.buffer), FFTSize: 1000, FFTDeltaFrequency: b1, FFTStartFrequency: 3 * b1 }, 0, 1e6, 'FlatTop')!.sp.from, 3);
+  assert.equal(devSpectrum({ FFTSize: 1000, FFTDeltaFrequency: 0 }, 0, 1e6, 'Hanning'), null, 'no spectrum');
+}
+
 // 1 kHz 0–5 V square. Each frame's trigger is where the condition says; a width out of reach waits.
 // Deep memory: the event session; the record fills the memory and is read through the window and the thumbnail (no
 // Read); the zoom is live and moves the window; a setting moves the ConfigID and frames go on; the lines come from
 // their own zoom read; stopped, a zoom reads the held record again; off, the record is the screen again.
+// A fake WebHID interface of the VirtualBench: a connection of its own to the simulator (framed TCP), the reports cut
+// and joined as the device does (512 bytes: id 0xD5, u16 LE length, up to 509 bytes of the unframed stream).
+class FakeHid {
+  opened = false;
+  sent = 0;
+  calls: string[] = [];
+  productName = 'NI VB-8034';
+  collections = [{ usagePage: 0xff00, usage: 1 }];
+  private sock: Socket | null = null;
+  private fns = new Set<(e: { reportId: number; data: DataView }) => void>();
+  private out = new Uint8Array(0);
+  private back = new Uint8Array(0);
+  async open() {
+    const sock = createConnection(9090, '127.0.0.1');
+    await new Promise<void>((ok, no) => { sock.once('connect', () => ok()); sock.once('error', no); });
+    sock.on('data', (d) => {
+      this.back = joined(this.back, d);
+      for (let n; (n = framedCut(this.back)) > 0;) {
+        const msg = this.back.subarray(4, n);
+        this.back = this.back.slice(n);
+        for (let i = 0; i < msg.length; i += 509) {
+          const r = new Uint8Array(511), piece = msg.subarray(i, i + 509);
+          r[0] = piece.length & 0xff; r[1] = piece.length >> 8; r.set(piece, 2);
+          setTimeout(() => { for (const fn of this.fns) fn({ reportId: 0xd5, data: new DataView(r.buffer) }); });
+        }
+      }
+    });
+    this.sock = sock;
+    this.opened = true;
+  }
+  async sendReport(id: number, data: BufferSource) {
+    assert.equal(id, 0xd5);
+    const d = new Uint8Array(data as ArrayBuffer), n = d[0] | (d[1] << 8);
+    assert.equal(d.length, 511, 'a whole report');
+    if (n === 0xffff) return;
+    if (n === 0xfffe) return void this.sock?.end();
+    this.out = joined(this.out, d.subarray(2, 2 + n));
+    for (let e; (e = messageEnd(this.out)) > 0;) {
+      const msg = this.out.slice(0, e);
+      this.out = this.out.slice(e);
+      this.sent++;
+      this.calls.push(decodeCall(msg).method);
+      this.sock!.write(framed(msg));
+    }
+  }
+  async close() { this.sock?.destroy(); this.opened = false; }
+  addEventListener(_: 'inputreport', fn: (e: { reportId: number; data: DataView }) => void) { this.fns.add(fn); }
+  removeEventListener(_: 'inputreport', fn: (e: { reportId: number; data: DataView }) => void) { this.fns.delete(fn); }
+}
+const joined = (a: Uint8Array, b: Uint8Array) => { const r = new Uint8Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };
+let hidGranted: FakeHid[] = [];
+Object.defineProperty(globalThis.navigator, 'hid', { configurable: true, value: { getDevices: async () => hidGranted, requestDevice: async () => hidGranted } });
+
 async function checkDeep() {
   assert.equal(vb().deepOk, true, 'the event session opened');
   const frames = (n: number, what: string) => { const k = vb().frameSeq; return until(() => vb().frameSeq >= k + n, what, 8000); };
@@ -967,6 +1091,68 @@ async function checkDeep() {
   assert.ok(calls('LCI_MSO_Read') > r0, 'Read again');
 }
 const near0 = (a: number, b: number) => Math.abs(a - b) <= Math.abs(b) * 1e-9;
+
+// The device's FFT of CH1's 1 kHz 0–5 V square (fundamental 4/π × 2.5 V): the screen's record, then a stopped
+// capture read again for another window, then deep memory's whole record; never more than about half the time.
+async function checkDevFft() {
+  const fftCalls = () => fake.calls.filter((c) => c.method === 'LCI_MSO_ZoomReadScope' && c.args.EnableFFT).length;
+  const peakOf = (what: string) => {
+    const d = devFft.last!, p = findPeak(d.sp, vb().scope.ch[0].vdiv, 'HANN');
+    near(p.hz, 1000, 2 * d.sp.binHz, `${what}: the peak at 1 kHz (${p.hz})`);
+    near(p.amp, (4 / Math.PI) * 2.5, 0.08, `${what}: its level (${p.amp})`);
+    return p;
+  };
+  assert.equal(deepOf(vb()), false, 'the screen\'s record');
+  const { tdiv, pos } = vb().scope;
+  set({ fft: true, fftSrc: 0, fftDev: true, fftDevWin: 'Hanning', fftSpan: 'AUTO', run: true });
+  await until(() => devFft.last?.ch === 0 && devFft.last.window === 'Hanning', 'a device spectrum', 8000);
+  const d = devFft.last!, n = vb().timing!.points;
+  assert.ok(Math.abs(d.samples - n) <= 2, `every sample of the record (${d.samples} of ${n})`);
+  assert.equal(d.record, false);
+  const own = findPeak(spectrumOf(scopeData.traces[0].frame, 'HANN'), vb().scope.ch[0].vdiv, 'HANN'), dev = peakOf('screen');
+  near(dev.amp, own.amp, own.amp * 0.03, `the panel's level alike (${own.amp})`);
+  // Paced: a spectrum per its own cost at most.
+  const f0 = fftCalls(), c0 = scopeData.captures;
+  await until(() => scopeData.captures >= c0 + 12, 'captures', 8000);
+  assert.ok(fftCalls() - f0 <= (scopeData.captures - c0) / 2 + 1, `fewer spectra than captures (${fftCalls() - f0} of ${scopeData.captures - c0})`);
+  // Stopped: another window reads the held record again.
+  set({ run: false });
+  await until(() => vb().stat === 'STOP', 'stopped');
+  await until(() => fake.fftLeftOn === 0, 'the device\'s FFT turned off after its read (left on, every capture pays for it)');
+  const runs = fake.calls.filter((c) => c.method === 'LCI_MSO_Run').length;
+  set({ fftDevWin: 'FlatTop' });
+  await until(() => devFft.last?.window === 'FlatTop', 'the stopped record, Flat Top');
+  peakOf('flat top');
+  await until(() => fake.fftLeftOn === 0, 'and off again');
+  assert.equal(fake.calls.filter((c) => c.method === 'LCI_MSO_Run').length, runs, 'no capture');
+  // Deep memory's whole record (500 µs/div: 80 ms, 1 M samples): its resolution, Auto in bins, Full in buckets.
+  vb().patch('scope', { deep: true, tdiv: 5e-4, pos: 50 });
+  set({ fftRecord: true, fftDevWin: 'Hanning', run: true });
+  await until(() => devFft.last?.record === true && devFft.last.window === 'Hanning' && devFft.last.samples > 0.9e6, 'the whole record\'s spectrum', 20000);
+  near(devFft.last!.sp.resHz, 12.5, 0.1, 'resolution 12.5 Hz');
+  assert.equal(devFft.last!.per, 1, 'Auto: every bin');
+  peakOf('record');
+  set({ fftSpan: 'FULL' });
+  await until(() => (devFft.last?.per ?? 0) > 1, 'Full: buckets', 20000);
+  assert.ok(devFft.last!.sp.amp.length <= DEV_FFT_POINTS + 1, `${devFft.last!.sp.amp.length} points`);
+  {
+    // The first bucket (0 to 1.5 kHz: the DC and the fundamental) left out: the 3rd harmonic is the peak, to a bucket.
+    const d = devFft.last!, p = findPeak(d.sp, vb().scope.ch[0].vdiv, 'HANN');
+    assert.equal(d.sp.from, 1, 'the DC\'s bucket left out');
+    near(p.hz, 3000, d.sp.binHz, `Full: the 3rd harmonic to a bucket (${p.hz})`);
+    near(p.amp, (4 / Math.PI / 3) * 2.5 * 0.92, 0.08, `Full: its level, within Hann's scalloping (3 kHz is 0.34 bin off one: −0.65 dB) (${p.amp})`);
+  }
+  near(devFft.last!.sp.amp.length * devFft.last!.sp.binHz, 6.25e6, 6.25e6 * 0.01, 'to half the rate');
+  assert.equal(vb().error, null, vb().error ?? 'no error');
+  // Off: the panel's own again, nothing asked of the device.
+  set({ fftDev: false, fftRecord: false, fftSpan: 'AUTO', fft: false });
+  assert.equal(devFft.last, null, 'forgotten');
+  const f1 = fftCalls(), c1 = scopeData.captures;
+  await until(() => scopeData.captures >= c1 + 2, 'captures', 8000);
+  assert.equal(fftCalls(), f1, 'no device FFT');
+  assert.equal(fake.fftLeftOn, 0, 'none left on');
+  vb().patch('scope', { deep: false, tdiv, pos });
+}
 
 async function checkPatternAndWidth() {
   const setTrig = (p: object) => vb().patch('scope', { trig: { ...vb().scope.trig, ...p } });
@@ -1232,6 +1418,7 @@ async function checkBuses() {
   await checkGlitch();
   await checkBuses();
   await checkDeep();
+  await checkDevFft();
 
   vb().patch('scope', { sweep: 'AUTO', ch: ch0.map((c) => ({ ...c, on: false })) });
   await until(() => fake.ch.every((c) => !c.on), 'every channel off');
@@ -1309,6 +1496,38 @@ assert.deepEqual(vb().open, { dmm: true, scope: true, gen: true, ps: false });
 assert.match(vb().error ?? '', /power supply: .*-375903/);
 await disconnect();
 fake.holders.ps = null;
+
+// USB: four HID interfaces (FakeHid), three for the instruments and the fourth for zoom's event session.
+{
+  const hids = [0, 1, 2, 3].map(() => new FakeHid());
+  hidGranted = hids;
+  await connect({ via: 'usb' });
+  assert.deepEqual([vb().link, vb().via, vb().info?.iface, vb().deepOk], ['connected', 'usb', 'USB', true], 'over USB, with zoom');
+  assert.ok(hids.every((h) => h.opened && h.sent > 0), 'each interface used');
+  assert.ok(hids[3].calls.includes('LCI_GetNextEvent') && !hids[3].calls.includes('LCI_MSO_Run'), 'the fourth: the event session alone');
+  setTab('scope');
+  const k = vb().frameSeq;
+  vb().patch('scope', { deep: true, tdiv: 1e-3, pos: 10, sweep: 'AUTO', run: true });
+  await until(() => near0(fake.timing.acq, 0.1) && vb().frameSeq >= k + 3, 'deep frames over USB', 10000);
+  assert.ok(hids[0].calls.includes('LCI_MSO_ZoomReadScope') && !hids[0].calls.includes('LCI_MSO_Read'), 'zoom reads on the scope\'s interface');
+  const f = scopeData.traces[0].frame;
+  assert.ok(f.volts.length <= TARGET_POINTS.usb * 1.05, `a USB-sized window (${f.volts.length} samples)`);
+  near(f.xinc * f.volts.length, 10e-3, 1e-4, 'of the screen: 10 ms');
+  set({ fft: true, fftSrc: 0, fftDev: true, fftDevWin: 'Hanning', fftSpan: 'AUTO' });
+  await until(() => devFft.last?.window === 'Hanning', 'the device\'s FFT over USB', 10000);
+  near(findPeak(devFft.last!.sp, vb().scope.ch[0].vdiv, 'HANN').hz, 1000, 2 * devFft.last!.sp.binHz, 'its peak at 1 kHz');
+  set({ fft: false, fftDev: false });
+  await disconnect();
+  assert.deepEqual(Object.values(fake.holders), [null, null, null, null], 'every session released');
+  await until(() => hids.every((h) => !h.opened), 'every interface closed');
+  // Three interfaces granted: no zoom (its title says why), the rest works, the record a screen's.
+  hidGranted = [0, 1, 2].map(() => new FakeHid());
+  await connect({ via: 'usb' });
+  assert.deepEqual([vb().link, vb().deepOk, vb().open.scope], ['connected', false, true], 'three interfaces: no zoom');
+  assert.ok((vb().timing?.points ?? Infinity) <= TARGET_POINTS.usb * 1.01, 'a screen\'s record');
+  await disconnect();
+  assert.deepEqual(Object.values(fake.holders), [null, null, null, null]);
+}
 
 // A device that is not there: the bridge's reason reaches the panel.
 await device.close();

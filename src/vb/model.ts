@@ -77,6 +77,8 @@ export const BW_LIMIT = 20e6;
 const RANGE_VOLTS = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 0.02];
 const rangeVolts = (e: number) => RANGE_VOLTS[e] ?? 1;
 const CODES_PER_RANGE = 120;
+// Volts a code at a range (LCI_MSO_VerticalRange) and probe.
+export const voltsPerCode = (range: number | undefined, probe: number | undefined) => (rangeVolts(range ?? 4) * (probe ?? 1)) / CODES_PER_RANGE;
 const TICKS_PER_SECOND = 3e9; // trigger ticks
 export const MAX_RATE = 1.5e9;
 const MAX_DIVISOR = 98304; // the slowest clock, ≈ 15.26 kS/s (ConfigureTiming refuses lower)
@@ -121,7 +123,7 @@ export function readTraces(r: ScopeRead, seq: number): VbTrace[] {
   const xinc = (r.ScopeSamplePeriodInTriggerTicks || 1) / TICKS_PER_SECOND;
   const xorig = (r.ScopeT0OffsetFromTrigger ?? 0) * 1e-12;
   return chans.map((ch, k) => {
-    const scale = (rangeVolts(r.VerticalRanges?.[k] ?? 4) * (r.ProbeAttenuations?.[k] ?? 1)) / CODES_PER_RANGE;
+    const scale = voltsPerCode(r.VerticalRanges?.[k], r.ProbeAttenuations?.[k]);
     const offset = r.VoltageOffsets?.[k] ?? 0;
     const volts = new Float32Array(n);
     let clipped = false;

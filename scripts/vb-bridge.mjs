@@ -5,6 +5,12 @@
 //
 //   npm run build && node scripts/vb-bridge.mjs            → http://localhost:8090/
 //   node scripts/vb-bridge.mjs --port 8090 --dir dist --listen 127.0.0.1 --allow-origin https://example.org
+//   node scripts/vb-bridge.mjs --app https://rezafouladian.github.io/openosc-panel/   → the published panel at
+//     http://localhost:8090/ (nothing to build; `dist` only if the site cannot be reached), its origin allowed too
+//
+// Why --app: a page from https may not open a ws:// socket (mixed content). Chrome and Firefox let it reach loopback,
+// Safari does not, so the https site cannot use a bridge here in Safari. Served through the bridge, the page and its
+// socket share http://localhost, which every browser treats as a secure context (WebHID, WebUSB still work).
 //
 // `npm run dev` has the same bridge built in (vite.config.ts). Safety: only ports 9090, 4000, 111 (the portmapper, asked
 // for VXI-11's port and nothing else) and the port it names are ever dialled, only pages
@@ -173,6 +179,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 
 function serveStatic(root, req, res) {
   if (req.url === '/vb/hello') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(HELLO); }
+  if (!root) { res.writeHead(502, { 'Content-Type': 'text/plain' }); return res.end('the panel\'s site cannot be reached, and no local build was found'); }
   let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (path.endsWith('/')) path += 'index.html';
   const file = normalize(join(root, path));
@@ -184,13 +191,51 @@ function serveStatic(root, req, res) {
   createReadStream(file).pipe(res);
 }
 
+// The panel from `app` (a web address ending in /), fetched per request so it is always the published version, the
+// last copy of each file kept for when the site cannot be reached, then `root` (a local build, or null).
+export function appServer(app, root, log = () => {}) {
+  const base = new URL(app.endsWith('/') ? app : `${app}/`);
+  const kept = new Map();
+  const send = (res, { status, type, body }) => {
+    res.writeHead(status, { 'Content-Type': type, 'Content-Length': body.length, 'Cache-Control': 'no-cache' });
+    res.end(body);
+  };
+  return async (req, res) => {
+    if (req.url === '/vb/hello' || (req.method !== 'GET' && req.method !== 'HEAD')) return serveStatic(root, req, res);
+    const asked = new URL(req.url, 'http://x'); // resolves ./ and ../ within the path
+    const url = new URL(asked.pathname.slice(1) + asked.search, base);
+    if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) { res.writeHead(403); return res.end(); }
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(DIAL_MS * 2) });
+      // fetch has undone any Content-Encoding: the body goes out as it is, with its type only.
+      const got = { status: r.status, type: r.headers.get('content-type') ?? 'application/octet-stream', body: Buffer.from(await r.arrayBuffer()) };
+      if (r.ok) kept.set(url.href, got);
+      if (r.ok || !root) return send(res, got);
+    } catch (e) {
+      const copy = kept.get(url.href);
+      log(`${url.href}: ${e.cause?.code ?? e.message}${copy ? ' (last copy served)' : root ? ' (local build served)' : ''}`);
+      if (copy) return send(res, copy);
+    }
+    serveStatic(root, req, res);
+  };
+}
+
 function main(argv) {
   const opt = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : fallback; };
-  const port = +opt('port', 8090), listen = opt('listen', '127.0.0.1'), root = resolve(opt('dir', 'dist'));
+  const port = +opt('port', 8090), listen = opt('listen', '127.0.0.1'), app = opt('app');
+  let root = resolve(opt('dir', 'dist'));
   const allowOrigins = argv.flatMap((a, i) => (a === '--allow-origin' ? [argv[i + 1]] : []));
-  try { statSync(join(root, 'index.html')); } catch { console.error(`No panel in ${root}: run \`npm run build\` first (or pass --dir).`); process.exit(1); }
-  const server = createServer((req, res) => serveStatic(root, req, res));
-  attachBridge(server, { allowOrigins, log: (m) => console.log(`[bridge] ${m}`) });
+  const log = (m) => console.log(`[bridge] ${m}`);
+  try { statSync(join(root, 'index.html')); } catch {
+    if (!app) { console.error(`No panel in ${root}: run \`npm run build\` first (or pass --dir, or --app <address>).`); process.exit(1); }
+    root = null;
+  }
+  if (app) {
+    try { allowOrigins.push(new URL(app).origin); } catch { console.error(`--app: not a web address: ${app}`); process.exit(1); }
+  }
+  const server = createServer(app ? appServer(app, root, log) : (req, res) => serveStatic(root, req, res));
+  attachBridge(server, { allowOrigins, log });
+  if (app) log(`serving the panel from ${app}${root ? ` (${root} when it cannot be reached)` : ''}; pages there may use this bridge too`);
   server.listen(port, listen, () => console.log(`VirtualBench bridge: open http://${listen === '0.0.0.0' ? 'localhost' : listen}:${port}/ (relays to TCP ${VB_PORT}, ${ROUTES['/tek'].port} and VXI-11)`));
 }
 

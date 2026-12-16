@@ -62,14 +62,15 @@ const HELP: [head: string, text: string][] = [
 // Marker frequencies in Hz, NaN until first shown. Replaced, never mutated: a new object = a move.
 let marks = { a: NaN, b: NaN };
 
-// The spectrum is computed once per data frame and window.
-let cache: { f: Frame; win: FftWindow; sp: Spectrum | null; swing: number } | null = null;
-function analyse(f: Frame, win: FftWindow) {
-  if (cache?.f !== f || cache.win !== win) {
+// The swing once per data frame; the spectrum once per data frame and window, when the panel makes it (`own`).
+let cache: { f: Frame; win: FftWindow; sp: Spectrum | null | undefined; swing: number } | null = null;
+function analyse(f: Frame, win: FftWindow, own: boolean) {
+  if (cache?.f !== f) {
     const { mn, mx } = extent(f.volts);
-    cache = { f, win, sp: f.volts.length >= MIN_FFT_SAMPLES ? spectrumOf(f, win) : null, swing: mx - mn };
+    cache = { f, win, sp: undefined, swing: mx - mn };
   }
-  return cache;
+  if (own && (cache.sp === undefined || cache.win !== win)) Object.assign(cache, { win, sp: f.volts.length >= MIN_FFT_SAMPLES ? spectrumOf(f, win) : null });
+  return { sp: own ? cache.sp ?? null : null, swing: cache.swing };
 }
 
 // Harmonics once per data frame and fundamental (~25 ms on 65 536 samples).
@@ -79,22 +80,30 @@ function thdOf(f: Frame, hz: number) {
   return thdCache.thd;
 }
 
+// A spectrum made elsewhere in place of the panel's (the VirtualBench's device FFT): sp null while it is awaited
+// (`wait` says why); samples: those transformed; window: its name (rect: a rectangle, levels rough); coarse: a point
+// holds many bins (frequencies rough to a point, no THD); tag: where and at what cost it was made, for the caption.
+export type ExtSpectrum = { sp: Spectrum | null; samples: number; window: string; rect: boolean; coarse: boolean; tag: string; wait: string };
+
 // The view's settings, and what it analyses: channel `ch` (0-based), its latest frame, its volts/div.
 export type FftView = Pick<State, 'fftWin' | 'fftScale' | 'fftSpan' | 'fftMarkers' | 'fftHarm'>;
-type FftInput = FftView & { ch: number; f: Frame | null; vd: number };
+type FftInput = FftView & { ch: number; f: Frame | null; vd: number; ext?: ExtSpectrum | null };
 
-export function fftModel({ ch, f, vd, fftWin, fftScale, fftSpan, fftMarkers, fftHarm }: FftInput) {
-  const { sp, swing } = f ? analyse(f, fftWin) : { sp: null, swing: 0 };
+export function fftModel({ ch, f, vd, fftWin, fftScale, fftSpan, fftMarkers, fftHarm, ext = null }: FftInput) {
+  const own = f ? analyse(f, fftWin, !ext) : { sp: null, swing: 0 }, sp = ext ? ext.sp : own.sp, swing = own.swing;
+  const win: FftWindow = ext ? (ext.rect ? 'RECT' : 'HANN') : fftWin; // what the readouts' roughness goes by
   const read = (hz: number) => (sp && fftMarkers ? peakNear(sp, hz, sp.resHz) : null);
-  const peak = sp ? findPeak(sp, vd, fftWin) : null;
+  const peak = sp ? findPeak(sp, vd, win) : null;
+  if (peak && ext?.coarse) Object.assign(peak, { approxHz: true, approxLevel: true }); // a bucket's largest bin: not refined between bins
   return {
-    ch, f, sp, swing, vd, win: fftWin, level: LEVEL[fftScale], markers: fftMarkers, harm: fftHarm,
+    ch, f, sp, swing, vd, win, ext, level: LEVEL[fftScale], markers: fftMarkers, harm: fftHarm,
     spanHz: sp ? fftSpanHz(sp, fftSpan) : NaN, peak,
-    thd: f && peak?.withheld === null ? thdOf(f, peak.hz) : null,
+    thd: f && peak?.withheld === null && !ext?.coarse ? thdOf(f, peak.hz) : null,
     a: read(marks.a), b: read(marks.b),
   };
 }
-type Model = ReturnType<typeof fftModel>;
+export type FftModel = ReturnType<typeof fftModel>;
+type Model = FftModel;
 
 // What the ZOYI panel shows right now: the settings, and the latest data if it is the shown channel's.
 function model() {
@@ -126,10 +135,10 @@ function useSpectrum() {
 
 // The notes that apply. link: the ZOYI's link, whose reads may be cut short (partial notes); null analyses
 // the whole frame (the VirtualBench's).
-export function fftNoteTexts({ f, swing, vd, peak, spanHz, thd }: Model, link: State['via'] | null): string[] {
+export function fftNoteTexts({ f, swing, vd, peak, spanHz, thd, ext }: Model, link: State['via'] | null): string[] {
   if (!f) return [];
   const samples = f.volts.length, screen = (link && f.screen) || samples;
-  const ids = fftNotes({ samples, screen, clipped: f.clipped === true, swing, vdiv: vd, peak, spanHz, wireless: link !== null && link !== 'usb' && samples <= io.WIRELESS_FFT_MAX, thd });
+  const ids = fftNotes({ samples, screen, clipped: f.clipped === true, swing, vdiv: vd, peak, spanHz, wireless: link !== null && link !== 'usb' && samples <= io.WIRELESS_FFT_MAX, thd, coarse: ext?.coarse });
   return ids.map((id) => t(NOTE[id]).replace('{n}', String(Math.round((100 * samples) / screen)))
     .replace('{a}', fmtTime(samples * f.xinc)).replace('{s}', fmtTime(screen * f.xinc)).replace('{link}', link ? LINK_LABEL[link] : ''));
 }
@@ -212,13 +221,13 @@ export const SpectrumReadout = memo(function SpectrumReadout() {
 const BUCKETS = 2048;
 function curve({ sp, spanHz, level, vd }: Model): uPlot.AlignedData {
   if (!sp) return [[], []];
-  const { amp, binHz } = sp, last = Math.min(amp.length - 1, Math.floor(spanHz / binHz)), per = Math.max(1, last / BUCKETS);
+  const { amp, binHz } = sp, x0 = sp.x0 ?? 0, last = Math.min(amp.length - 1, Math.floor((spanHz - x0) / binHz)), per = Math.max(1, last / BUCKETS);
   const xs: number[] = [], ys: number[] = [];
-  for (let k = 1; k <= last;) { // bin 0, the DC leftover, is left out
+  for (let k = sp.from ?? 1; k <= last;) { // bin 0, the DC leftover, is left out
     let best = k;
     const end = Math.min(last, Math.floor(k + per - 1));
     for (let j = k + 1; j <= end; j++) if (amp[j] > amp[best]) best = j;
-    xs.push(best * binHz);
+    xs.push(x0 + best * binHz);
     ys.push(level.value(amp[best], 4 * vd));
     k = end + 1;
   }
@@ -247,9 +256,10 @@ function drawPeakTag(u: uPlot, { peak, spanHz, level, vd }: Model) {
   g.restore();
 }
 
-function caption({ ch, f, sp, win, level }: Pick<Model, 'ch' | 'f' | 'sp' | 'win' | 'level'>) {
-  if (!f || !sp) return [`CH${ch + 1}`];
-  return [`CH${ch + 1}`, t('{n} samples', { n: count(f.volts.length) }), t('resolution {res}', { res: fmtHz(sp.resHz, true) }), WINDOW_LABEL[win], t(level.name)];
+function caption({ ch, f, sp, win, level, ext }: Pick<Model, 'ch' | 'f' | 'sp' | 'win' | 'level' | 'ext'>) {
+  const head = ext ? [`CH${ch + 1}`, ext.tag] : [`CH${ch + 1}`];
+  if (!f || !sp) return head;
+  return [...head, t('{n} samples', { n: count(ext ? ext.samples : f.volts.length) }), t('resolution {res}', { res: fmtHz(sp.resHz, true) }), ext ? ext.window : WINDOW_LABEL[win], t(level.name)];
 }
 
 // The spectrum's part of the PNG text: its caption, readouts and the notes that apply (the ZOYI's: fftPngText).
@@ -262,12 +272,13 @@ export function fftPngText() {
 // --- panel ----------------------------------------------------------------------------------
 
 // The control row: the channel pick (`source`), then the view's settings `v`, changed through `set`.
-export function FftViewControls({ source, v, set }: { source: React.ReactNode; v: FftView; set: (p: Partial<FftView>) => void }) {
+// windows: in place of the panel's window choice (the VirtualBench's: the panel's or the device's FFT).
+export function FftViewControls({ source, v, set, windows }: { source: React.ReactNode; v: FftView; set: (p: Partial<FftView>) => void; windows?: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-panel px-2 py-1">
       <span className="font-mono text-[11px] font-semibold text-fft">FFT</span>
       {source}
-      <Seg size="xs" value={v.fftWin} options={FFT_WINDOWS.map((id) => ({ id, label: WINDOW_LABEL[id] }))} onChange={(fftWin) => set({ fftWin })} />
+      {windows ?? <PanelWindows value={v.fftWin} set={set} />}
       <Seg size="xs" value={v.fftScale} options={SCALES.map((o) => ({ ...o, label: t(o.label) }))} onChange={(fftScale) => set({ fftScale })} />
       <Seg size="xs" value={v.fftSpan} options={[{ id: 'AUTO', label: t('Auto span') }, { id: 'FULL', label: t('Full') }]} onChange={(fftSpan) => set({ fftSpan })} />
       <Seg size="xs" value={v.fftMarkers ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: t('No markers') }, { id: 'ON', label: t('Markers A B') }]} onChange={(x) => set({ fftMarkers: x === 'ON' })} />
@@ -275,6 +286,9 @@ export function FftViewControls({ source, v, set }: { source: React.ReactNode; v
     </div>
   );
 }
+
+export const PanelWindows = ({ value, set }: { value: FftWindow; set: (p: Partial<FftView>) => void }) =>
+  <Seg size="xs" value={value} options={FFT_WINDOWS.map((id) => ({ id, label: WINDOW_LABEL[id] }))} onChange={(fftWin) => set({ fftWin })} />;
 
 function Controls({ shown }: { shown: 0 | 1 }) {
   const v: FftView = {
@@ -343,7 +357,7 @@ function SpectrumChart({ m, canvas }: { m: Model; canvas: React.RefObject<HTMLCa
   return (
     <div className="relative">
       <Plot opts={opts} data={data} x={m.sp ? [0, m.spanHz] : undefined} className={`h-[clamp(200px,30vh,340px)] w-full ${markers ? 'cursor-ew-resize' : ''}`} />
-      {!m.sp && <p className="absolute inset-0 grid place-items-center text-[11px] text-muted">{m.f ? t(NOTE.few) : t('Waiting for spectrum data…')}</p>}
+      {!m.sp && <p className="absolute inset-0 grid place-items-center text-[11px] text-muted">{m.ext ? m.ext.wait : m.f ? t(NOTE.few) : t('Waiting for spectrum data…')}</p>}
     </div>
   );
 }
