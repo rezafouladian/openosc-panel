@@ -1,5 +1,15 @@
 # OpenOSC Panel
 
+## Fork Info
+
+This is a fork of the [original OpenOSC Panel](https://github.com/Fyfar/openosc-panel) heavily modified to add support for the National Intruments VirtualBench (and potentially the Digilent Analog Discovery Pro 5000 series), as well as the Tektronix MDO3000 series.
+
+Tested with the NI VirtualBench VB-8034 and a Tektronix MDO3104.
+
+For things related to the Zoyi part of the code, I recommend submitting them to the [original OpenOSC Panel](https://github.com/Fyfar/openosc-panel) repo so those changes make it upstream.
+
+## Original Zoyi Info
+
 **Your ZOYI ZT703S, ZT702S or ZT706S on OpenOSC firmware, driven from the browser.** Oscilloscope, signal
 generator, Bode plotter and multimeter on a big screen, over USB or Wi-Fi, in eight languages. No
 drivers, no install, no backend. Your data never leaves your machine.
@@ -12,7 +22,7 @@ drivers, no install, no backend. Your data never leaves your machine.
 
 ![OpenOSC Panel: oscilloscope, generator, Bode and multimeter for the ZOYI ZT703S on OpenOSC firmware, shown as the multimeter, oscilloscope and generator views](./images/hero.jpg)
 
-### **[Open the app →](https://fyfar.github.io/openosc-panel/)** · [User guide →](https://github.com/Fyfar/openosc-panel/wiki)
+### **[Open the app →](https://rezafouladian.github.io/openosc-panel/)** · [User guide →](https://github.com/Fyfar/openosc-panel/wiki)
 
 > [!IMPORTANT]
 > This panel works **only with the [OpenOSC](https://github.com/bve/OpenOSC) firmware**. The
@@ -24,7 +34,7 @@ drivers, no install, no backend. Your data never leaves your machine.
 **Over USB** use **Chrome, Edge, Opera or Firefox 151+** on a desktop (not Safari). Plug the
 device in, then pick one:
 
-1. **Open the [live app](https://fyfar.github.io/openosc-panel/).** Nothing to install. Optional:
+1. **Open the [live app](https://rezafouladian.github.io/openosc-panel/).** Nothing to install. Optional:
    install it from the address bar and it gets its own window and icon, works offline, and
    offers updates when you're online.
 2. **Download one file:**
@@ -44,7 +54,7 @@ OpenOSC 0.23.7 or newer the status bar shows the signal level and warns you when
 
 **Over Bluetooth** use Chrome or Edge and **OpenOSC 0.23.20 or newer** on the meter and the Wireless
 Module; older module firmware answers only the first connection after pairing. On iPhone and iPad
-open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy** browser (Safari has no Bluetooth).
+open the [live app](https://rezafouladian.github.io/openosc-panel/) in the free **Bluefy** browser (Safari has no Bluetooth).
 
 > [!NOTE]
 > Wireless is slower and less precise than USB because of the protocol's limits. Expect roughly
@@ -214,7 +224,7 @@ The stock firmware has no remote control, so the panel can't connect to it. Two 
 Every view, its limits, what to expect from its speed and how to fix common problems are in the
 [user guide](https://github.com/Fyfar/openosc-panel/wiki).
 
-> Independent project, not affiliated with ZOYI or ZOTEK, and separate from the OpenOSC
+> Independent project, not affiliated with ZOYI or ZOTEK, National Instruments, Tektronix, and separate from the OpenOSC
 > firmware project. Product names are used only to identify the hardware.
 
 ## Development
@@ -232,34 +242,6 @@ Then open [http://localhost:5173](http://localhost:5173).
 To host your own copy, run `npm run build` and serve `dist/` from any static host with HTTPS.
 On GitHub: fork the repo, set *Settings → Pages → Source* to **GitHub Actions**, then run
 *Actions → Deploy to GitHub Pages → Run workflow*.
-
-## Contributing
-
-Issues and pull requests are welcome, ZT706S reports most of all. Before sending code, run
-`npm run build`, `npm run check` and `npx fallow`.
-
-## Support
-
-OpenOSC Panel is free and will stay free. I build it in my spare time, on my own meter. If it
-saved you some time at the bench, or you just want to say thanks, you can chip in. It's entirely
-optional and unlocks nothing.
-
-Ko-fi doesn't work in my country, so these are the options that do:
-
-| Method | How |
-|---|---|
-| PayPal | Send to `github@fyfar.uk` |
-| Card, Apple Pay, Google Pay | [Monobank jar](https://send.monobank.ua/jar/3AkjJ2Sdzm). Any Visa or Mastercard from any bank works. The jar is in Ukrainian hryvnia and your bank converts it: 200 UAH is about $5, 400 UAH about $10, 600 UAH about $15 |
-| USDT | `TJRxeLnhz9HVtbNYGnABvd7nodz2A7381f` on the TRON network (TRC-20 only; other networks will lose the funds) |
-
-If none of these work for you, that's fine. Money isn't the only way to help:
-
-- Tell me what broke. A bug report with your meter model and firmware version is worth more than a coffee.
-- Try it on a ZT706S, a ZT702S or on firmware I haven't tested. My bench only has a ZT703S.
-- Tell other owners of these meters that it exists.
-- Send a small pull request: a typo, a doc fix, anything.
-
-Thanks for using it either way.
 
 ## License
 
