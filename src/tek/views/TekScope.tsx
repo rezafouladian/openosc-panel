@@ -87,7 +87,7 @@ function Toolbar() {
       <RunButtons running={running} single={run === 'SINGLE'} runStop={runStop} onSingle={single} force={() => void force()} canForce={running && shown !== 'TRIG'}
         auto={autoset} autoTitle={t('The scope\'s Autoset: it changes the vertical, timebase and trigger settings')} />
       {shown && <StateBadge state={shown} />}
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
         <TekMathPick />
         <TekZoomToggle />
         <CursorPick value={useTek((s) => s.cursors)} onChange={(cursors) => useTek.getState().set({ cursors })} />

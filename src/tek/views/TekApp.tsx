@@ -19,7 +19,7 @@ export function TekApp() {
           <span>OpenOSC Panel</span>
           <span className="rounded border border-border px-1.5 py-0.5 text-[11px] font-medium text-muted">Tektronix</span>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <span className="flex items-center gap-1.5 text-xs">
             <span className="h-2 w-2 rounded-full bg-success" />
             <span className="text-success">{t('Connected')}</span>

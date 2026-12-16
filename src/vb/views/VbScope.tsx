@@ -174,7 +174,7 @@ function Toolbar() {
       <RunButtons running={run} single={sweep === 'SING'} runStop={vb.scopeRunStop} onSingle={vb.scopeSingle} force={() => void vb.scopeForce()} canForce={stat === 'ARM'}
         auto={vb.scopeAuto} autoTitle={t('Auto setup')} />
       <StateBadge state={stat} />
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
         <VbZoomToggle />
         <VbXyControls />
         <VbMathPick />
