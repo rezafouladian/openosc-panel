@@ -42,6 +42,7 @@ export function BodeView({ spec, results, limits, wiring, field, onExport }: {
   const patch = useDev((s) => s.patch);
   const model = useDev((s) => s.model);
   const via = useDev((s) => s.via);
+  const tone = useDev((s) => s.tone);
   const amp = useDev((s) => s.gen.amp);
   const fw = useDev((s) => s.idn?.fw);
   const sineMax = bodeMaxHz(model, amp, fw); // same ceiling as io.bodeSweep
@@ -104,7 +105,7 @@ export function BodeView({ spec, results, limits, wiring, field, onExport }: {
                 : <Row label={t("Points / decade")}><Select label={t("Points per decade")} value={b.ppd} options={BODE_PPD.map((n) => ({ id: n, label: String(n) }))} onChange={(ppd) => set({ ppd })} /></Row>}
               {field}
             </fieldset>
-            <Row label={t('Est. time')}><span className="font-mono">~{etaText(bodeEta(plan, model, via))}</span></Row>
+            <Row label={t('Est. time')}><span className="font-mono">~{etaText(bodeEta(plan, model, via, tone))}</span></Row>
             <RunButton running={b.running} stopping={b.stopping} blocked={rangeError !== null} />
             <Btn className="w-full" disabled={!spec.data[0].length || b.running} onClick={onExport}><Download size={13} /> {t('Export CSV')}</Btn>
           </div>
@@ -206,7 +207,7 @@ function ResponseChart({ spec, progress, slow }: { spec: ChartSpec; progress: nu
     series: [{ label: 'f', value: legendValue(fmtHz) }, ...spec.series()],
   }), [cursors, theme, spec.id]); // a spec's axes and series depend on the theme only
   const right = (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center justify-end gap-3">
       <div ref={legend} className="head-legend font-mono text-xs" />
       <Seg size="xs" value={cursors ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: t('No cursors') }, { id: 'ON', label: t('Cursors A B') }]} onChange={(v) => toggle(v === 'ON')} />
     </div>
@@ -231,11 +232,12 @@ function ResponseChart({ spec, progress, slow }: { spec: ChartSpec; progress: nu
 function SlowPoint({ f }: { f: number }) {
   const model = useDev((s) => s.model);
   const via = useDev((s) => s.via);
+  const tone = useDev((s) => s.tone);
   const now = useNow(), [t0] = useState(now);
   return (
     <p className="mt-2 flex items-center gap-1.5 text-xs text-muted">
       <Loader2 size={12} className="animate-spin" />
-      {t('Measuring {f} · slow signal: {s} s of ~{eta}', { f: fmtHz(f, true), s: Math.floor(now - t0), eta: etaText(bodeEta([f], model, via)) })}
+      {t('Measuring {f} · slow signal: {s} s of ~{eta}', { f: fmtHz(f, true), s: Math.floor(now - t0), eta: etaText(bodeEta([f], model, via, tone)) })}
     </p>
   );
 }

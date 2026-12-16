@@ -111,9 +111,11 @@ export function phaseDelay(a: Frame, b: Frame) {
   const ra = riseTimes(a), rb = riseTimes(b);
   if (!ra?.length || !rb?.length) return { phase: NaN, delay: NaN };
   const T = ra.length > 1 ? (ra[ra.length - 1] - ra[0]) / (ra.length - 1) : NaN;
-  let d0 = NaN, sum = 0;
+  let d0 = NaN, sum = 0, j = 0;
   for (const t of ra) {
-    let d = rb.reduce((best, u) => (Math.abs(u - t) < Math.abs(best) ? u - t : best), Infinity);
+    // Both in time order: the nearest b rise only moves forward (the earlier of two as near).
+    while (j + 1 < rb.length && Math.abs(rb[j + 1] - t) < Math.abs(rb[j] - t)) j++;
+    let d = rb[j] - t;
     if (Number.isNaN(d0)) d0 = d;
     else if (T) d -= T * Math.round((d - d0) / T);
     sum += d;
@@ -147,7 +149,7 @@ function topBase(v: Float32Array, mn: number, mx: number, yinc: number) {
 export function measure(f: Frame): Meas {
   const v = f.volts, n = v.length, { mn, mx } = extent(v), span = mx - mn, mid = (mn + mx) / 2;
   let s = 0, s2 = 0;
-  for (const x of v) { s += x; s2 += x * x; }
+  for (let i = 0; i < n; i++) { const x = v[i]; s += x; s2 += x * x; }
   const rises = risingEdges(v, mid, span * 0.1);
   // One edge is enough for rise time (fast timebases show a single edge); period/duty need two.
   const rise = rises.length && span > 1e-6 ? riseSamples(v, rises[0], mn + 0.1 * span, mn + 0.9 * span) * f.xinc : NaN;

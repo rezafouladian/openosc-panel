@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import {
   Activity, AudioWaveform, Binary, Camera, ChartSpline, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
-  Bluetooth, FolderOpen, Heart, MoreVertical, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
+  Bluetooth, FolderOpen, Heart, MoreVertical, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
 } from 'lucide-react';
 import { Fragment, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -19,6 +19,7 @@ const VbRoot = VB_BUILT_IN ? lazy(() => import('./vb/views/VbRoot')) : null;
 // The Tektronix scope panel (src/tek), likewise.
 const TekRoot = VB_BUILT_IN ? lazy(() => import('./tek/views/TekRoot')) : null;
 import { FilesDialog } from './views/Files';
+import { CalDialog } from './views/ScopeCal';
 import version from '../VERSION?raw';
 import { Dmm } from './views/Dmm';
 import { DmmTest } from './views/DmmTest';
@@ -91,6 +92,7 @@ export function App() {
       <StatusBar />
       {shot && <ScreenshotDialog />}
       {lease === 'files' && <FilesDialog />}
+      {lease === 'cal' && <CalDialog />}
       <ErrorToast />
       <UpdateToast />
     </div>
@@ -119,7 +121,7 @@ function Header() {
         </button>
       )}
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
         <span className="flex items-center gap-1.5 rounded border border-amber/40 px-2 py-0.5 text-xs font-medium text-amber" title={t('USB ground is tied to probe ground. Never measure mains while tethered.')}>
           <ShieldAlert size={13} /> <span className="whitespace-nowrap max-sm:hidden">{t('Not isolated')}</span>
         </span>
@@ -180,13 +182,16 @@ function LinkStatus() {
 }
 
 function MoreMenu() {
-  const fw = useDev((s) => s.idn?.fw), lease = useDev((s) => s.lease);
+  const fw = useDev((s) => s.idn?.fw), lease = useDev((s) => s.lease), mode = useDev((s) => s.mode);
   return (
     <Menu id="more-menu" trigger={<MoreVertical size={14} />} title={t('More')} className="w-60 text-sm">
       <MenuItem onClick={() => void io.deviceInfo()}><Info size={14} /> {t('Device info & diagnostics')}</MenuItem>
       {fwHas(fw, 'desktop')
         ? <MenuItem disabled={lease !== null} onClick={() => void io.openFiles()}><FolderOpen size={14} /> {t('Files (screenshots, logs…)')}</MenuItem>
         : <MenuItem disabled><FolderOpen size={14} /> {t('Files: needs firmware {fw}', { fw: FW.desktop })}</MenuItem>}
+      {mode === 'scope' && (!fwHas(fw, 'cal')
+        ? <MenuItem disabled><Ruler size={14} /> {t('Scope calibration: needs firmware {fw}', { fw: FW.cal })}</MenuItem>
+        : <MenuItem disabled={lease !== null} onClick={() => void io.openCal()}><Ruler size={14} /> {t('Scope calibration')}</MenuItem>)}
       <MenuItem danger onClick={() => void io.disconnect()}><LogOut size={14} /> {t('Disconnect')}</MenuItem>
     </Menu>
   );
@@ -423,7 +428,7 @@ function Console() {
     setCmd('');
   };
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l border-border bg-panel max-md:hidden">
+    <aside className="flex w-80 max-w-full shrink-0 flex-col border-l border-border bg-panel max-md:fixed max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:shadow-xl">
       <div className="flex items-center justify-between border-b border-border px-3 py-2 text-sm font-semibold">
         {t('SCPI console')}
         <button aria-label={t('Close console')} onClick={() => useDev.getState().set({ console: false })} className="text-muted hover:text-fg"><X size={15} /></button>

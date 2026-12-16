@@ -53,7 +53,7 @@ import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakeDecod
 
 // --- scope loop: 0.21.9 reads both channels with one WAV:FRAM? (PEAK when decimated) plus the device's readouts; 0.21.7 never gets a command it doesn't know (-113)
 function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record still filling
-  const w = { star: 1, stop: 0, poin: 0, peak: false, seq: 0, src: 'CHAN1' };
+  const w = { star: 1, stop: 0, poin: 0, peak: false, mean: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
   const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, shift: false, mixed: false, meas2: '', clip1: false, chSeq: false }; // chSeq: CH2's per-channel reads come from another record; clip1: CH1's readouts report a clip; meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
@@ -73,7 +73,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   // `buckets`: WAV:VIEW? n, always min/max pairs, WAV:POIN and WAV:POIN:MODE aside (waveform.cpp span()).
   const points = (buckets = 0) => {
     const poin = buckets || w.poin, n = (w.stop || samples) - w.star + 1, stride = poin && n > poin ? Math.ceil(n / poin) : 1;
-    return { n: Math.ceil(n / stride), stride, peak: buckets > 0 || (w.peak && w.poin > 0) };
+    return { n: Math.ceil(n / stride), stride, peak: buckets > 0 || (w.peak && w.poin > 0), mean: !buckets && w.mean && w.poin > 0 };
   };
   const views: { star: number; stop: number; n: number }[] = []; // the window each WAV:VIEW? was sent with
   const data = () => {
@@ -87,16 +87,17 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     // shift: a qualified trigger, elsewhere in every other record. mixed: Auto, every other record untriggered (origin
     // 0), the rest triggered at the firmware's pretrigger point ((65536 − 1)·500/1000, floored).
     const at = knob.mixed ? (w.seq % 2) * 32767 : trig + (knob.shift ? (w.seq % 2) * 3000 : 0);
-    const p = points(buckets), pre = `0,${p.peak ? 1 : 0},${p.n},1,${knob.xinc * p.stride},${knob.xinc * (w.star - 1 - at)},0,0.01,0,128`;
+    const p = points(buckets), pre = `0,${p.mean ? 2 : p.peak ? 1 : 0},${p.n},1,${knob.xinc * p.stride},${knob.xinc * (w.star - 1 - at)},0,0.01,0,128`;
     const shown = [1, 2].filter((n) => cfg[`CHAN${n}:DISP?`] === '1');
     const head = enc.encode(`${w.seq},${shown.length}\n${shown.map((n) => `CHAN${n},${pre}\n`).join('')}`);
-    const pt = p.peak ? 2 : 1, one = new Uint8Array(p.n * pt).fill(128);
+    const pt = p.mean ? 4 : p.peak ? 2 : 1, one = new Uint8Array(p.n * pt).fill(128);
+    if (p.mean) for (let i = 0; i < p.n; i++) one[4 * i + 2] = one[4 * i + 3] = 0; // MEAN: a 0-code mean after min, max
     if (knob.pulse) one.fill(228, (p.n >> 2) * pt, (p.n >> 1) * pt);
     return block(Uint8Array.from([...head, ...shown.flatMap(() => [...one])]));
   };
   const setting: Record<string, (arg: string) => void> = {
     'WAV:SOUR': (a) => (w.src = a), 'WAV:STAR': (a) => (w.star = +a), 'WAV:STOP': (a) => (w.stop = +a),
-    'WAV:POIN': (a) => (w.poin = +a), 'WAV:POIN:MODE': (a) => (w.peak = a === 'PEAK'),
+    'WAV:POIN': (a) => (w.poin = +a), 'WAV:POIN:MODE': (a) => { w.peak = a === 'PEAK'; w.mean = a === 'MEAN'; },
     STOP: () => (cfg['TRIG:STAT?'] = 'STOP'), RUN: () => (cfg['TRIG:STAT?'] = 'TD'), SING: () => (cfg['TRIG:STAT?'] = 'WAIT'),
   };
   const { d: decoder, answer: decAnswer } = fakeDecoder(block);
@@ -488,6 +489,25 @@ for (const [what, setup] of [
   });
 }
 useDev.setState({ xy: false });
+// 0.23.28: Samples follows the meter's REDUCTION row; HD mean reads WAV:FRAM? in MEAN, never the PEAK-only preview,
+// and a change in the panel is written back.
+await withScope({ fft: false, fw: '0.23.31', cfg: { 'DISP:CONT? REDUCTION': '1,"HD mean"' } }, async (s) => {
+  await until(() => useDev.getState().scope.reduction === 'MEAN', 'the meter\'s HD mean read', 4000);
+  const v = scopeData.version;
+  await until(() => scopeData.version >= v + 4 && scopeData.frames[0]?.mean === true, 'HD mean frames', 4000);
+  const after = s.dev.written.slice(s.dev.written.lastIndexOf('WAV:POIN:MODE MEAN'));
+  assert.ok(s.dev.written.includes('WAV:POIN:MODE MEAN') && previews(after) === 0, 'MEAN frame reads, no WAV:VIEW? under HD mean');
+  useDev.setState({ link: 'connected' }); // edits reach the meter only on a connected link
+  useDev.getState().patch('scope', { reduction: 'PEAK' });
+  await until(() => s.dev.written.includes('DISP:CONT REDUCTION,0'), 'Peak written to the meter', 3000);
+  useDev.setState({ link: 'disconnected' });
+});
+await withScope({ fft: false, fw: '0.23.27', cfg: { 'DISP:CONT? REDUCTION': '1,"HD mean"' } }, async (s) => {
+  const v = scopeData.version;
+  await until(() => scopeData.version >= v + 4, '0.23.27 frames', 4000);
+  assert.ok(!s.dev.written.some((c) => c.includes('REDUCTION') || c === 'WAV:POIN:MODE MEAN'), '0.23.27: no REDUCTION, no MEAN');
+  assert.equal(useDev.getState().scope.reduction, 'PEAK');
+});
 // Over Wi-Fi a running trace is 320 pairs, over Bluetooth 512; a stopped record is read at 1024 on any link.
 await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
   link.kind = 'wifi';

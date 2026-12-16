@@ -1,7 +1,7 @@
 // The Y-T trace canvas: grid, traces, level and trigger markers, cursors (X-Y: ScopeXy's drawXy).
 // Pure drawing from the frames and settings it is given; Scope's useDrawLoop decides when.
 import { decidesHigh, isBand, vdiv } from '../device';
-import { eachColumn, eachJoinedPoint, joins, rolls, timeWindow, trigShift, type Frame, type Interp, type RecordWindow, type Refs } from '../frame';
+import { eachColumn, eachJoinedPoint, joins, rolls, shownAs, timeWindow, trigShift, type Frame, type Interp, type RecordWindow, type Refs } from '../frame';
 import { colourize, PERSIST_COLS, PERSIST_ROWS, type Persistence } from '../persist';
 import type { Channel, CursorMode, State } from '../store';
 import { colors } from '../theme';
@@ -77,9 +77,9 @@ function drawTraces(g: CanvasRenderingContext2D, W: number, H: number, s: State[
   const f0 = frames[0], { t0, span } = timeWindow(s, f0, zoom);
   const refT0 = t0 - (f0 && samples && !rolls(s, f0) ? trigShift(f0, samples, s.trig.pos) : 0);
   if (f0 && !rolls(s, f0)) heldGaps(g, W, H, f0, zoom, dpr);
-  for (const r of refs) if (r) drawTrace(g, W, H, r, yOf(H, s.ch[r.ch]), colors().ch[r.ch], 'ref', refT0, span, interp, dpr);
+  for (const r of refs) if (r) drawTrace(g, W, H, shownAs(r, s.reduction), yOf(H, s.ch[r.ch]), colors().ch[r.ch], 'ref', refT0, span, interp, dpr);
   const [shown, style, at] = hist ? [hist, 'old' as const, refT0] : [frames, 'live' as const, t0];
-  for (const f of shown) drawTrace(g, W, H, f, yOf(H, s.ch[f.ch]), colors().ch[f.ch], style, at, span, interp, dpr);
+  for (const f of shown) drawTrace(g, W, H, shownAs(f, s.reduction), yOf(H, s.ch[f.ch]), colors().ch[f.ch], style, at, span, interp, dpr);
   if (math?.frame) drawTrace(g, W, H, math.frame, yAt(H, math.scale, math.offsetDiv), colors().math, 'live', at, span, interp, dpr);
 }
 

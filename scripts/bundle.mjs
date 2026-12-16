@@ -1,11 +1,12 @@
 // After `vite build --mode bundle`: gzip the page for the Wireless Module and enforce its flash budget.
 // The firmware embeds dist/bundle/openosc-panel.html.gz and serves it at /panel/ with Content-Encoding: gzip
-// (OpenOSC src/esp32c3/main/portal.cpp). LIMIT is the panel the 0.22.18 module app already carries
-// (218,002 B in esp32c3-addon-app-v0.22.18.bin, 97 KB left in its 1.5 MB partition): never take more flash.
+// (OpenOSC src/esp32c3/main/portal.cpp). LIMIT is the firmware build's PANEL_SIZE_LIMIT (scripts/build_firmware.py,
+// 256 KiB since f6b3a3b, bve#607): its build downloads our latest release and refuses a bigger bundle. Builds of
+// older firmware tags still stop at 218,000 B.
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 
-const LIMIT = 218_000;
+const LIMIT = 256 * 1024;
 const page = 'dist/bundle/openosc-panel.html';
 
 const gz = gzipSync(readFileSync(page), { level: 9 });

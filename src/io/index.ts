@@ -2,7 +2,7 @@
 // SCPI sync subscription, and system commands. Instruments live in ./dmm ./scope ./gen ./bode,
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
-import { capsModel, fwHas, LINK_LABEL, nextSignal, oneInput, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
+import { capsData, capsModel, fwHas, LINK_LABEL, nextSignal, oneInput, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
 import { matches, sleep, VID, type Transport } from '../link';
@@ -12,6 +12,7 @@ import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, l
 import { flushDec, leaveDecoder } from './decoder';
 import { dmmLoop, flushDmm } from './dmm';
 import { filesIdle } from './files';
+import { calBegin, calEnd } from './cal';
 import { flushGen, readGen } from './gen';
 import { flushScope, forgetWav, scopeLoop } from './scope';
 
@@ -25,6 +26,7 @@ export { heldZoom, resetZoom, screenWindow, zoomScope } from './scopeZoom';
 export { bodeStop, bodeSweep } from './bode';
 export { curveTrace, readArb, uploadArb } from './gen';
 export { downloadFile, FOLDERS, listFolder, type DeviceFile, type Folder } from './files';
+export { calCancel, calCheck, calProceed, calSave, startGain, startZero } from './cal';
 
 // ---------------------------------------------------------------- sync: store edits → SCPI
 const timers: Partial<Record<Key, ReturnType<typeof setTimeout>>> = {};
@@ -148,10 +150,10 @@ function identity(idn: string) {
 // resync and ask again; never clear, the ZT703S, whose limits are the lower ones. On the 0.23 level
 // SYST:CAP? names the board; a reply without a known MODEL (a leftover one too) falls back to the probe.
 async function probeBoard() {
-  if (fwHas(get().idn?.fw, 'v023')) {
-    const model = capsModel(await link.q('SYST:CAP?').catch(() => ''));
-    if (model) return set({ model });
-  }
+  const caps = fwHas(get().idn?.fw, 'v023') ? await link.q('SYST:CAP?').catch(() => '') : '';
+  set({ tone: capsData(caps, 'TONE') });
+  const model = capsModel(caps);
+  if (model) return set({ model });
   for (let i = 0; i < 3; i++) {
     const [volt, err] = await link.texts(['*CLS', 'SOUR:VOLT?', 'SYST:ERR?']).catch(() => ['', '']);
     const amplitude = Number.isFinite(parseFloat(volt));
@@ -343,6 +345,7 @@ const DISCONNECT_WAIT_MS = 1500;
 export async function disconnect() {
   session++;
   wireless = null;
+  if (get().lease === 'cal') await Promise.race([calEnd(), sleep(DISCONNECT_WAIT_MS)]); // cancel a run before the port goes
   const stopped = await Promise.race([stopLoop().then(() => true), sleep(DISCONNECT_WAIT_MS).then(() => false)]);
   if (stopped && (decoderShown() || leaveOwed) && get().link === 'connected') await leave(true);
   expectClose = true;
@@ -493,6 +496,26 @@ export async function closeFiles() {
   set({ lease: null });
   const id = await stopLoop();
   await filesIdle();
+  if (current(id) && get().link === 'connected' && !get().lease) startLoop();
+}
+
+// The Scope calibration dialog (io/cal.ts): holds the link from open to close, so the meter hears nothing but
+// its calibration commands; Remote is off meanwhile (it refuses every start).
+let calOpen: Promise<unknown> = Promise.resolve();
+export async function openCal() {
+  if (get().lease) return;
+  set({ lease: 'cal' }); // mounts the dialog, which waits for calReady()
+  calOpen = stopLoop().then(calBegin);
+  await calOpen;
+}
+export const calReady = () => calOpen;
+
+export async function closeCal() {
+  if (get().lease !== 'cal') return;
+  await calOpen;
+  await calEnd();
+  set({ lease: null });
+  const id = await stopLoop();
   if (current(id) && get().link === 'connected' && !get().lease) startLoop();
 }
 

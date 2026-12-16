@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
+import { fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace, type Reduction } from './device';
 import { DEC_DEFAULTS, type Decoder, type DecSetup } from './decoder';
 import { emptyStats, type DmmStats } from './stats';
 import { IMP_R, type BodePt } from './bodeMath';
@@ -8,6 +8,7 @@ import type { FftSpan, FftWindow } from './fft';
 import type { Interp, MathOp, XySrc } from './frame';
 import { N_, t } from './i18n';
 import type { TcType } from './thermocouple';
+import { CAL_NONE, type CalView } from './cal';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
 
 // Colour themes; their colours are in index.css. The first is the default.
@@ -72,6 +73,7 @@ export type State = {
   idn: { model: string; serial: string; fw: string } | null;
   fwWarn: string | null; // firmware below FW.min or unreadable ('' then): connect waits for answerFw
   model: Model; // detected on connect (SOUR:VOLT? exists on ZT706S only)
+  tone: boolean; // SYST:CAP? DATA lists TONE: Bode points measured by WAV:TONE? (bve#614)
   profile: Profile;
   via: LinkKind; // the link the session runs over (set when it opens)
   voltWarn: VoltWarn | null; // the meter's Voltage warning settings (0.23 level); null: the fixed ones; fresh per link
@@ -82,9 +84,10 @@ export type State = {
   console: boolean;
   consoleLog: string[];
   shot: boolean;
-  // Who holds the link across UI events: the Files dialog or a Bode sweep (up to the end of its restore).
-  // While set, no live loop runs and a mode switch or the other holder is refused.
-  lease: null | 'files' | 'bode';
+  // Who holds the link across UI events: the Files dialog, a Bode sweep (up to the end of its restore) or the
+  // Scope calibration dialog. While set, no live loop runs and a mode switch or the other holder is refused.
+  lease: null | 'files' | 'bode' | 'cal';
+  cal: CalView; // the Scope calibration dialog's runs and results (io/cal.ts); fresh each time it opens
   stats: string;
   theme: Theme; // set through theme.ts, which also applies and saves it
   themeChoice: ThemeChoice; // what the picker shows; `theme` is what it resolves to
@@ -161,6 +164,7 @@ export type State = {
     mdepth: number;
     roll: boolean;
     interleave: 'OFF' | 'ON' | 'AUTO'; // AUTO: the firmware's rule (both boards, measured ZT703S 0.21.9)
+    reduction: Reduction; // the meter's Display → Samples (FW.mean); PEAK below it
   };
   scopeStatus: {
     stat: string; srate: number; lastSweep: 'AUTO' | 'NORM';
@@ -206,6 +210,7 @@ export const useDev = create<State>((set) => ({
   idn: null,
   fwWarn: null,
   model: 'ZT703S',
+  tone: false,
   profile: 'DS1052',
   via: 'usb',
   voltWarn: null,
@@ -217,6 +222,7 @@ export const useDev = create<State>((set) => ({
   consoleLog: [],
   shot: false,
   lease: null,
+  cal: CAL_NONE,
   update: false,
   stats: '',
   theme: 'dark',
@@ -276,6 +282,7 @@ export const useDev = create<State>((set) => ({
     mdepth: 131072,
     roll: false,
     interleave: 'OFF',
+    reduction: 'PEAK',
   },
   scopeStatus: { stat: '—', srate: NaN, lastSweep: 'AUTO', fcnt: [NaN, NaN], qual: '', interleave: null, capture: { active: false, seq: NaN, since: 0 } },
 

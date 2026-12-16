@@ -142,7 +142,7 @@ export function Panel({ title, right, children, className }: { title?: ReactNode
   return (
     <section className={clsx('rounded-lg border border-border bg-panel p-4', className)}>
       {(title || right) && (
-        <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-fg">{title}</h2>
           {right}
         </div>
@@ -324,7 +324,7 @@ export function Slider({ label, value, min, max, step, show, onChange, color, re
 // The error toast at the bottom of the page.
 export function ErrorNote({ text, onDismiss }: { text: string; onDismiss: () => void }) {
   return (
-    <div className="fixed bottom-8 left-1/2 z-40 flex max-w-xl -translate-x-1/2 items-start gap-2 rounded-md border border-danger/50 bg-panel px-3 py-2 text-xs text-fg shadow-xl">
+    <div className="fixed inset-x-4 bottom-8 z-40 mx-auto flex w-fit max-w-xl items-start gap-2 rounded-md border border-danger/50 bg-panel px-3 py-2 text-xs text-fg shadow-xl">
       <TriangleAlert size={14} className="mt-0.5 shrink-0 text-danger" />
       <span className="break-words">{text}</span>
       <button aria-label={t('Dismiss')} onClick={onDismiss} className="text-muted hover:text-fg"><X size={13} /></button>

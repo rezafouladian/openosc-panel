@@ -180,5 +180,19 @@ body {
 /* uPlot's live legend in a panel header (cursor values): Bode, DMM chart. */
 .head-legend .u-legend { display: block; margin: 0; font: inherit; text-align: right; }
 .head-legend .u-legend th { font-weight: normal; }
+/* One entry never breaks inside: on a narrow screen the legend wraps between entries. */
+.head-legend .u-series { white-space: nowrap; }
 /* DMM: room for the longest value, so hovering never rewraps the header and moves the chart. */
 .dmm-legend .u-value { display: inline-block; min-width: 11ch; text-align: left; }
+
+/* Menus sit under their button by CSS anchor positioning. Browsers without it (Safari < 26, older Firefox)
+   would leave an open menu off screen: centre it instead. */
+@supports not (position-area: bottom span-left) {
+  [popover]:popover-open {
+    inset: 0;
+    margin: auto;
+    max-width: calc(100vw - 1rem);
+    max-height: calc(100dvh - 1rem);
+    overflow: auto;
+  }
+}

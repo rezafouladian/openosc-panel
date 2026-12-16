@@ -2,7 +2,7 @@
 // Settings codec in scopeSettings.ts, shared data and history in scopeData.ts, screen/zoom windows in scopeZoom.ts.
 import { fwHas, isRolling, LINK_LABEL, PERSIST_INFINITE, TIMEBASES } from '../device';
 import { addMeas, measure, phaseDelay, type Meas } from '../meas';
-import { type Frame, type RecordWindow } from '../frame';
+import { AutoChoice, autoInputs, type Frame, type RecordWindow } from '../frame';
 import { scopeCsvParts } from '../scopeCsv';
 import { t } from '../i18n';
 import { sleep, type Reply, type Run } from '../link';
@@ -154,7 +154,7 @@ async function readWaiting() {
 }
 
 // Preamble: format,type,points,count,xinc,xorigin,xref,yinc,zero code,128. Type 1 = PEAK
-// (min,max byte pairs, points = buckets). For the whole record (WAV:POIN 0) points = samples,
+// (min,max byte pairs, points = buckets), type 2 = MEAN (min, max, int16 mean). For the whole record (WAV:POIN 0) points = samples,
 // xinc = sample interval and xorigin = −interval·triggerIndex when triggered, else 0 (waveform.cpp).
 type Pre = { type: number; points: number; xinc: number; xorig: number; yinc: number; zero: number; yref: number };
 function parsePre(text: string): Pre {
@@ -166,19 +166,22 @@ function parsePre(text: string): Pre {
 function toFrame(ch: 0 | 1, seq: number, p: Pre, b: Uint8Array): Frame {
   const volt = (x: number) => (x - p.yref - p.zero) * p.yinc;
   const head = { ch, seq, xinc: p.xinc, xorig: p.xorig, scale: { yinc: p.yinc, zero: p.zero, yref: p.yref } };
-  if (p.type !== 1) {
+  if (p.type !== 1 && p.type !== 2) {
     // A plain loop: Float32Array.from(b, volt) takes 8 ms on a full 65 536-sample window, this 0.3 ms.
     const volts = new Float32Array(b.length);
     for (let i = 0; i < b.length; i++) volts[i] = volt(b[i]);
     return { ...head, volts };
   }
-  const n = b.length >> 1, lo = new Float32Array(n), hi = new Float32Array(n), volts = new Float32Array(n);
+  // Type 2 (MEAN): min, max, then the bucket's mean as a signed int16 LE in ADC codes × 256 (SCPI_DESKTOP.md).
+  const mean = p.type === 2, w = mean ? 4 : 2, n = Math.floor(b.length / w);
+  const lo = new Float32Array(n), hi = new Float32Array(n), volts = new Float32Array(n);
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   for (let i = 0; i < n; i++) {
-    lo[i] = volt(b[2 * i]);
-    hi[i] = volt(b[2 * i + 1]);
-    volts[i] = (lo[i] + hi[i]) / 2;
+    lo[i] = volt(b[w * i]);
+    hi[i] = volt(b[w * i + 1]);
+    volts[i] = mean ? (dv.getInt16(w * i + 2, true) / 256 - p.zero) * p.yinc : (lo[i] + hi[i]) / 2;
   }
-  return { ...head, volts, lo, hi };
+  return { ...head, volts, lo, hi, ...(mean ? { mean } : {}) };
 }
 
 // WAV:FRAM? payload: "seq,count\n", one "CHANn,<preamble of the points sent>\n" per channel, then
@@ -200,7 +203,7 @@ export function parseFrame(bin: Uint8Array, swapped = false): Frame[] {
     heads.push({ ch: swapped ? (input ? 0 : 1) : input, pre: parsePre(text.slice(comma + 1)) }); // swapped: as the screen numbers it
   }
   return heads.map(({ ch, pre }) => {
-    const n = pre.points * (pre.type === 1 ? 2 : 1), bytes = bin.subarray(at, at + n);
+    const n = pre.points * (pre.type === 2 ? 4 : pre.type === 1 ? 2 : 1), bytes = bin.subarray(at, at + n);
     if (bytes.length < n) throw new Error(t('WAV:FRAM? data cut short'));
     at += n;
     return toFrame(ch, seq, pre, bytes);
@@ -211,24 +214,29 @@ export function parseFrame(bin: Uint8Array, swapped = false): Frame[] {
 
 const strideOf = (n: number, pts: number) => (pts && n > pts ? Math.ceil(n / pts) : 1); // the firmware's rounding
 
-// The points mode is a session setting: always state it (Bode and CSV need samples, not pairs).
-const modeCmd = (peak: boolean) => (desktop() ? [`WAV:POIN:MODE ${peak ? 'PEAK' : 'STR'}`] : []);
+// The points mode is a session setting: always state it (Bode and CSV need samples, not pairs). STR: every
+// stride-th sample; PEAK: min/max a bucket; MEAN: min/max and mean a bucket (FW.mean). Its preamble type is its index.
+type PointMode = 'STR' | 'PEAK' | 'MEAN';
+const MODES: PointMode[] = ['STR', 'PEAK', 'MEAN'];
+const modeCmd = (mode: PointMode) => (desktop() ? [`WAV:POIN:MODE ${mode}`] : []);
+// Only a decimated window has buckets; one sample a point is read as samples.
+const bucketMode = (mode: PointMode, stride: number) => (stride > 1 ? mode : 'STR');
 
 // Reads the whole-record preamble (WAV:POIN 0), cuts the screen window with WAV:STAR/STOP and fetches
-// at most `pts` points of it; `full` fetches the whole record (exports). `peak` asks for min/max pairs
+// at most `pts` points of it; `full` fetches the whole record (exports). `mode` PEAK/MEAN asks for buckets
 // when the window is decimated (firmware ≥ 0.21.9), so narrow pulses survive.
 // One transaction: a command slipped in between (WAV:SOUR, CHAN:SCAL) would mislabel the frame. `tx`: the
 // caller's, when it reads more inside one.
-export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = false, peak = false, tx?: Run): Promise<Frame> {
+export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = false, mode: PointMode = 'STR', tx?: Run): Promise<Frame> {
   const go = async (run: Run) => {
     const [pre] = await wavRun([`WAV:SOUR CHAN${i + 1}`, 'WAV:POIN 0', 'WAV:PRE?'], timeout, run);
     const rec = parsePre(pre.text ?? '');
     lastRecord = { samples: rec.points, interval: rec.xinc, origin0: rec.xorig };
     const w = full ? { first: 0, end: rec.points, start: 0, len: rec.points } : screenWindow(rec.points, rec.xinc, rec.xorig, get().scope, heldZoom(get()));
-    const n = pts, stride = strideOf(w.end - w.first, n), pk = peak && desktop() && stride > 1;
-    const [data, seq] = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, `WAV:POIN ${n}`, ...modeCmd(pk), 'WAV:DATA?', 'WAV:SEQ?'], timeout, run);
+    const n = pts, stride = strideOf(w.end - w.first, n), m = desktop() ? bucketMode(mode, stride) : 'STR';
+    const [data, seq] = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, `WAV:POIN ${n}`, ...modeCmd(m), 'WAV:DATA?', 'WAV:SEQ?'], timeout, run);
     if (!data.bin) throw new Error(t('WAV:DATA? gave "{text}"', { text: data.text ?? '' }));
-    const p = { ...rec, type: pk ? 1 : 0, xinc: rec.xinc * stride, xorig: rec.xorig + rec.xinc * w.first };
+    const p = { ...rec, type: MODES.indexOf(m), xinc: rec.xinc * stride, xorig: rec.xorig + rec.xinc * w.first };
     return { ...toFrame(i, +(seq.text ?? 0), p, data.bin), win: { ...w, interval: rec.xinc } };
   };
   return tx ? go(tx) : link.tx(go);
@@ -258,16 +266,16 @@ const recordMs = (geo: Geo) => 1000 * Math.max(geo.samples * geo.interval, 10 * 
 // in its record (trigger_record.cpp, shifted trigger), so each reply is checked against its own. A misplaced
 // WAV:FRAM? is read again from the record it holds; a preview has let go of its record, so none is drawn and the
 // trigger settings get WAV:FRAM? reads from then on (`geo.moved`).
-async function fetchFrame(geo: Geo, pts: number, peak: boolean, view = false, early?: (f: Frame[]) => void): Promise<Frame[]> {
+async function fetchFrame(geo: Geo, pts: number, mode: PointMode, view = false, early?: (f: Frame[]) => void): Promise<Frame[]> {
   const s = get().scope, zoom = heldZoom(get());
   const w = screenWindow(geo.samples, geo.interval, geo.origin0, s, zoom);
   const origin0 = (f: Frame) => f.xorig - geo.interval * w.first; // exact preamble: origin0 + interval·first
   const windowOf = (f: Frame) => screenWindow(geo.samples, geo.interval, origin0(f), s, zoom);
   const placed = (f: Frame[]) => { const v = f.length ? windowOf(f[0]) : w; return v.first === w.first && v.end === w.end; };
-  const pk = peak && strideOf(w.end - w.first, pts) > 1;
+  const m = bucketMode(mode, strideOf(w.end - w.first, pts));
   const timeout = 1500 + recordMs(geo); // a fresh record: the firmware waits 1 s + its duration
   const n = early ? WIRELESS_VIEWS : 1;
-  const read = view ? Array<string>(n).fill(`WAV:VIEW? ${pts}`) : [`WAV:POIN ${pts}`, ...modeCmd(pk), ...Array<string>(n).fill('WAV:FRAM?')];
+  const read = view ? Array<string>(n).fill(`WAV:VIEW? ${pts}`) : [`WAV:POIN ${pts}`, ...modeCmd(m), ...Array<string>(n).fill('WAV:FRAM?')];
   // The geometry is the record's, not the settings': a Single after a stopped record shown at another
   // timebase keeps the key but samples at another rate (bench 0.30.0: 620 → 40 ns). Read it again (livePass).
   const xinc = geo.interval * strideOf(w.end - w.first, pts);
@@ -287,22 +295,22 @@ async function fetchFrame(geo: Geo, pts: number, peak: boolean, view = false, ea
   geo.origin0 = origin0(got[0]);
   if (placed(got)) return got;
   geo.moved = trigKey();
-  return view ? [] : reread(geo, got, windowOf(got[0]), pts, peak);
+  return view ? [] : reread(geo, got, windowOf(got[0]), pts, mode);
 }
 
 const trigKey = () => JSON.stringify(get().scope.trig);
 
 // The window of the record a WAV:FRAM? holds, by WAV:DATA? (it reads the held record, never a newer one).
-async function reread(geo: Geo, got: Frame[], w: ReturnType<typeof screenWindow>, pts: number, peak: boolean): Promise<Frame[]> {
-  const stride = strideOf(w.end - w.first, pts), pk = peak && stride > 1;
+async function reread(geo: Geo, got: Frame[], w: ReturnType<typeof screenWindow>, pts: number, mode: PointMode): Promise<Frame[]> {
+  const stride = strideOf(w.end - w.first, pts), m = bucketMode(mode, stride);
   const reads = got.flatMap((f) => [`WAV:SOUR CHAN${f.ch + 1}`, 'WAV:DATA?']);
-  const r = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, `WAV:POIN ${pts}`, ...modeCmd(pk), ...reads, 'WAV:SEQ?'], 1500);
+  const r = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, `WAV:POIN ${pts}`, ...modeCmd(m), ...reads, 'WAV:SEQ?'], 1500);
   if (Number(r.at(-1)!.text) !== got[0].seq) return []; // not the record checked: nothing drawn this pass
   const xorig = geo.origin0 + geo.interval * w.first;
   return got.map((f, k) => {
     const bin = r[k].bin;
     if (!bin || !f.scale) throw new Error(t('WAV:DATA? gave "{text}"', { text: r[k].text ?? '' }));
-    const p = { type: pk ? 1 : 0, points: bin.length, xinc: geo.interval * stride, xorig, ...f.scale };
+    const p = { type: MODES.indexOf(m), points: bin.length, xinc: geo.interval * stride, xorig, ...f.scale };
     return { ...toFrame(f.ch, f.seq, p, bin), win: { ...w, interval: geo.interval } };
   });
 }
@@ -493,36 +501,40 @@ async function readHeld(st: Live, got: Frame[], complete: boolean, readUnder: st
   await readSpectrum(st, complete ? got : []);
 }
 
-// PEAK keeps glitches visible in the decimated trace (the FFT reads its own full-rate window). X-Y and MATH pair
-// samples of both channels, so they ask for samples (STR): a bucket's CH1 and CH2 minima are different instants.
+// PEAK keeps glitches visible in the decimated trace (the FFT reads its own full-rate window); HD mean and Auto
+// read MEAN, which has the PEAK pairs too. X-Y and MATH pair samples of both channels, so they ask for samples
+// (STR): a bucket's CH1 and CH2 minima are different instants.
 const samples = () => get().xy || mathShown(get());
+const howOf = (mode: PointMode) => (mode === 'STR' ? 'pts' : mode.toLowerCase());
+const traceMode = (): PointMode =>
+  samples() ? 'STR' : get().scope.reduction !== 'PEAK' && fwHas(get().idn?.fw, 'mean') ? 'MEAN' : 'PEAK';
 // `keep`: this pass reads from the record afterwards (readsDue), so it never takes the preview (0.22 level).
 async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Frame[]> {
-  const smp = samples(), pts = smp ? xyPts() : livePts(), peak = !smp;
+  const mode = traceMode(), pts = mode === 'STR' ? xyPts() : livePts();
   const key = geoKey(), g = frameGeo(st.geo, key); // the settings this pass reads under, before any edit lands mid-pass
-  if (g) return fetchAcquisition(st, g, chans, keep, pts);
-  st.how = `${pts} ${desktop() && peak ? 'peak' : 'pts'}/ch`;
+  if (g) return fetchAcquisition(st, g, chans, keep, pts, mode);
+  st.how = `${pts} ${desktop() ? howOf(mode) : 'pts'}/ch`;
   const got: Frame[] = [];
   for (const i of chans) {
     if (paused) break;
-    got.push(await fetchChannel(i, pts, 1500, false, peak));
+    got.push(await fetchChannel(i, pts, 1500, false, mode));
   }
   st.geo = desktop() && lastRecord ? { ...lastRecord, key } : null;
   return got;
 }
 
-// Both channels of one acquisition: a preview (0.22: nothing is read after it) or a held WAV:FRAM?.
-function fetchAcquisition(st: Live, g: Geo, chans: (0 | 1)[], keep: boolean, pts: number) {
-  const smp = samples();
-  if (!keep && !smp && g.moved !== trigKey() && fwHas(get().idn?.fw, 'v022')) return fetchPreview(st, g, chans, pts);
-  st.how = `FRAM ${pts} ${smp ? 'pts' : 'peak'}/ch`;
-  return fetchFrame(g, pts, !smp, false, smp && !keep ? drawQueued(st, chans) : undefined); // X-Y and MATH queue like a preview
+// Both channels of one acquisition: a preview (0.22, PEAK only: WAV:VIEW? has no mean; nothing is read after it)
+// or a held WAV:FRAM?.
+function fetchAcquisition(st: Live, g: Geo, chans: (0 | 1)[], keep: boolean, pts: number, mode: PointMode) {
+  if (!keep && mode === 'PEAK' && g.moved !== trigKey() && fwHas(get().idn?.fw, 'v022')) return fetchPreview(st, g, chans, pts);
+  st.how = `FRAM ${pts} ${howOf(mode)}/ch`;
+  return fetchFrame(g, pts, mode, false, mode !== 'PEAK' && !keep ? drawQueued(st, chans) : undefined); // X-Y, MATH and MEAN queue like a preview
 }
 
 // WAV:VIEW? releases the record.
 function fetchPreview(st: Live, g: Geo, chans: (0 | 1)[], pts: number) {
   st.preview = true;
-  return fetchFrame(g, pts, true, true, drawQueued(st, chans));
+  return fetchFrame(g, pts, 'PEAK', true, drawQueued(st, chans));
 }
 
 // Over wireless, while records flow, queued reads are drawn as they arrive.
@@ -541,8 +553,21 @@ function show(got: Frame[], chans: (0 | 1)[], st: Live) {
   return complete;
 }
 
+// Auto (HD/Peak): each MEAN frame's `mean` becomes its channel's choice. A new view (settings, zoom) decides afresh,
+// as the meter resets on a new transform.
+const auto = { key: '', ch: [new AutoChoice(), new AutoChoice()] };
+function chooseAuto(got: Frame[], fresh: boolean) {
+  const key = JSON.stringify([geoKey(), get().scope.ch, get().zoom]);
+  if (key !== auto.key) { auto.key = key; auto.ch.forEach((c) => c.reset()); }
+  for (const f of got) {
+    const x = f.mean && autoInputs(f);
+    if (x) f.mean = auto.ch[f.ch].update(x.noise, x.band, x.excursion, fresh, now());
+  }
+}
+
 function publish(got: Frame[], st: Live) {
   const seq = got[0].seq, rec = st.geo ?? lastRecord;
+  if (get().scope.reduction === 'AUTO') chooseAuto(got, seq !== st.lastSeq);
   persistRecord(got, seq !== st.lastSeq);
   if (get().zoom && get().zoom!.seq !== seq) resetZoom(); // a new record on the meter
   scopeData.record = rec && { samples: rec.samples, interval: rec.interval, origin0: rec.origin0, seq };
@@ -697,7 +722,7 @@ function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
     if (wasRunning) await run(['STOP'], 1500);
     try {
       const got: Frame[] = [];
-      for (const i of chans) got.push(await fetchChannel(i, 0, 30000, true, false, run));
+      for (const i of chans) got.push(await fetchChannel(i, 0, 30000, true, 'STR', run));
       if (got.length > 1 && got[0].seq !== got[1].seq) throw new Error(t('channels came from different frames'));
       return got;
     } finally {

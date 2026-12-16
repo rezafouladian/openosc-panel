@@ -1,16 +1,17 @@
 // Captured frames and where they sit on screen: trigger-relative time, the column walks and interpolation that
 // drawing and persistence share, X-Y, MATH and references. Pure, no device access.
 // PEAK frames (WAV:POIN:MODE PEAK) carry each bucket's min and max in lo/hi; volts is then their
-// midpoint, good for drawing levels but not for spectra.
+// midpoint, good for drawing levels but not for spectra. MEAN frames (WAV:POIN:MODE MEAN, `mean`) carry the same
+// lo/hi and the meter's bucket mean in volts (its HD mean).
 // `win` and `scale` say where a device frame sits in its record (samples first…end − 1, `interval`
 // seconds apart) and how its bytes became volts: enough to read the same window again. The screen spans
 // `len` samples from `start` (fractional on a sparse screen, see screenWindow).
-import { isRolling, TIMEBASES } from './device';
+import { isRolling, TIMEBASES, type Reduction } from './device';
 
 export type RecordWindow = { first: number; end: number; interval: number; start: number; len: number };
 type Scale = { yinc: number; zero: number; yref: number }; // volts = (byte − yref − zero) · yinc
 export type Frame = {
-  ch: 0 | 1; seq: number; xinc: number; xorig: number; volts: Float32Array; lo?: Float32Array; hi?: Float32Array;
+  ch: 0 | 1; seq: number; xinc: number; xorig: number; volts: Float32Array; lo?: Float32Array; hi?: Float32Array; mean?: boolean;
   win?: RecordWindow; scale?: Scale;
   screen?: number; clipped?: boolean; // full-rate FFT data: samples across the screen; any on an ADC rail
 };
@@ -34,7 +35,7 @@ export function trigShift(f: Frame, samples: number, pos: number) {
 // pairs even for 1-sample buckets: those must land on their sample, as a WAV:FRAM? sample does (stopped zoom).
 export function pointTime(f: Frame, i: number) {
   const interval = f.win?.interval ?? f.xinc / 2; // no window: a 2-sample bucket, as drawn before
-  return f.xorig + i * f.xinc + (f.lo ? (f.xinc - interval) / 2 : 0);
+  return f.xorig + i * f.xinc + (f.lo || f.mean ? (f.xinc - interval) / 2 : 0);
 }
 
 // The scope settings that place a frame in time on the plot.
@@ -144,7 +145,14 @@ export type XyAxisData = { v: Float32Array; scale: number; offsetDiv: number };
 export function xySource(pair: [Frame, Frame], src: XySrc, ch: readonly { scale: number; offsetDiv: number }[],
   math: { op: MathOp; scale: number; offsetDiv: number; r: number } | null): XyAxisData | null {
   if (src !== 'MATH') { const i = src === 'CH1' ? 0 : 1; return { v: pair[i].volts, ...ch[i] }; }
-  return math && { v: mathFrame(pair[0], pair[1], math.op, math.r).volts, scale: math.scale, offsetDiv: math.offsetDiv };
+  return math && { v: xyMath(pair, math.op, math.r), scale: math.scale, offsetDiv: math.offsetDiv };
+}
+// One slot: every redraw of a held pair (and a MATH-vs-MATH plot's second axis) reuses it.
+let xyMathOf: { a: Frame; b: Frame; op: MathOp; r: number; v: Float32Array } | null = null;
+function xyMath([a, b]: [Frame, Frame], op: MathOp, r: number) {
+  const c = xyMathOf;
+  if (c?.a !== a || c.b !== b || c.op !== op || c.r !== r) xyMathOf = { a, b, op, r, v: mathFrame(a, b, op, r).volts };
+  return xyMathOf!.v;
 }
 
 // MATH (the meter's ui/scope/source.cpp combines per sample too): CH1 op CH2 on the pair's own time axis.
@@ -209,4 +217,59 @@ export function interpAt(v: Float32Array, i: number, t: number, mode: Interp) {
     return 0.5 * ((-t + 2 * t2 - t3) * v[i - 1] + (2 - 5 * t2 + 3 * t3) * v[i] + (t + 4 * t2 - 3 * t3) * v[i + 1] + (t3 - t2) * v[i + 2]);
   }
   return v[i] + (v[i + 1] - v[i]) * t;
+}
+
+// Display → Samples (FW.mean): Peak draws a MEAN frame's lo/hi, HD mean its bucket means; Auto picks per channel by
+// the meter's own rule (adaptive_choice.hpp, GitHub #215), ported below.
+
+// The frame as drawn: HD mean drops lo/hi, so the column walks draw `volts` (the means) at bucket centres.
+export const shownAs = (f: Frame, r: Reduction): Frame => (f.mean && r !== 'PEAK' ? { ...f, lo: undefined, hi: undefined } : f);
+
+// One channel's Auto choice, kept from record to record. noise: the median bucket span; band: the screen's
+// high − low; excursion: the largest bucket span minus its own trend; all in ADC codes. Peak at once when a
+// record fails the rule; Mean only after CLEAN records in a row pass it with a margin and `hold` ms since the last
+// Peak. `hold` doubles (to MAX_HOLD) when Mean falls back to Peak soon after, so rare outliers switch rarely.
+const CLEAN = 8, HOLD = 1500, MAX_HOLD = 24000;
+export class AutoChoice {
+  mean = false; private valid = false; private clean = 0; private peakAt = 0; private meanAt = 0; private hold = HOLD;
+  reset() { this.valid = false; this.mean = false; this.clean = 0; }
+  update(noise: number, band: number, excursion: number, fresh: boolean, now: number) {
+    const margin = noise ? Math.max(2, Math.trunc(noise / 4)) : 0; // a flat trace has no edge to keep off
+    const keep = 2 * noise <= band && excursion <= 2 * noise + 4;
+    const clear = 2 * noise + margin <= band && excursion + margin <= 2 * noise + 4;
+    if (!this.valid) {
+      Object.assign(this, { valid: true, mean: clear, clean: 0, peakAt: now, meanAt: now, hold: HOLD });
+      return this.mean;
+    }
+    if (!fresh) return this.mean;
+    if (!keep) {
+      if (this.mean) this.hold = now - this.meanAt < 8 * this.hold ? Math.min(2 * this.hold, MAX_HOLD) : HOLD;
+      Object.assign(this, { mean: false, clean: 0, peakAt: now });
+      return false;
+    }
+    if (this.mean) return true;
+    this.clean = clear ? Math.min(this.clean + 1, CLEAN) : 0;
+    if (this.clean >= CLEAN && now - this.peakAt >= this.hold) Object.assign(this, { mean: true, meanAt: now });
+    return this.mean;
+  }
+}
+
+// The rule's inputs from a MEAN frame's buckets. ponytail: the meter measures its pixel columns and each column's
+// first/last sample; the panel has ~1024 buckets and no first/last, so they are taken as the neighbours' means
+// clamped into the bucket (a step or ramp: its whole span, as the meter's |last − first|; a lone pulse: none of it).
+// Auto can switch a little apart from the meter's screen; port the columns if that shows.
+export function autoInputs(f: Frame) {
+  const { lo, hi, volts: m, scale } = f;
+  if (!lo || !hi || !scale) return null;
+  const n = lo.length, code = (v: number) => v / scale.yinc, spans = new Float32Array(n);
+  const edge = (i: number, j: number) => Math.min(hi[i], Math.max(lo[i], m[j]));
+  let mn = Infinity, mx = -Infinity, excursion = 0;
+  for (let i = 0; i < n; i++) {
+    spans[i] = code(hi[i] - lo[i]);
+    if (lo[i] < mn) mn = lo[i];
+    if (hi[i] > mx) mx = hi[i];
+    if (i > 0 && i < n - 1) excursion = Math.max(excursion, spans[i] - Math.abs(code(edge(i, i + 1) - edge(i, i - 1)))); // an end bucket has no neighbour to tell an edge
+  }
+  spans.sort();
+  return { noise: Math.round(spans[n >> 1]), band: Math.round(code(mx - mn)), excursion: Math.round(excursion) };
 }

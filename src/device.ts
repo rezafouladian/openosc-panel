@@ -147,6 +147,9 @@ export const decidesHigh = (x: { type: TrigType; slope: 'POS' | 'NEG' }) => (x.t
 // (bve/OpenOSC-ZT702S, SYST:CAP? MODEL=ZT702S,CHAN=1,GEN=PIN,DMM=9999,INTL=NONE, no BODE), measured on an XE-702S.
 export type Model = 'ZT702S' | 'ZT703S' | 'ZT706S';
 // SYST:CAP? (0.23 level): `KEY=value` fields, MODEL the board. null: no MODEL, or one this panel doesn't know.
+// SYST:CAP? DATA: the query families this firmware answers, `;`-separated (TONE: WAV:TONE?).
+export const capsData = (reply: string, family: string) =>
+  !!reply.split(',').find((f) => f.startsWith('DATA='))?.slice('DATA='.length).trim().split(';').includes(family);
 export function capsModel(reply: string): Model | null {
   const model = reply.split(',').find((f) => f.startsWith('MODEL='))?.slice('MODEL='.length).trim();
   return model === 'ZT702S' || model === 'ZT703S' || model === 'ZT706S' ? model : null;
@@ -242,10 +245,17 @@ export function fwAtLeast(fw: string | undefined, min: string): boolean {
 // v023: SYST:CAP? (0.23.3), SYST:WIRE:RSSI? (0.23.5), SYST:DMM:CONT? WARN* (0.23.7),
 // DISP:CONT? POSITION<n> and SYST:SET? "display.swap_channels" (0.23.3); 0.23.0-0.23.6 count as 0.22.
 // rcDec: decoders MAVLink, SBUS, CRSF, DShot and IR RC-5/RC-6 (0.23.20).
-export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7', rcDec: '0.23.20' } as const;
+// cal: Scope calibration as a whole: SYST:CAL:GAIN? / SYST:CAL:ZERO? (bve#597) and a run that leaves the Wireless
+// Module its SCPI slot (bve#606). Both landed after 0.23.27; 0.23.28 assumed, not yet released (bench open).
+// mean: WAV:POIN:MODE MEAN (bve#609) and the Display menu's REDUCTION row over SCPI (0.23.28).
+export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7', rcDec: '0.23.20', cal: '0.23.28', mean: '0.23.28' } as const;
 type FwFeature = keyof typeof FW;
 // Below the minimum or unreadable: no gated feature at all.
 export const fwHas = (fw: string | undefined, f: FwFeature) => fwAtLeast(fw, FW.min) && fwAtLeast(fw, FW[f]);
+
+// The meter's Display → Samples choices, in its REDUCTION row's index order (DISP:CONT:OPT? REDUCTION).
+export const REDUCTIONS = ['PEAK', 'MEAN', 'AUTO'] as const;
+export type Reduction = (typeof REDUCTIONS)[number];
 
 // SYST:SET? "display.swap_channels": a JSON Boolean. Anything else (NAN, an error text) reads as not swapped.
 export const parseSwap = (reply: string) => reply.trim() === 'true';
@@ -299,9 +309,12 @@ export const bodeTimebase = (f: number) => TIMEBASES.find((tb) => tb * 10 >= 4 /
 // at least ~0.5 s of commands and transfer; the ZT706S module adds ~0.6 s per command.
 // Wi-Fi / Bluetooth (2048-sample points, ZT703S 0.22.20): records about one apart, 2.5 records + 0.2 s after
 // the settle (1 Hz 17.9 s, 13 Hz 1.7, ≥ 80 Hz 0.2–0.4; a 1 s record, 4 Hz, took 6.7 s: the meter's 1 s wait).
-export const bodeEta = (plan: number[], model: Model, via: LinkKind = 'usb') => plan.reduce((s, f) => {
-  const r = 10 * bodeTimebase(f), settle = Math.max(0.08, 5 / f);
-  const point = via === 'usb' ? Math.max(0.5, settle + 3 * (r + Math.min(r, 1.2))) : settle + 2.5 * r + 0.2;
+// `tone` (WAV:TONE?, ZT703S 0.23.31 USB): the settle, then two records ~1.25 r apart and the short replies (1 Hz
+// 17.7 s, 4 Hz 3.8, 13 Hz 1.7, 30 Hz 0.77, 100 Hz 0.25), plus the panel's point commands, OUTP? and re-ranging
+// (~0.07 s: owner bench 100 Hz–223 kHz at 50 a decade, 168 points, ~45 s); wireless adds its round trips.
+export const bodeEta = (plan: number[], model: Model, via: LinkKind = 'usb', tone = false) => plan.reduce((s, f) => {
+  const r = 10 * bodeTimebase(f), settle = Math.max(0.08, 5 / f), usb = via === 'usb';
+  const point = tone ? settle + 2.5 * r + (usb ? 0.17 : 0.4) : usb ? Math.max(0.5, settle + 3 * (r + Math.min(r, 1.2))) : settle + 2.5 * r + 0.2;
   return s + point + (model === 'ZT706S' ? 0.6 : 0);
 }, 0);
 

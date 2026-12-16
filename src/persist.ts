@@ -4,7 +4,7 @@
 // A finite setting halves the weights every half of it, as the meter, so a trace seen once is gone at the
 // setting; Infinite never fades. Memory is the grids alone, whatever the session length.
 import { vdiv } from './device';
-import { eachColumn, eachJoinedPoint, joins, timeWindow, type Frame, type Interp } from './frame';
+import { eachColumn, eachJoinedPoint, joins, shownAs, timeWindow, type Frame, type Interp } from './frame';
 import type { State } from './store';
 import { clamp } from './format';
 
@@ -40,7 +40,7 @@ export function clearPersistence(p: Persistence) {
 // the previous record (the caller pauses it while stopped); `settingMs`: the persistence, Infinity for Infinite.
 export function addRecord(p: Persistence, frames: Frame[], s: State['scope'], interp: Interp, dtMs: number, settingMs: number) {
   if (!frames.length) return;
-  const traces = frames.map((f) => ({ k: f.ch, f, vd: vdiv(s.ch[f.ch]), offsetDiv: s.ch[f.ch].offsetDiv }));
+  const traces = frames.map((f) => ({ k: f.ch, f: shownAs(f, s.reduction), vd: vdiv(s.ch[f.ch]), offsetDiv: s.ch[f.ch].offsetDiv }));
   addTraces(p, traces, timeWindow(s, frames[0], null), interp, dtMs, settingMs);
 }
 

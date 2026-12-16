@@ -1,6 +1,6 @@
 // The scope's settings over SCPI: edits as commands (scopeDiff), the status/settings queries and their replies.
 import type { State } from '../store';
-import { TIMEBASES, TRIG_READ_TYPES, VDIV_MV, fwHas, isBand, type TrigWhen, vdiv } from '../device';
+import { REDUCTIONS, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, fwHas, isBand, type TrigWhen, vdiv } from '../device';
 import { finite, get, link, nearest, now, num, on, onOff } from './core';
 import { swapChan } from '../link';
 
@@ -28,6 +28,7 @@ export function scopeDiff(a: Scope, b: Scope): string[] {
   // ACQ:INT doesn't release the held record as the other settings do (Engine::apply), and the meter refuses
   // it (-221, 'Cannot change interleave now') while one is held (0.23.10 scope.cpp / FrameStore::drop).
   if (a.interleave !== b.interleave) c.push('WAV:SNAP', `ACQ:INT ${b.interleave}`);
+  if (a.reduction !== b.reduction) c.push(`DISP:CONT REDUCTION,${REDUCTIONS.indexOf(b.reduction)}`);
   return c;
 }
 
@@ -121,8 +122,13 @@ export const sweepOf = (r: string): Scope['sweep'] => (r.startsWith('SING') ? 'S
 type ScopeReplies = { status: StatusReply; settings: Settings | null; qual: QualReply | null; view: string[] };
 // The meter's per-channel view shift (permille of the screen height, 500 = none): not part of ACQ:SETT?.
 // POSITION<n> names the meter's input even under Swap CH1/CH2 (remote/menus.cpp), and it is no CHANn for Link to swap.
+// Then the Display → Samples row (FW.mean), as `index,"name"`.
 const VIEW_Q = ['DISP:CONT? POSITION1', 'DISP:CONT? POSITION2'];
-const viewQ = (settings: boolean) => (settings && fwHas(get().idn?.fw, 'v023') ? (link.swapped ? VIEW_Q.toReversed() : VIEW_Q) : []);
+const viewQ = (settings: boolean) => {
+  const fw = get().idn?.fw;
+  if (!settings || !fwHas(fw, 'v023')) return [];
+  return [...(link.swapped ? VIEW_Q.toReversed() : VIEW_Q), ...(fwHas(fw, 'mean') ? ['DISP:CONT? REDUCTION'] : [])];
+};
 export async function readScopeReplies(settings: boolean, head: string[] = []): Promise<ScopeReplies | null> {
   if (groupedReads()) return readGrouped(settings, head);
   const qual = settings && qualTrig();
@@ -229,6 +235,7 @@ export function settingsOf(r: Settings, q: QualReply | null, view: string[]): Pa
     ...(Number.isFinite(num(r.mdep)) ? { mdepth: num(r.mdep) } : {}),
     roll: on(r.roll),
     interleave: interleaveOf(r.int),
+    ...(REDUCTIONS[parseInt(view[2] ?? '')] ? { reduction: REDUCTIONS[parseInt(view[2])] } : {}),
   };
 }
 

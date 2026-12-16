@@ -7,6 +7,7 @@ import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setM
 import { startDmmLog } from '../src/dmmlog.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
 import { useDev } from '../src/store.ts';
+import { bodePlan } from '../src/device.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, tableDevice, until } from './fake-device.mts';
 import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
 import { readArb, uploadArb } from '../src/io/gen.ts';
@@ -219,7 +220,7 @@ await lateSlow(1000, 'late "slow" reply shifted the next answer');
 // frequency set answer NAN; `stuckAt`: all of them; `outOffAt`: that OUTP? query reads 0, `muteAt`: never answers; `pairMissAt`: that CH2 read is of the next record; `amp`: volts
 // peak per channel; `saved`: the V/div CHAN1:SCAL? reports before the sweep.
 function fakeBode() {
-  const st = { mode: 'RUNT', shortSett: false, freq: 1000, tb: 1e-3, vd: [1, 1], amp: [1, 0.5], saved: '1', src: 1, poin: 0, seq: 0, nan: 0, nanAt: 0, stuckAt: 0, outOffAt: 0, muteAt: 0, outQ: 0, ch2Seq: 0, pairMissAt: 0, freqSets: 0, star: [] as string[], levRefused: false, err: '' };
+  const st = { mode: 'RUNT', shortSett: false, freq: 1000, tb: 1e-3, vd: [1, 1], amp: [1, 0.5], saved: '1', src: 1, poin: 0, seq: 0, nan: 0, nanAt: 0, stuckAt: 0, outOffAt: 0, muteAt: 0, outQ: 0, ch2Seq: 0, pairMissAt: 0, freqSets: 0, star: [] as string[], levRefused: false, err: '', toneFlags: 0, tones: 0 };
   const xinc = () => (20 * st.tb) / 65536;
   const cfg: Record<string, string> = {
     '*IDN?': 'OpenOSC,DS1052,T,0.21.14', '*OPC?': '1', 'SYST:ERR?': '0,"No error"', 'TIM:SCAL?': '0.001', 'TIM:OFFS?': '0',
@@ -246,7 +247,15 @@ function fakeBode() {
     if (st.src === 1) st.seq++;
     return `0,0,65536,1,${xinc()},0,0,${st.vd[st.src - 1] / 25},0,128`;
   };
+  // WAV:TONE? <f>: a fresh record each, CH2 −6.02 dB and −45° from CH1; peaks in codes (25 a division here), a
+  // peak past 4.7 divisions flagged clipped. `toneFlags` adds flags (128: no fit at all, 8: no phase).
+  const tone = () => {
+    st.seq++; st.tones++;
+    const pk = st.amp.map((a, i) => (a / st.vd[i]) * 25), flags = st.toneFlags | pk.reduce((f, p, i) => f | (p > 4.7 * 25 ? 1 << i : 0), 0);
+    return flags & 128 ? `${st.seq},NAN,NAN,NAN,${flags},NAN,NAN` : `${st.seq},-6.0206,${flags & 8 ? 'NAN' : -45},2,${flags},${pk[0]},${pk[1]}`;
+  };
   const wave: Record<string, () => Answer> = {
+    ...Object.fromEntries([1000, 3162.28, 10000].map((f) => [`WAV:TONE? ${f}`, tone])),
     'CHAN1:SCAL?': () => st.saved, 'TRIG:MODE?': () => st.mode, 'WAV:PRE?': pre, 'SYST:ERR?': () => st.err || '0,"No error"',
     'ACQ:STAT?': () => grouped(ACQ_STAT_FIELDS, ask), 'ACQ:SETT?': () => grouped(ACQ_SETT_FIELDS.slice(st.shortSett ? 1 : 0), ask), 'WAV:SEQ?': () => String(st.seq + (st.src === 2 && ++st.ch2Seq === st.pairMissAt ? 1 : 0)), 'WAV:DATA?': data, 'OUTP?': () => (++st.outQ === st.outOffAt ? '0' : st.outQ === st.muteAt ? null : '1'),
   };
@@ -254,10 +263,10 @@ function fakeBode() {
   const dev = tableDevice(setting, wave, cfg);
   return { dev, st };
 }
-async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, storeTb = 15, fw = '0.21.14', kind: 'usb' | 'wifi' = 'usb') {
+async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, storeTb = 15, fw = '0.21.14', kind: 'usb' | 'wifi' = 'usb', tone = false) {
   const { dev, st } = fakeBode();
   setup(st);
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, model: 'ZT703S', profile: 'DS1052', error: null });
+  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, model: 'ZT703S', profile: 'DS1052', error: null, tone });
   useDev.getState().patch('scope', { tb: storeTb });
   useDev.getState().patch('bode', { start: 1000, stop: 10_000, ppd: 2 }); // 1 k, 3.16 k, 10 k
   const ats: (number | null)[] = []; // every frequency the view was told is being measured
@@ -268,6 +277,28 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   await link.close();
   unsub();
   return { sent: dev.written, st, ats, points: useDev.getState().bode.points, error: useDev.getState().error };
+}
+// WAV:TONE? (SYST:CAP? DATA lists TONE): one reply a point, no record read, at the requested frequency; CH2 ranged
+// from its peak codes. Flag 128 (no calibration) measures from records from then on; flag 8 (weak CH2) skips.
+for (const kind of ['usb', 'wifi'] as const) {
+  const r = await runBode(() => {}, 15, '0.23.31', kind, true);
+  assert.equal(r.points.length, 3, `${kind} tone points: ${JSON.stringify(r.points)} ${r.error}`);
+  for (const p of r.points) { near(p.db, -6.02, 0.01, 'tone gain'); near(p.ph, -45, 0.01, 'tone phase'); }
+  bodePlan(1000, 10_000, 2).forEach((f, i) => assert.equal(r.points[i].f, f, 'tone point at the requested (plan) frequency'));
+  assert.ok(!r.sent.includes('WAV:DATA?') && r.sent.includes('WAV:TONE? 1000'), `${kind}: WAV:TONE?, no WAV:DATA?`);
+  assert.ok(r.sent.includes('CHAN2:SCAL 0.5'), `${kind}: CH2 (12.5 codes = 1 div p-p at 1 V/div) ranged down from the tone`);
+}
+{
+  const r = await runBode((st) => (st.toneFlags = 128), 15, '0.23.31', 'usb', true);
+  assert.equal(r.points.length, 3, `uncalibrated: ${JSON.stringify(r.points)} ${r.error}`);
+  near(r.points[0].f, 1001, 0.1, 'uncalibrated: measured from records, at the played frequency');
+  const tones = r.sent.filter((c) => c.startsWith('WAV:TONE?'));
+  assert.ok(tones.length && tones.every((c) => c === 'WAV:TONE? 1000'), `flag 128 on the first point, then records only: ${tones.join()}`);
+}
+{
+  const r = await runBode((st) => (st.toneFlags = 8), 15, '0.23.31', 'usb', true);
+  assert.equal(r.points.length, 0, 'weak CH2 on every point: all skipped');
+  assert.ok(!r.sent.includes('WAV:DATA?'), 'flag 8 skips, never falls back to records');
 }
 // Over Wi-Fi / Bluetooth a point reads 2048 evenly spaced samples a channel, and still fits the same tone.
 {
@@ -325,7 +356,7 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   // state still restored after it.
   const off = await runBode((st) => { st.nanAt = 2; st.levRefused = true; }, 15, '0.21.19');
   const offBack = off.sent.slice(off.sent.lastIndexOf('WAV:SNAP'));
-  assert.match(off.error ?? '', /trigger level 1\.44375 V not restored/, 'the refused level is named');
+  assert.match(off.error ?? '', /Trigger level 1\.44375 V not restored/, 'the refused level is named');
   assert.deepEqual(off.points, r.points, 'the sweep itself unaffected');
   assert.ok(offBack.indexOf('TRIG:MODE RUNT') > offBack.indexOf('TRIG:EDGE:LEV 1.44375'), 'Runt still restored after a refused level');
   // Video set on the meter (0.22.11): the sweep runs on Edge and puts Video back.
