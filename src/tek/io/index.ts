@@ -277,20 +277,29 @@ async function readPass(c: TekConn, w: Watch, seq: number): Promise<{ traces: Te
 // The digital collection: its preamble (~180 ms) when the settings it was read under changed, kept while they hold
 // (digFits), then the lines. A record over WHOLE_MAX points: the part about the plot's window (partRange), as a
 // zoomed channel's.
+async function readLogicPreamble(c: TekConn, w: Watch): Promise<Preamble | null> {
+  if (preDig?.key === w.key) return preDig.p;
+  const p = preamble(await c.query(`${partial ? WHOLE : ''}DATa:SOUrce DIGital;:DATa:WIDth 4;:WFMOutpre?`));
+  partial = false;
+  wide = true;
+  return readableLines(w).length ? p : null; // turned off meanwhile
+}
+
+// The part of a longer record about the plot's window, and its DATa:STARt / STOP setting.
+function logicRange(p: Preamble) {
+  const rec = { t0: p.xzero - p.ptOff * p.xincr, span: p.points * p.xincr, xinc: p.xincr };
+  const part = p.points > WHOLE_MAX ? partRange(viewWindow(get().scope, scopeData.record ?? rec), rec, p.points) : null;
+  const range = part ? `DATa:STARt ${part.start};:DATa:STOP ${part.stop};:` : partial ? WHOLE : '';
+  return { part, range };
+}
+
 async function readLogic(c: TekConn, w: Watch): Promise<Logic | null> {
   const lines = readableLines(w);
   if (!lines.length) return null;
   const moved = writes !== w.writes;
-  let p = preDig?.key === w.key ? preDig.p : null;
-  if (!p) {
-    p = preamble(await c.query(`${partial ? WHOLE : ''}DATa:SOUrce DIGital;:DATa:WIDth 4;:WFMOutpre?`));
-    partial = false;
-    wide = true;
-    if (!readableLines(w).length) return null; // turned off meanwhile
-  }
-  const rec = { t0: p.xzero - p.ptOff * p.xincr, span: p.points * p.xincr, xinc: p.xincr };
-  const part = p.points > WHOLE_MAX ? partRange(viewWindow(get().scope, scopeData.record ?? rec), rec, p.points) : null;
-  const range = part ? `DATa:STARt ${part.start};:DATa:STOP ${part.stop};:` : partial ? WHOLE : '';
+  const p = await readLogicPreamble(c, w);
+  if (!p) return null;
+  const { part, range } = logicRange(p);
   const a = await c.query(`DATa:SOUrce DIGital;:DATa:WIDth 4;:${range}CURVe?`, curveLimit(4 * (part ? part.stop - part.start + 1 : p.points)));
   partial = !!part;
   wide = true;
