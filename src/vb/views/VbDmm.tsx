@@ -8,9 +8,9 @@ import { fmtCharge, fmtStable } from '../../format';
 import { t } from '../../i18n';
 import { axis, legendIn, legendValue, Plot } from '../../Plot';
 import { decimate, REC_MAX } from '../../recording';
-import { heldIdx, histogram, stdDev, windowExtent } from '../../stats';
+import { heldIdx, windowExtent } from '../../stats';
 import { SavedOffer, SaveStatus } from '../../views/SavedRec';
-import { ChartNote, gapTicks, histData, histNote, histOpts, ManualY, RangeNotes, TrendPanel, yAuto, type TrendKind, type YRange } from '../../views/dmmTrend';
+import { ChartNote, gapTicks, ManualY, METER_STEPS, MeterDistribution, MeterStats, MeterTrend, RangeNotes, yAuto, type YRange } from '../../views/dmmTrend';
 import { useDev } from '../../store';
 import { colors } from '../../theme';
 import { Btn, Panel, Row, Seg, SIDE, SPLIT, Stat, Toggle, useNow } from '../../ui';
@@ -130,35 +130,16 @@ function Badges({ live }: { live: boolean }) {
 }
 
 // ---------------------------------------------------------------- trend
-const STEPPED = uPlot.paths.stepped!({ align: 1 });
 
-// Line: the readings over time; Histogram: their distribution, as the ZOYI's (views/dmmTrend.tsx).
+// Line: the readings over time; Histogram: their distribution (one bar per display count, model.ts dmmLsd), as the
+// ZOYI's (views/dmmTrend.tsx).
 function Trend() {
-  const [kind, setKind] = useState<TrendKind>('line');
-  const [win, setWin] = useState(60);
-  const legend = useRef<HTMLDivElement>(null);
-  return (
-    <TrendPanel {...{ kind, setKind, win, setWin, legend }}>
-      {kind === 'line' ? <TrendLine legend={legend} win={win} /> : <Distribution legend={legend} />}
-    </TrendPanel>
-  );
+  return <MeterTrend line={(legend, win) => <TrendLine legend={legend} win={win} />} hist={(legend) => <Distribution legend={legend} />} />;
 }
 
-// One bar per display count (model.ts dmmLsd), labelled in the prefix of the most common value.
 function Distribution({ legend }: { legend: React.RefObject<HTMLDivElement | null> }) {
-  const count = useVb((s) => s.dmmCount);
-  const unit = useVb((s) => dmmSpec(s.dmm.func).unit);
-  const theme = useDev((s) => s.theme);
-  const st = vb.trend.stats, center = useVb((s) => s.reading?.v ?? 0);
-  const bins = useMemo(() => histogram(st.counts, st.lsd || 1, center), [count, st, center]);
-  const mode = bins.reduce((b, x) => (x.kind === 'in' && x.count > b.count ? x : b), { value: center, count: -1 }).value;
-  const { exp, text } = fmtStable(mode, unit, DIGITS), div = 10 ** exp, shown = text.slice(text.lastIndexOf(' ') + 1);
-  const hdp = Math.max(0, Math.round(-Math.log10((st.lsd || 1) / div)));
-  const opts = useMemo(() => ({ ...histOpts((v) => (v / div).toFixed(hdp), shown), legend: legendIn(legend) }), [div, hdp, shown, theme, legend]);
-  return <>
-    <Plot opts={opts} data={histData(bins)} className="h-64" />
-    <p className="mt-3 text-[11px] text-muted">{histNote(bins, st.n)}</p>
-  </>;
+  const count = useVb((s) => s.dmmCount), unit = useVb((s) => dmmSpec(s.dmm.func).unit), center = useVb((s) => s.reading?.v ?? 0);
+  return <MeterDistribution legend={legend} stats={vb.trend.stats} center={center} unit={unit} digits={DIGITS} count={count} />;
 }
 
 // The readings over time, stepped; Y auto (never narrower than ±20 counts) or a typed range, kept per function.
@@ -181,7 +162,7 @@ function TrendLine({ legend, win }: { legend: React.RefObject<HTMLDivElement | n
     cursor: { y: false, drag: { x: false }, dataIdx: (u, _s, near, x) => heldIdx(u.data[0], near, x) },
     scales: { x: { time: true, auto: false }, y: { range: manual ? [manual.lo, manual.hi] : (_u, mn, mx) => yAuto(mn, mx, lsd) } },
     axes: [{ ...axis(), space: 70 }, { ...axis(), size: 80, values: (_u, ticks) => ticks.map((v) => si(v, unit, 4)) }],
-    series: [{}, { label: t('Reading'), value: legendValue((v) => si(v, unit)), stroke: colors().accent, width: 1.5, paths: STEPPED, points: { show: false } }],
+    series: [{}, { label: t('Reading'), value: legendValue((v) => si(v, unit)), stroke: colors().accent, width: 1.5, paths: METER_STEPS, points: { show: false } }],
   }), [unit, theme, legend, manual?.lo, manual?.hi, lsd]);
   const [lo, hi] = windowExtent(trace.t, trace.v, x0, x1);
   const auto = () => yAuto(lo, hi, lsd);
@@ -228,21 +209,7 @@ function Statistics() {
   useVb((s) => s.dmmCount); // re-render per reading
   const unit = useVb((s) => dmmSpec(s.dmm.func).unit);
   const isCurrent = useVb((s) => s.dmm.func === 'DCI');
-  const st = vb.trend.stats, n = st.n;
-  const fmt = (x: number) => (n ? si(x, unit) : '—');
-  return (
-    <Panel title={t('Statistics')}>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-6">
-        <Stat label={t('Average')} value={fmt(st.mean)} />
-        <Stat label={t('Minimum')} value={fmt(st.min)} tone="text-success" />
-        <Stat label={t('Maximum')} value={fmt(st.max)} tone="text-danger" />
-        <Stat label={t('Peak to peak')} value={fmt(st.max - st.min)} />
-        <Stat label={t('Std dev σ')} value={fmt(stdDev(st))} />
-        <Stat label={t('Count')} value={n ? n.toLocaleString('en') : '—'} />
-        {isCurrent && <Stat label={t('Charge')} value={fmtCharge(vb.trend.rec.coulombs / 3600)} />}
-      </div>
-    </Panel>
-  );
+  return <MeterStats stats={vb.trend.stats} fmt={(x) => si(x, unit)} extra={isCurrent && <Stat label={t('Charge')} value={fmtCharge(vb.trend.rec.coulombs / 3600)} />} />;
 }
 
 // ---------------------------------------------------------------- controls

@@ -3,6 +3,7 @@
 // Programmer manual: "MDO4000/B, MSO/DPO4000B and MDO3000 Series Oscilloscopes Programmer Manual" (Rev A).
 import type { Frame } from '../frame';
 import { logicRuns, type Logic } from '../lanes';
+import { N_ } from '../i18n';
 
 // ---------------------------------------------------------------- SCPI responses (IEEE 488.2)
 // Several queries in one write come back as one message: their answers joined by ';', ended by '\n'. An answer is
@@ -428,3 +429,54 @@ export function afgCommands(a: TekAfg, b: TekAfg): string[] {
   if (a.out === b.out) return out;
   return b.out ? [...out, 'AFG:OUTPut:STATE ON'] : ['AFG:OUTPut:STATE OFF', ...out];
 }
+
+// ---------------------------------------------------------------- DVM (option DVM, MDO3000)
+// Its modes (DVM:MODe; answered FREQ with VERBose off, FREQUENCY on). The DVM measures a channel's input whether the
+// channel is on or not, and whether the scope runs or not (live), ~4 readings a second.
+export type TekDvmMode = 'OFF' | 'DC' | 'ACRMS' | 'ACDCRMS' | 'FREQUENCY';
+export const DVM_MODES: { id: TekDvmMode; label: string; unit: string }[] = [
+  { id: 'DC', label: N_('DC'), unit: 'V' }, { id: 'ACRMS', label: N_('AC RMS'), unit: 'V' },
+  { id: 'ACDCRMS', label: N_('AC+DC RMS'), unit: 'V' }, { id: 'FREQUENCY', label: N_('Frequency'), unit: 'Hz' },
+];
+export const dvmUnit = (m: TekDvmMode) => DVM_MODES.find((x) => x.id === m)?.unit ?? 'V';
+// src: the channel 0–3; auto: the DVM's auto range, which moves that channel's V/div (one 1-2-5 step a second, live).
+export type TekDvm = { mode: TekDvmMode; src: number; auto: boolean };
+export const DVM_QUERY = 'DVM:MODe?;:DVM:SOUrce?;:DVM:AUTORange?';
+export function dvmOf(u: readonly (string | Uint8Array)[]): TekDvm {
+  const s = (k: number) => String(u[k] ?? '').trim().toUpperCase();
+  const m = s(0);
+  const mode: TekDvmMode = m.startsWith('FREQ') ? 'FREQUENCY' : m === 'ACDCRMS' || m === 'ACRMS' || m === 'DC' ? m : 'OFF';
+  return { mode, src: Math.max(0, (+s(1).replace(/^CH/, '') || 1) - 1), auto: s(2) === '1' || s(2) === 'ON' };
+}
+const DVM_FIELDS: Field<TekDvm>[] = [['src', 'DVM:SOUrce', (k: number) => `CH${k + 1}`], ['mode', 'DVM:MODe'], ['auto', 'DVM:AUTORange', onOff]];
+export const dvmCommands = (a: TekDvm, b: TekDvm) => changed(a, b, DVM_FIELDS);
+
+// A reading line (~5 ms): the value, the frequency (AC modes: the readout's second line), the scope's history (its
+// average, maximum and minimum over the history period), its minimum and maximum since the last mode, source change
+// or RESET, the source channel's V/div (auto range moves it), then *ESR? (the DVM's qualifiers are events).
+// 9.91E+37: no value (yet: ~70 ms after a change; never with the mode off).
+export const dvmReadQuery = (d: TekDvm) =>
+  `DVM:MEASUrement:VALue?;:DVM:MEASUrement:${hasFreq(d.mode) ? 'FREQuency' : 'VALue'}?;${['HIStory:AVErage', 'HIStory:MAXimum', 'HIStory:MINImum', 'INFMAXimum', 'INFMINimum'].map((x) => `:DVM:MEASUrement:${x}?`).join(';')};:CH${d.src + 1}:SCAle?;*ESR?`;
+// The frequency beside an AC reading; asked of DC it raises 552 "Frequency too low" on each query without a signal.
+const hasFreq = (m: TekDvmMode) => m === 'ACRMS' || m === 'ACDCRMS';
+const NO_VALUE = 9.9e37;
+const num = (x: string | Uint8Array | undefined) => { const v = +String(x ?? ''); return Number.isFinite(v) && Math.abs(v) < NO_VALUE ? v : null; };
+// lsd: one count of the readout (its mantissa's last digit: 7.113E-01 is 1e-4).
+export type TekDvmReading = { v: number | null; lsd: number; freq: number | null; avg: number | null; max: number | null; min: number | null; infMax: number | null; infMin: number | null; vdiv: number; esr: number };
+export function dvmReadingOf(u: readonly (string | Uint8Array)[], d: TekDvm): TekDvmReading {
+  const text = String(u[0] ?? '').trim(), m = /^[-+]?\d*\.(\d+)E([-+]?\d+)$/i.exec(text);
+  const v = num(u[0]);
+  // The history before its first period (~0.8 s after a change) answers 0 for all three.
+  const none = !+String(u[2]) && !+String(u[3]) && !+String(u[4]) && v !== 0;
+  return {
+    v, lsd: m ? 10 ** (+m[2] - m[1].length) : 0, freq: hasFreq(d.mode) ? num(u[1]) : null,
+    avg: none ? null : num(u[2]), max: none ? null : num(u[3]), min: none ? null : num(u[4]), infMax: num(u[5]), infMin: num(u[6]),
+    vdiv: +String(u[7]), esr: +String(u[8]) || 0,
+  };
+}
+
+// The scope's measurement qualifiers as events (540–559 "Measurement warning, …", 2200–2239 "Measurement error, …"):
+// each DVM query without a value raises 2224 "WAIT calculating", a FREQuency? without a signal 552, so they can fill
+// the queue (350 "Queue overflow"). The panel shows them on the DVM's readout, not as errors.
+export const eventCode = (e: string) => parseInt(e, 10);
+export const isMeasEvent = (e: string) => { const k = eventCode(e); return (k >= 540 && k < 560) || (k >= 2200 && k < 2240) || k === 350; };

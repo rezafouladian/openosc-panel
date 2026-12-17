@@ -6,14 +6,15 @@ import { IMP_R } from '../bodeMath';
 import type { FftSpan, FftWindow } from '../fft';
 import type { ChMath } from '../frame';
 import type { CursorMode, FftScale } from '../store';
-import { DIG_LINES, type TekAfg, type TekChannel, type TekDig, type TekScope, type TekVia } from './model';
+import { DIG_LINES, type TekAfg, type TekChannel, type TekDig, type TekDvm, type TekDvmReading, type TekScope, type TekVia } from './model';
 
 type TekLink = 'disconnected' | 'connecting' | 'connected';
 // bandwidth: Hz, the scope's full; link: VXI-11, socket server or USBTMC
-// lines: digital lines (0 without the MSO option); afg: the AFG option (*OPT?), with AUX OUT's choice of it
-type TekInfo = { maker: string; model: string; serial: string; fw: string; channels: number; lines: number; bandwidth: number; via: TekVia; link: string; afg: boolean };
-// The pages: the scope, and the AFG with AUX OUT (only with the AFG option).
-export type TekPage = 'scope' | 'afg';
+// lines: digital lines (0 without the MSO option); afg: the AFG option (*OPT?), with AUX OUT's choice of it; dvm: the
+// DVM option
+type TekInfo = { maker: string; model: string; serial: string; fw: string; channels: number; lines: number; bandwidth: number; via: TekVia; link: string; afg: boolean; dvm: boolean };
+// The pages: the scope, the DVM and the AFG with AUX OUT (each only with its option).
+export type TekPage = 'scope' | 'dvm' | 'afg';
 
 export type TekState = {
   link: TekLink;
@@ -22,6 +23,11 @@ export type TekState = {
   scope: TekScope;
   // The AFG and AUX OUT, synced as `scope` is (edits diffed into commands, read back; io/index.ts).
   afg: TekAfg;
+  // The DVM's settings (synced as `afg`), its last reading (io/dvm.ts; null: none since a change), the readings
+  // taken (the views redraw on it), its qualifiers as the scope gave them (events: "Low signal amplitude", …), and
+  // ranging: auto range moved the channel's V/div in the last moments (readings then are clipped, not recorded).
+  dvm: TekDvm;
+  dvmReading: TekDvmReading | null; dvmCount: number; dvmNote: string | null; dvmRanging: boolean;
   tab: TekPage;
   frameSeq: number; // captures read: the plot redraws on it
   trigState: string; // TRIGger:STATE?: ARMED, AUTO, READY, SAVE or TRIGGER
@@ -34,7 +40,7 @@ export type TekState = {
   // mathSeq: bumped as MATH is worked out again from the traces held. The spectrum of a channel (views/ChanFft.tsx).
   math: ChMath; mathR: number; mathSeq: number;
   fft: boolean; fftSrc: number; fftWin: FftWindow; fftScale: FftScale; fftSpan: FftSpan; fftMarkers: boolean; fftHarm: boolean;
-  patch: <K extends 'scope' | 'afg'>(k: K, p: Partial<TekState[K]>) => void;
+  patch: <K extends 'scope' | 'afg' | 'dvm'>(k: K, p: Partial<TekState[K]>) => void;
   set: (p: Partial<TekState>) => void;
 };
 
@@ -54,6 +60,8 @@ export const TEK_INITIAL = {
     dig: { on: Array<boolean>(DIG_LINES).fill(false), thr: [1.4, 1.4] },
   } satisfies TekScope as TekScope,
   afg: { out: false, fn: 'SINE', freq: 100e3, amp: 0.5, offset: 0, duty: 50, width: 1e-6, sym: 50, noise: false, noisePct: 0, load: 'HIGHZ', aux: 'ATRIGGER' } satisfies TekAfg as TekAfg,
+  dvm: { mode: 'OFF', src: 0, auto: false } satisfies TekDvm as TekDvm,
+  dvmReading: null as TekDvmReading | null, dvmCount: 0, dvmNote: null as string | null, dvmRanging: false,
   tab: 'scope' as TekPage,
   frameSeq: 0,
   trigState: '',

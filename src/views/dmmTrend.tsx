@@ -3,13 +3,15 @@
 // count of the recorded readings (stats.ts histogram), centred on the most common, with the readings beyond ±100 counts
 // collected in amber edge bars.
 import { clsx } from 'clsx';
-import { useState, type RefObject } from 'react';
+import { useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import uPlot from 'uplot';
+import { fmtStable } from '../format';
 import { N_, t } from '../i18n';
-import { axis, legendValue } from '../Plot';
-import { spanAtLeast, type histogram } from '../stats';
+import { axis, legendIn, legendValue, Plot } from '../Plot';
+import { histogram, spanAtLeast, stdDev, type DmmStats } from '../stats';
+import { useDev } from '../store';
 import { colors } from '../theme';
-import { Panel, Seg, Toggle } from '../ui';
+import { Panel, Seg, Stat, Toggle } from '../ui';
 
 type Bins = ReturnType<typeof histogram>;
 const TREND_KINDS = [{ id: 'line' as const, label: N_('Line') }, { id: 'hist' as const, label: N_('Histogram') }];
@@ -64,6 +66,54 @@ export function TrendPanel({ kind, setKind, win, setWin, legend, children }: {
         </div>
       }
     >
+      {children}
+    </Panel>
+  );
+}
+
+// The trend panel with its own Line / Histogram and window choice: `line` and `hist` draw the two (the VirtualBench's
+// multimeter and the Tektronix DVM).
+type Legend = RefObject<HTMLDivElement | null>;
+// The readings as steps: each held until the next.
+export const METER_STEPS = uPlot.paths.stepped!({ align: 1 });
+export function MeterTrend({ line, hist }: { line: (legend: Legend, win: number) => ReactNode; hist: (legend: Legend) => ReactNode }) {
+  const [kind, setKind] = useState<TrendKind>('line');
+  const [win, setWin] = useState(60);
+  const legend = useRef<HTMLDivElement>(null);
+  return <TrendPanel {...{ kind, setKind, win, setWin, legend }}>{kind === 'line' ? line(legend, win) : hist(legend)}</TrendPanel>;
+}
+
+// One bar per display count (stats.lsd), labelled in the prefix of the most common value; centred on `center` (the
+// latest reading). `count` redraws it.
+export function MeterDistribution({ legend, stats, center, unit, digits, count }: {
+  legend: Legend; stats: DmmStats; center: number; unit: string; digits: number; count: number;
+}) {
+  const theme = useDev((s) => s.theme);
+  const bins = useMemo(() => histogram(stats.counts, stats.lsd || 1, center), [count, stats, center]);
+  const mode = bins.reduce((b, x) => (x.kind === 'in' && x.count > b.count ? x : b), { value: center, count: -1 }).value;
+  const { exp, text } = fmtStable(mode, unit, digits), div = 10 ** exp, shown = text.slice(text.lastIndexOf(' ') + 1);
+  const dp = Math.max(0, Math.round(-Math.log10((stats.lsd || 1) / div)));
+  const opts = useMemo(() => ({ ...histOpts((v) => (v / div).toFixed(dp), shown), legend: legendIn(legend) }), [div, dp, shown, theme, legend]);
+  return <>
+    <Plot opts={opts} data={histData(bins)} className="h-64" />
+    <p className="mt-3 text-[11px] text-muted">{histNote(bins, stats.n)}</p>
+  </>;
+}
+
+// The statistics of the recorded readings; `extra`: more cells in the grid, `children`: below it.
+export function MeterStats({ stats, fmt, extra, children }: { stats: DmmStats; fmt: (v: number) => string; extra?: ReactNode; children?: ReactNode }) {
+  const n = stats.n, f = (x: number) => (n ? fmt(x) : '—');
+  return (
+    <Panel title={t('Statistics')}>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-6">
+        <Stat label={t('Average')} value={f(stats.mean)} />
+        <Stat label={t('Minimum')} value={f(stats.min)} tone="text-success" />
+        <Stat label={t('Maximum')} value={f(stats.max)} tone="text-danger" />
+        <Stat label={t('Peak to peak')} value={f(stats.max - stats.min)} />
+        <Stat label={t('Std dev σ')} value={f(stdDev(stats))} />
+        <Stat label={t('Count')} value={n ? n.toLocaleString('en') : '—'} />
+        {extra}
+      </div>
       {children}
     </Panel>
   );

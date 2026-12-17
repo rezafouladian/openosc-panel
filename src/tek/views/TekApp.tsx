@@ -1,7 +1,7 @@
 // The Tektronix panel's frame: the ZOYI and VirtualBench panels' header, status bar and toast around the scope and,
-// with the AFG option, its generator (a tab each).
+// with their options, its DVM and generator (a tab each).
 import { clsx } from 'clsx';
-import { Activity, AudioWaveform, LogOut, MoreVertical, Power } from 'lucide-react';
+import { Activity, AudioWaveform, Gauge, LogOut, MoreVertical, Power } from 'lucide-react';
 import version from '../../../VERSION?raw';
 import { N_, t } from '../../i18n';
 import { ErrorNote, Menu, MenuItem } from '../../ui';
@@ -10,11 +10,14 @@ import { FrameRate } from '../../views/ScopeRun';
 import { disconnect } from '../io';
 import { useTek, type TekPage } from '../store';
 import { TekAfgView } from './TekAfg';
+import { TekDvmView } from './TekDvm';
 import { TekScopeView } from './TekScope';
 
-const TABS: { id: TekPage; label: string; icon: React.ReactNode; body: () => React.ReactNode }[] = [
+// opt: the option the page needs (TekInfo).
+const TABS: { id: TekPage; label: string; icon: React.ReactNode; body: () => React.ReactNode; opt?: 'afg' | 'dvm' }[] = [
   { id: 'scope', label: N_('Oscilloscope'), icon: <Activity size={15} />, body: TekScopeView },
-  { id: 'afg', label: N_('Generator'), icon: <AudioWaveform size={15} />, body: TekAfgView },
+  { id: 'dvm', label: N_('Multimeter'), icon: <Gauge size={15} />, body: TekDvmView, opt: 'dvm' },
+  { id: 'afg', label: N_('Generator'), icon: <AudioWaveform size={15} />, body: TekAfgView, opt: 'afg' },
 ];
 
 export function TekApp() {
@@ -28,7 +31,7 @@ export function TekApp() {
           <span>OpenOSC Panel</span>
           <span className="rounded border border-border px-1.5 py-0.5 text-[11px] font-medium text-muted">Tektronix</span>
         </div>
-        {info?.afg && <Tabs />}
+        {(info?.afg || info?.dvm) && <Tabs />}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <AfgBadge />
           <span className="flex items-center gap-1.5 text-xs">
@@ -60,12 +63,12 @@ export function TekErrorToast() {
   return error && <ErrorNote text={error} onDismiss={() => useTek.getState().set({ error: null })} />;
 }
 
-// The scope and, with the AFG option, the generator.
+// The scope and, with their options, the DVM and the generator.
 function Tabs() {
-  const tab = useTek((s) => s.tab);
+  const tab = useTek((s) => s.tab), info = useTek((s) => s.info);
   return (
     <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label={t('Instrument')}>
-      {TABS.map((x) => (
+      {TABS.filter((x) => !x.opt || info?.[x.opt]).map((x) => (
         <button key={x.id} onClick={() => useTek.getState().set({ tab: x.id })} aria-current={tab === x.id} aria-label={t(x.label)}
           className={clsx('flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors', tab === x.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg')}>
           {x.icon}

@@ -6,8 +6,8 @@ import { until } from './fake-device.mts';
 import { FakeTek, FakeUsbTek, serveFakeTek } from './tek-fake.mts';
 import { localBridge } from './fake-net.mts';
 import { logicAt, logicBit } from '../src/lanes.ts';
-import { AFG_FUNCS, afgCommands, afgFn, afgOf, bandwidths, DIG_SRC, digLogic, digOf, trigSrcOf, MATH_KEY, chOf, columns, curveFrame, preamble, preambleFits, recordWindow, scpiCut, screenWindow, settingCommands, stepIn, takenWith, TDIVS, units, vdivs, viewWindow, zoomOf, zoomRange, zoomScales, type TekAfg, type TekScope } from '../src/tek/model.ts';
-import { autoset, connect, csvParts, disconnect, force, scopeData, setRun } from '../src/tek/io/index.ts';
+import { AFG_FUNCS, afgCommands, afgFn, afgOf, bandwidths, dvmCommands, dvmOf, dvmReadingOf, dvmReadQuery, isMeasEvent, DIG_SRC, digLogic, digOf, trigSrcOf, MATH_KEY, chOf, columns, curveFrame, preamble, preambleFits, recordWindow, scpiCut, screenWindow, settingCommands, stepIn, takenWith, TDIVS, units, vdivs, viewWindow, zoomOf, zoomRange, zoomScales, type TekAfg, type TekScope } from '../src/tek/model.ts';
+import { autoset, connect, csvParts, disconnect, dvmCsv, dvmReset, dvmTrend, force, scopeData, setRun } from '../src/tek/io/index.ts';
 import { patchTekChannel, patchTekDig, patchTekTrig, TEK_INITIAL, useTek } from '../src/tek/store.ts';
 import { rpcCall, rpcCut, rpcResults } from '../src/tek/io/vxi11.ts';
 import { levelRange, tekDragPatch, tekHandles, tekWheel, trigAt } from '../src/tek/views/tekHandles.ts';
@@ -348,6 +348,20 @@ assert.deepEqual(bandwidths(250e6), [20e6, 250e6], 'a 250 MHz model: 250 is Full
   assert.deepEqual(afgCommands({ ...g, out: true }, { ...g, freq: 2e3 }), ['AFG:OUTPut:STATE OFF', 'AFG:FREQuency 2000'], 'off before the change');
   assert.deepEqual(afgCommands(g, { ...g, aux: 'AFG', noise: true }), ['AFG:NOISEAdd:STATE ON', 'AUXout:SOUrce AFG']);
   assert.equal(afgFn('SINC').amp, 3);
+
+  // The DVM: its settings both ways, a reading line as the MDO3104 answered it, its events told apart.
+  assert.deepEqual(dvmOf(['FREQ', 'CH4', '1']), { mode: 'FREQUENCY', src: 3, auto: true });
+  assert.deepEqual(dvmOf(['ACDCRMS', 'CH2', '0']), { mode: 'ACDCRMS', src: 1, auto: false });
+  assert.deepEqual(dvmCommands({ mode: 'OFF', src: 0, auto: false }, { mode: 'ACRMS', src: 3, auto: true }), ['DVM:SOUrce CH4', 'DVM:MODe ACRMS', 'DVM:AUTORange ON'], 'the source before the mode');
+  const ac = { mode: 'ACRMS', src: 3, auto: false } as const;
+  assert.match(dvmReadQuery(ac), /FREQuency\?.*:CH4:SCAle\?;\*ESR\?$/);
+  assert.ok(!dvmReadQuery({ ...ac, mode: 'DC' }).includes('FREQuency'), 'no frequency asked of DC (552 on each query without a signal)');
+  const rd = dvmReadingOf(units(enc('1.415E+00;1.0000E+03;9.91E+37;1.415E+00;1.825E-01;1.415E+00;1.825E-01;500.0000E-3;16\n')), ac);
+  assert.deepEqual(rd, { v: 1.415, lsd: 1e-3, freq: 1000, avg: null, max: 1.415, min: 0.1825, infMax: 1.415, infMin: 0.1825, vdiv: 0.5, esr: 16 });
+  const early = dvmReadingOf(units(enc('7.091E-01;9.9999E+02;0.0E+0;0.0E+0;0.0E+0;5.207E-01;5.148E-01;500.0000E-3;0\n')), ac);
+  assert.deepEqual([early.avg, early.max, early.min, early.lsd], [null, null, null, 1e-4], 'the history before its first period (0s) is none');
+  assert.equal(dvmReadingOf(['9.91E+37'], ac).v, null);
+  assert.deepEqual(['2224 Measurement error, WAIT calculating', '552 Measurement warning, Frequency too low', '350 Queue overflow', '2244 Source waveform is not active', '113 Undefined header'].map(isMeasEvent), [true, true, true, false, false]);
 }
 
 // ---------------------------------------------------------------- end to end: bridge → simulator
@@ -366,7 +380,7 @@ globalThis.WebSocket = class extends Plain {
   // Connect: identity, headers off, the transfer format, the settings as the scope has them.
   await connect(net);
   assert.equal(tek().link, 'connected', tek().error ?? '');
-  assert.deepEqual(tek().info, { maker: 'TEKTRONIX', model: 'MDO3104', serial: 'FAKE0001', fw: 'v1.30', channels: 4, lines: 16, bandwidth: 1e9, via: 'net', link: 'VXI-11', afg: true });
+  assert.deepEqual(tek().info, { maker: 'TEKTRONIX', model: 'MDO3104', serial: 'FAKE0001', fw: 'v1.30', channels: 4, lines: 16, bandwidth: 1e9, via: 'net', link: 'VXI-11', afg: true, dvm: true });
   assert.equal(fake.headerOn, false);
   assert.equal(fake.data.enc, 'RIBINARY');
   assert.equal(fake.data.stop, 20_000_000, 'the whole record, whatever its length');
@@ -662,6 +676,53 @@ globalThis.WebSocket = class extends Plain {
     assert.ok(!fake.events.some(([k]) => k === 113 || k === 2244 || k === 410), JSON.stringify(fake.events));
   }
 
+  // The DVM (CH4 the AFG's 1 kHz sine, 2 Vpp at 0.5 V): read on its page, its events kept off the error toasts, auto
+  // range's steps left out of the recording, Reset, the scope's own changes read back.
+  {
+    tek().patch('afg', { fn: 'SINE', freq: 1e3, amp: 2, offset: 0.5, load: 'HIGHZ', out: true });
+    patchTekChannel(3, { scale: 0.5 });
+    useTek.getState().set({ tab: 'dvm', error: null });
+    tek().patch('dvm', { mode: 'ACRMS', src: 3, auto: false });
+    await until(() => fake.dvm.mode === 'ACRMS' && fake.dvm.src === 3 && fake.afg.on, 'DVM settings sent');
+    await until(() => tek().dvmCount >= 3, 'DVM readings', 5000); // ~4 a second, after 0.4 s of settling
+    near(tek().dvmReading!.v!, 0.7071, 0.002, 'AC RMS of the 2 Vpp sine');
+    near(tek().dvmReading!.freq!, 1000, 1, 'its frequency beside it');
+    near(dvmTrend.stats.mean, 0.7071, 0.002, 'recorded');
+    assert.equal(tek().error, null, 'the DVM\'s events (2224 at each change) are no error');
+    tek().patch('dvm', { mode: 'DC' });
+    await until(() => tek().dvmReading?.v != null && Math.abs(tek().dvmReading!.v! - 0.5) < 0.01 && dvmTrend.key === 'DC:3', 'DC 0.5 V, a new recording', 5000);
+    assert.ok(dvmTrend.stats.n < 10 && Math.abs(dvmTrend.stats.mean - 0.5) < 0.01, 'the AC readings are not in it');
+    assert.equal(tek().dvmReading?.freq, null, 'no frequency asked of DC');
+    // A V/div that clips (live: 0.396 V at 0.2 V/div), then auto range: it climbs a step a second; ranging is a gap.
+    patchTekChannel(3, { scale: 0.05 });
+    await until(() => (tek().dvmReading?.v ?? 1) < 0.2, 'clipped reading at 50 mV/div', 5000);
+    const before = dvmTrend.rec.length - dvmTrend.rec.valid;
+    tek().patch('dvm', { auto: true });
+    await until(() => tek().dvmRanging, 'ranging shown', 5000);
+    await until(() => fake.ch[3].scale === 0.5 && !tek().dvmRanging, 'auto range settles at 500 mV/div', 8000);
+    await until(() => tek().scope.ch[3].scale === 0.5, 'the scope page follows the channel\'s V/div');
+    assert.ok(dvmTrend.rec.length - dvmTrend.rec.valid > before, 'readings while ranging are gaps');
+    near(tek().dvmReading!.v!, 0.5, 0.01, 'DC once settled');
+    // Reset; CSV; a change on the scope's front panel; the scope page reads no DVM.
+    await dvmReset();
+    await until(() => fake.log.includes('DVM RESET'), 'DVM RESET sent');
+    assert.equal(tek().dvmCount, 0, 'the recording cleared');
+    await until(() => dvmTrend.rec.valid >= 2, 'readings after Reset (the first ~0.25 s has none)', 5000);
+    assert.match(String(dvmCsv('V')[1]), /^\d{4}-.*,0\.000,0\.5/);
+    fake.dvm.mode = 'FREQUENCY';
+    await until(() => tek().dvm.mode === 'FREQUENCY' && Math.abs((tek().dvmReading?.v ?? 0) - 1000) < 1, 'front-panel mode read back and measured', 4000);
+    assert.equal(tek().error, null, JSON.stringify(fake.events));
+    useTek.getState().set({ tab: 'scope' });
+    await new Promise((r) => setTimeout(r, 300));
+    const n = tek().dvmCount;
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(tek().dvmCount, n, 'no DVM reads on the scope page');
+    tek().patch('dvm', { mode: 'OFF', auto: false });
+    tek().patch('afg', { out: false });
+    await until(() => fake.dvm.mode === 'OFF' && !fake.afg.on, 'DVM and AFG off');
+    patchTekChannel(3, { on: false });
+  }
+
   // A channel turned off while the loop reads another (its CURVe? next in line): never asked for, since the scope
   // would not answer it (event 2244; over VXI-11 a timeout and a device clear). Turned off as CH1's read begins.
   {
@@ -762,16 +823,20 @@ globalThis.WebSocket = class extends Plain {
   disconnect();
   await new Promise((r) => setTimeout(r, 300));
 
-  // A scope without the AFG option (an MDO4000, a DPO): no AFG, never asked about it (an unknown query goes unanswered).
+  // A scope without the AFG and DVM options (an MDO4000, a DPO): never asked about them (an unknown query goes
+  // unanswered).
   fake.hasAfg = false;
+  fake.hasDvm = false;
   await connect(net);
   assert.equal(tek().info?.afg, false);
+  assert.equal(tek().info?.dvm, false);
   await until(() => tek().frameSeq >= 2, 'captures without the AFG');
   await new Promise((r) => setTimeout(r, 1200)); // a settings poll
   assert.ok(!fake.events.some(([k]) => k === 113), JSON.stringify(fake.events));
   disconnect();
   await new Promise((r) => setTimeout(r, 300));
   fake.hasAfg = true;
+  fake.hasDvm = true;
 
   // Connect again (VXI-11): a clean session, the queue emptied first.
   fake.events.push([410, 'Query INTERRUPTED']);

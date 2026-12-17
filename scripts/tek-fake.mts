@@ -34,6 +34,15 @@ const AFG_FNS: Record<string, { short: string; amp: number; maxHz: number }> = {
   CARDIAC: { short: 'CARD', amp: 5, maxHz: 500e3 }, ARBITRARY: { short: 'ARB', amp: 5, maxHz: 25e6 },
 };
 const AUX_HIGH = 3.3; // AUX OUT's high level, measured
+// The DVM (option DVM, as measured on the MDO3104): a readout every DVM_MS of the source channel's input as its
+// V/div lets it through (clipped past ±5.08 divisions, with no warning), 9.91E+37 and event 2224 while it has none
+// (DVM_MS after a change), the history (the readings of the last DVM_HISTORY_MS; 0 until DVM_HISTORY_START_MS),
+// the minimum and maximum since a change or RESET. Auto range moves the V/div one 1-2-5 step a second until the
+// signal fits ±5 divisions. A frequency without a signal (or a low one) raises 552, an AC reading of near nothing 541.
+const DVM_MS = 250, DVM_HISTORY_MS = 5000, DVM_HISTORY_START_MS = 800, DVM_RANGE_MS = 1000;
+const NONE = '9.91E+37';
+const VDIV_STEPS = [1e-3, 2e-3, 5e-3, 1e-2, 2e-2, 5e-2, 0.1, 0.2, 0.5, 1, 2, 5, 10];
+const sci = (v: number, digits: number) => v.toExponential(digits).toUpperCase().replace(/E([-+])(\d)$/, (_m, s: string, d: string) => `E${s}0${d}`); // 7.113E-01
 // The 1-2-4 timebase: a typed value goes to the nearest step at or above it (as the knob's).
 const TDIVS = [-9, -8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3].flatMap((e) => [1, 2, 4].map((m) => +(m * 10 ** e).toPrecision(1))).filter((x) => x <= 1000);
 
@@ -69,6 +78,14 @@ export class FakeTek {
   hasAfg = true;
   afg = { on: false, fn: 'SINE', freq: 100e3, amp: 0.5, offset: 0, duty: 50, width: 1e-6, sym: 50, noise: false, noisePct: 0, load: 'HIGHZ' };
   aux = 'ATRIGGER';
+  hasDvm = true;
+  dvm = { mode: 'OFF', src: 0, auto: false, style: 'FULL' };
+  // The readout (NaN: none) and when it was taken, its history, the extremes since a change, when the change was.
+  private dvmOut = { at: -Infinity, v: NaN, freq: NaN, ac: NaN };
+  private dvmHist: [number, number][] = [];
+  private dvmInf = { lo: NaN, hi: NaN };
+  private dvmSince = Date.now();
+  private dvmRanged = 0;
 
   // A channel's signal at t (s from the trigger).
   signal(k: number, t: number) {
@@ -137,6 +154,96 @@ export class FakeTek {
   }
   private undefinedHeader(head: string) { this.event(113, `Undefined header; Command not found; ${head}`, 0x20); return null; }
 
+  // The DVM's commands and queries (model above DVM_MS). A change of mode or source, or RESET, starts over.
+  private dvmTable(onOff: (a: string) => boolean): ReturnType<FakeTek['table']> {
+    const d = this.dvm, restart = () => { this.dvmSince = Date.now(); this.dvmOut.at = -Infinity; this.dvmHist = []; this.dvmInf = { lo: NaN, hi: NaN }; };
+    const read = (pick: () => number, what: 'value' | 'freq' = 'value') => () => {
+      this.dvmUpdate();
+      const v = pick();
+      if (what === 'freq' && Number.isNaN(this.dvmOut.freq) && d.mode !== 'OFF') this.event(552, 'Measurement warning, Frequency too low', 0x10);
+      if (what === 'value' && d.mode.startsWith('AC') && this.dvmOut.ac < 0.02 * this.ch[d.src].scale) this.event(541, 'Measurement warning, Low signal amplitude', 0x10);
+      if (Number.isNaN(v)) { if (d.mode !== 'OFF') this.event(2224, 'Measurement error, WAIT calculating', 0x10); return NONE; }
+      return sci(v, d.mode === 'FREQUENCY' || what === 'freq' ? 4 : 3);
+    };
+    const hist = (f: (vs: number[]) => number) => () => {
+      if (Date.now() - this.dvmSince < DVM_HISTORY_START_MS) return '0.0E+0';
+      const vs = this.dvmHist.map(([, v]) => v);
+      return vs.length ? sci(f(vs), 3) : NONE;
+    };
+    return [
+      [header('DVM'), null, (_m, v) => { if (/^RESET$/i.test(v)) restart(); }],
+      [header('DVM:MODe'), () => (d.mode === 'FREQUENCY' && !this.verbose ? 'FREQ' : d.mode), (_m, v) => {
+        const m = v.toUpperCase(), mode = m.startsWith('FREQ') ? 'FREQUENCY' : m;
+        if (!['OFF', 'DC', 'ACRMS', 'ACDCRMS', 'FREQUENCY'].includes(mode)) return void this.event(222, 'Data out of range', 0x10);
+        if (mode !== d.mode) { d.mode = mode; restart(); }
+      }],
+      [header('DVM:SOUrce'), () => `CH${d.src + 1}`, (_m, v) => {
+        const k = +(/^CH([1-4])$/i.exec(v)?.[1] ?? 0) - 1;
+        if (k < 0) return void this.event(222, 'Data out of range', 0x10);
+        if (k !== d.src) { d.src = k; restart(); }
+      }],
+      [header('DVM:AUTORange'), () => (d.auto ? '1' : '0'), (_m, v) => { d.auto = onOff(v); this.dvmRanged = Date.now(); }],
+      [header('DVM:DISPLAYSTYle'), () => d.style, (_m, v) => { d.style = /^MIN/i.test(v) ? 'MINIMUM' : 'FULL'; }],
+      [header('DVM:MEASUrement:VALue'), read(() => this.dvmOut.v), null],
+      [header('DVM:MEASUrement:FREQuency'), read(() => this.dvmOut.freq, 'freq'), null],
+      [header('DVM:MEASUrement:HIStory:AVErage'), hist((vs) => vs.reduce((a, b) => a + b, 0) / vs.length), null],
+      [header('DVM:MEASUrement:HIStory:MAXimum'), hist((vs) => Math.max(...vs)), null],
+      [header('DVM:MEASUrement:HIStory:MINImum'), hist((vs) => Math.min(...vs)), null],
+      [header('DVM:MEASUrement:INFMAXimum'), () => (Number.isNaN(this.dvmInf.hi) ? NONE : sci(this.dvmInf.hi, 3)), null],
+      [header('DVM:MEASUrement:INFMINimum'), () => (Number.isNaN(this.dvmInf.lo) ? NONE : sci(this.dvmInf.lo, 3)), null],
+    ];
+  }
+
+  // A new readout once DVM_MS has passed (the first DVM_MS after a change: none yet), from 20 ms of the source's
+  // input sampled 100 k times, clipped to the channel's window; auto range's step, at most one a second.
+  private dvmUpdate() {
+    const d = this.dvm, now = Date.now();
+    if (d.mode === 'OFF' || now - this.dvmOut.at < DVM_MS) return;
+    this.dvmOut.at = now;
+    if (now - this.dvmSince < DVM_MS) { this.dvmOut.v = NaN; return; }
+    const c = this.ch[d.src], lo = c.offset + (-5.08 - c.pos) * c.scale, hi = c.offset + (5.08 - c.pos) * c.scale;
+    const n = 100_000, span = 0.02, x: number[] = new Array(n);
+    let sum = 0, sq = 0, mn = Infinity, mx = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const raw = this.signal(d.src, (i / n) * span);
+      mn = Math.min(mn, raw); mx = Math.max(mx, raw);
+      const v = Math.min(hi, Math.max(lo, raw));
+      x[i] = v; sum += v; sq += v * v;
+    }
+    const mean = sum / n, ac = Math.sqrt(Math.max(0, sq / n - mean * mean));
+    this.dvmOut.ac = ac;
+    this.dvmOut.freq = this.dvmFreq(x, mean, span);
+    // Volts to a thousandth of a division (the readout's 4 digits); no float noise around 0 V.
+    const q = (x: number) => Math.round(x / (c.scale / 1000)) * (c.scale / 1000);
+    const v = d.mode === 'DC' ? q(mean) : d.mode === 'ACRMS' ? q(ac) : d.mode === 'ACDCRMS' ? q(Math.sqrt(sq / n)) : this.dvmOut.freq;
+    this.dvmOut.v = v;
+    if (!Number.isNaN(v)) {
+      this.dvmHist = [...this.dvmHist.filter(([t]) => now - t < DVM_HISTORY_MS), [now, v]];
+      this.dvmInf = { lo: Number.isNaN(this.dvmInf.lo) ? v : Math.min(this.dvmInf.lo, v), hi: Number.isNaN(this.dvmInf.hi) ? v : Math.max(this.dvmInf.hi, v) };
+    }
+    if (d.auto && now - this.dvmRanged >= DVM_RANGE_MS) this.dvmRange(c, mn, mx, now);
+  }
+  // Rising crossings of the mean (hysteresis 20 % of the swing) over the window; none under 30 mV of swing (the
+  // simulated idle input's noise is 20 mV).
+  private dvmFreq(x: number[], mean: number, span: number) {
+    let lo = Infinity, hi = -Infinity;
+    for (const v of x) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    if (hi - lo < 0.03) return NaN;
+    const h = 0.2 * (hi - lo);
+    let up = x[0] > mean, first = -1, last = -1, rises = 0;
+    for (let i = 1; i < x.length; i++) {
+      if (!up && x[i] > mean + h / 2) { up = true; if (first < 0) first = i; else rises++; last = i; } else if (up && x[i] < mean - h / 2) up = false;
+    }
+    return rises ? rises / (((last - first) / x.length) * span) : NaN;
+  }
+  // One step toward the smallest V/div at which the signal stays within ±5 divisions of the centre.
+  private dvmRange(c: Ch, mn: number, mx: number, now: number) {
+    const need = Math.max(Math.abs(mx - c.offset), Math.abs(mn - c.offset)) / 5;
+    const want = VDIV_STEPS.find((s) => s >= need) ?? VDIV_STEPS.at(-1)!, at = VDIV_STEPS.findIndex((s) => s >= c.scale * 0.999);
+    const to = want > c.scale ? VDIV_STEPS[at + 1] : want < c.scale ? VDIV_STEPS[Math.max(0, at - 1)] : c.scale;
+    if (to !== undefined && to !== c.scale) { c.scale = to; this.dvmRanged = now; }
+  }
+
   // The AFG's commands and queries (answers in the long or short form, as VERBose says), and AUXout:SOUrce.
   private afgTable(num: (a: string) => number, onOff: (a: string) => boolean, f: (v: number) => string): ReturnType<FakeTek['table']> {
     const a = this.afg, lim = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -180,8 +287,9 @@ export class FakeTek {
       [/^\*IDN$/, () => 'TEKTRONIX,MDO3104,FAKE0001,CF:91.1CT FV:v1.30', null],
       [/^\*ESR$/, () => { const v = this.esr; this.esr = 0; return String(v); }, null],
       [/^\*OPC$/, () => '1', null],
-      [/^\*OPT$/, () => `MSO:Mixed Signal Oscilloscope,${this.hasAfg ? 'AFG:Arbitrary Function Generator,' : ''}DVM:Digital Voltmeter`, null],
+      [/^\*OPT$/, () => `MSO:Mixed Signal Oscilloscope,${this.hasAfg ? 'AFG:Arbitrary Function Generator,' : ''}${this.hasDvm ? 'DVM:Digital Voltmeter,' : ''}SA:Spectrum analyzer`, null],
       ...(this.hasAfg ? this.afgTable(num, onOff, f) : []),
+      ...(this.hasDvm ? this.dvmTable(onOff) : []),
       [header('ALLEv'), () => {
         const e = this.events.splice(0);
         return e.length ? e.map(([k, s]) => `${k},"${s}"`).join(',') : '0,"No events to report - queue empty"';
