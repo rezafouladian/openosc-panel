@@ -2,7 +2,7 @@
 // and `ps` slices into LCI calls (diffed, as the ZOYI side does with SCPI) and writes the device's answers back.
 // Separate from the ZOYI store (../store.ts): the two never run at once, and neither knows the other's model.
 import { create } from 'zustand';
-import { IMP_R } from '../bodeMath';
+import { IMP_R, type BodePt } from '../bodeMath';
 import type { FftSpan, FftWindow } from '../fft';
 import type { Persist } from '../device';
 import type { ChMath, Interp } from '../frame';
@@ -12,6 +12,15 @@ import type { DevWindow } from './devFft';
 import { DIG_LINES, PATTERN_ANY, PS_LIMITS, type VbCmp, type VbDmmFunc, type VbPolarity, type VbVia, type VbModel, type VbShape, type VbSweep, type VbTrigSlope, type VbTrigType, type VbView } from './model';
 
 export type VbTab = 'dmm' | 'scope' | 'gen' | 'ps';
+// The pages: the four instruments, and the Bode sweep (the generator and the scope together: io/bode.ts).
+export type VbPage = VbTab | 'bode';
+// The Bode sweep: its plan (as the ZOYI's), progress, the points measured (wrapped phase), the input and output
+// channels (0–3) and their coupling.
+export type VbBode = {
+  start: number; stop: number; custom: boolean; ppd: number; count: number;
+  running: boolean; stopping: boolean; progress: number; at: number | null;
+  points: BodePt[]; inp: number; out: number; coup: 'AC' | 'DC';
+};
 type VbLinkState = 'disconnected' | 'connecting' | 'connected';
 // imp: the input's impedance (Ω); bwLimit: the 20 MHz bandwidth limit (else the device's full bandwidth).
 export type VbChannel = { on: boolean; vdiv: number; offsetDiv: number; probe: 1 | 10; coup: 'DC' | 'AC'; imp: 50 | 1e6; bwLimit: boolean };
@@ -45,7 +54,7 @@ export type VbState = {
   info: { name: string; model: VbModel; serial: string; fw: string; channels: number; iface: string } | null;
   // Instruments whose session opened (another program may hold one: −375903).
   open: Record<VbTab, boolean>;
-  tab: VbTab;
+  tab: VbPage;
   dmm: { func: VbDmmFunc; auto: boolean; range: number; hiZ: boolean };
   reading: VbReading | null;
   dmmCount: number; // readings since the function changed (the trend and statistics redraw on it)
@@ -82,6 +91,7 @@ export type VbState = {
   gen: { shape: VbShape; freq: number; amp: number; offset: number; duty: number; out: boolean };
   ps: { out: PsOut[]; on: boolean; tracking: boolean };
   psRead: PsRead[] | null; // null while the outputs are off (the daemon reads nothing then)
+  bode: VbBode; bodeCursors: boolean;
 
   patch: <K extends 'dmm' | 'scope' | 'gen' | 'ps'>(k: K, p: Partial<VbState[K]>) => void;
   set: (p: Partial<VbState>) => void;
@@ -95,7 +105,7 @@ export const VB_INITIAL = {
   error: null,
   info: null,
   open: { dmm: false, scope: false, gen: false, ps: false },
-  tab: 'dmm' as VbTab,
+  tab: 'dmm' as VbPage,
   dmm: { func: 'DCV' as VbDmmFunc, auto: true, range: 10, hiZ: false },
   reading: null,
   dmmCount: 0,
@@ -123,6 +133,8 @@ export const VB_INITIAL = {
   gen: { shape: 'Sine' as VbShape, freq: 1000, amp: 1, offset: 0, duty: 50, out: false },
   ps: { out: PS_LIMITS.map((l) => ({ v: 0, i: l.i[0] })), on: false, tracking: false },
   psRead: null,
+  bode: { start: 10, stop: 100_000, custom: false, ppd: 10, count: 100, running: false, stopping: false, progress: 0, at: null, points: [], inp: 0, out: 1, coup: 'AC' } as VbBode,
+  bodeCursors: false,
 } satisfies Omit<VbState, 'patch' | 'set' | PageKeys>;
 // Kept for the page, across connections: the trend's Y range and the saved recording's state.
 type PageKeys = 'trendY' | 'savedOffer' | 'saveState' | 'restored';

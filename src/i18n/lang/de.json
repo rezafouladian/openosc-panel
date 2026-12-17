@@ -101,7 +101,7 @@
   "Carbon": "Carbon",
   "Cardiac": "EKG",
   "Center trigger": "Trigger zentrieren",
-  "CH1 = DUT input · CH2 = DUT output": "CH1 = Prüfling-Eingang · CH2 = Prüfling-Ausgang",
+  "{inp} = DUT input · {out} = DUT output": "{inp} = Prüfling-Eingang · {out} = Prüfling-Ausgang",
   "CH1 before R · CH2 at the part · part to ground": "CH1 vor R · CH2 am Bauteil · Bauteil an Masse",
   "CH1 interleave": "CH1-Interleave",
   "CH1 on {axis}": "CH1 auf {axis}",

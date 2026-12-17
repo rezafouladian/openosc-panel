@@ -101,7 +101,7 @@
   "Carbon": "碳黑",
   "Cardiac": "心电",
   "Center trigger": "触发居中",
-  "CH1 = DUT input · CH2 = DUT output": "CH1 = 被测件输入 · CH2 = 被测件输出",
+  "{inp} = DUT input · {out} = DUT output": "{inp} = 被测件输入 · {out} = 被测件输出",
   "CH1 before R · CH2 at the part · part to ground": "CH1 在 R 之前 · CH2 在元件上 · 元件接地",
   "CH1 interleave": "CH1 交错采样",
   "CH1 on {axis}": "CH1 作为 {axis}",

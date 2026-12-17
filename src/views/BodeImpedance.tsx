@@ -8,7 +8,8 @@ import { axis, legendValue } from '../Plot';
 import { useDev } from '../store';
 import { colors } from '../theme';
 import { Refusal, Row, SiField, Stat, useOhms } from '../ui';
-import { BodeView, continuous, FIELD, PHASE, type ChartSpec } from './Bode';
+import { BodeView } from './Bode';
+import { continuous, FIELD, PHASE, type ChartSpec } from './BodeKit';
 import { N_, t } from '../i18n';
 
 const ohm = (v: number, digits = 4) => fmtStable(v, 'Ω', digits).text;

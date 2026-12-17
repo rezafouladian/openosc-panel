@@ -190,6 +190,7 @@ function reParallel() {
 export async function openScope() {
   const r = await conns.scope!.call<{ InstrumentHandleOut: number }>('LCI_MSO_Initialize', { ...initArgs(), SendDataReadyEvent: false });
   handles.scope = r.InstrumentHandleOut;
+  deviceRange.length = 0;
   await readScopeCfg();
 }
 
@@ -201,6 +202,7 @@ async function readChannel(i: number): Promise<VbChannel> {
   const k = await conns.scope!.call<{ InputImpedance: number; BandwidthLimit: number }>('LCI_MSO_QueryAnalogChannelCharacteristics', at);
   const probe = (PROBES as readonly number[]).includes(q.ProbeAttenuation) ? (q.ProbeAttenuation as 1 | 10) : 1;
   const vdiv = keptVdiv(get().scope.ch[i], probe, q.VerticalRange);
+  deviceRange[i] = { vdiv, probe, range: q.VerticalRange };
   const bwLimit = k.BandwidthLimit <= BW_LIMIT * 1.01;
   if (!bwLimit) fullBw = Math.max(fullBw, k.BandwidthLimit);
   return {
@@ -288,14 +290,28 @@ const vertOf = (c: VbChannel | undefined) => c && { ...c, imp: 0, bwLimit: false
 // The vertical settings and the input's (impedance, bandwidth limit) each with their own call, when changed (`all`: both).
 async function configureChannel(i: number, a: VbChannel | undefined, b: VbChannel, all: boolean) {
   const differs = (x: unknown, y: unknown) => all || JSON.stringify(x) !== JSON.stringify(y);
-  if (differs(vertOf(a), vertOf(b))) await configure(conns.scope, 'LCI_MSO_ConfigureAnalogChannel', chanArgs(i, b));
+  if (differs(vertOf(a), vertOf(b))) await configure(conns.scope, 'LCI_MSO_ConfigureAnalogChannel', chanArgs(i, b, all));
   if (differs(charOf(a), charOf(b))) await configure(conns.scope, 'LCI_MSO_ConfigureAnalogChannelCharacteristics', charArgs(i, b));
 }
 
-const chanArgs = (i: number, c: VbChannel) => ({
-  InstrumentHandle: handles.scope, Channel: CHANNEL_NAMES[i], EnableChannel: c.on, VerticalRange: rangeFor(c.vdiv), VerticalOffset: -c.offsetDiv * c.vdiv,
+// `putBack`: the settings from before put back whole (configureScope(null, …)), not a change made in the panel.
+const chanArgs = (i: number, c: VbChannel, putBack: boolean) => ({
+  InstrumentHandle: handles.scope, Channel: CHANNEL_NAMES[i], EnableChannel: c.on, VerticalRange: rangeOf(i, c, putBack), VerticalOffset: -c.offsetDiv * c.vdiv,
   ProbeAttenuation: c.probe === 10 ? 'k10x' : 'k1x', VerticalCoupling: c.coup,
 });
+
+// Each channel's range as read (readChannel), and the V/div and probe the panel showed for it. Another program may
+// have set a range the panel's V/div doesn't give (live: 10 V at the tip with ×10, read as 1 V/div, whose own request
+// is 4 V). Putting the settings back after withScopeHeld (Bode, the link benchmark) or an Autosetup that found
+// nothing sends that range again while the V/div and probe are unchanged. A change made in the panel sends
+// rangeFor(vdiv), the resolution the screen shows, and the range is the panel's from then on.
+const deviceRange: ({ vdiv: number; probe: number; range: number } | undefined)[] = [];
+function rangeOf(i: number, c: VbChannel, putBack: boolean) {
+  const r = deviceRange[i];
+  if (putBack && r && r.vdiv === c.vdiv && r.probe === c.probe) return r.range;
+  if (!putBack) deviceRange[i] = undefined;
+  return rangeFor(c.vdiv);
+}
 
 // Auto's wait for a trigger before it acquires without one: the daemon's own choice (0) is ~0.5 s on the live
 // VB-8034, so an untriggered screen updated under twice a second. Twice the record, at least 40 ms: signals

@@ -101,7 +101,7 @@
   "Carbon": "Графит",
   "Cardiac": "Кардиограмма",
   "Center trigger": "Синхр. в центр",
-  "CH1 = DUT input · CH2 = DUT output": "CH1 = вход DUT · CH2 = выход DUT",
+  "{inp} = DUT input · {out} = DUT output": "{inp} = вход DUT · {out} = выход DUT",
   "CH1 before R · CH2 at the part · part to ground": "CH1 до R · CH2 на элементе · элемент на землю",
   "CH1 interleave": "Чередование CH1",
   "CH1 on {axis}": "CH1 на {axis}",

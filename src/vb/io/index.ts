@@ -2,7 +2,7 @@
 // All four instruments run at once on the device (no mode switch as on the ZOYI); the panel reads the meter and the
 // supply all the time, and acquires with the scope while its view is shown.
 import { productOf } from '../model';
-import { useVb, VB_INITIAL, type VbState, type VbTab } from '../store';
+import { useVb, VB_INITIAL, type VbPage, type VbState, type VbTab } from '../store';
 import { VbError } from '../thrift';
 import { VbConn } from './conn';
 
@@ -22,6 +22,7 @@ export { hid } from './pipes';
 export { devFft, type DevFft } from './fft';
 export { MATH_KEY } from '../model';
 export { benchResults, benchRows, benchText, runBench } from './bench';
+export { vbBodeStop, vbBodeSweep } from './bode';
 
 type VbTarget = { via: 'net'; host: string; bridge: string } | { via: 'usb' };
 
@@ -211,6 +212,6 @@ export async function disconnect() {
   if (s === session) reset();
 }
 
-export const setTab = (tab: VbTab) => set({ tab });
+export const setTab = (tab: VbPage) => { if (!get().bode.running) set({ tab }); }; // a sweep keeps its page
 export const scopeRunStop = () => set({ run: !get().run });
 export const scopeSingle = () => { get().patch('scope', { sweep: 'SING' }); set({ run: true }); };

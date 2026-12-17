@@ -12,7 +12,7 @@ export async function openGen() {
   await readGen();
 }
 
-async function readGen() {
+export async function readGen() {
   const c = conns.aux!, h = handles.gen;
   const w = await c.call<{ WaveformFunction: number; Frequency: number; DutyCycle: number; Amplitude: number; DCOffset: number }>('LCI_FGEN_QueryStandardWaveform', { InstrumentHandle: h });
   const status = await c.call<number>('LCI_FGEN_QueryGenerationStatus', { InstrumentHandle: h });

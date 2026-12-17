@@ -3,7 +3,7 @@
 // which listens on 127.0.0.1:9090 (the only port the bridge dials). Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
 import { until } from './fake-device.mts';
-import { FakeVb, serveFakeVb } from './vb-fake.mts';
+import { DUT_FC, FakeVb, serveFakeVb } from './vb-fake.mts';
 import { PERSIST_INFINITE } from '../src/device.ts';
 import { MEAS_KEYS, measure } from '../src/meas.ts';
 import { histogram } from '../src/stats.ts';
@@ -27,7 +27,8 @@ import { dataReady, deepRate, joinedSpans, mainRead, readThumb, THUMB_POINTS, zo
 import { deepOf, devFft } from '../src/vb/io/index.ts';
 import { devFftArgs, devSpectrum, DEV_FFT_POINTS } from '../src/vb/devFft.ts';
 import { findPeak, spectrumOf } from '../src/fft.ts';
-import { voltsPerCode } from '../src/vb/model.ts';
+import { bodeRange, VB_SHAPES, voltsPerCode } from '../src/vb/model.ts';
+import { vbBodeStop, vbBodeSweep } from '../src/vb/io/index.ts';
 
 const vb = useVb.getState;
 // The browser's storage, in memory (the zoom's view is kept there: io/scope.ts zoomStart).
@@ -1476,6 +1477,52 @@ await until(() => vb().stat === 'STOP' && fake.acq.state === 0, 'leaving the sco
   assert.equal(vb().dmmPaused, false, 'the meter reads again');
 }
 
+// Bode: the ranging rule, then the generator into CH2 (its output) and CH4 (the simulator's RC low-pass at DUT_FC):
+// gain and phase against the circuit's, the page held while it runs, Stop, and the scope and generator as before.
+{
+  assert.equal(bodeRange(10, 10, 25, false), null, 'a peak of 2.5 div keeps the V/div');
+  assert.equal(bodeRange(10, 10, 25, true), 20, 'clipped: a step up');
+  assert.equal(bodeRange(50, 10, 400, true), null, 'clipped at the largest: nothing to step to');
+  assert.equal(bodeRange(10, 10, 0.5, false), 0.2, 'small: the smallest V/div holding it within 3 div');
+  assert.equal(bodeRange(0.2, 10, 0.5, false), null, 'and then kept');
+
+  const scope0 = vb().scope, gen0 = vb().gen, chans0 = JSON.stringify(fake.ch), timing0 = JSON.stringify(fake.timing), auto0 = fake.autoTimeout;
+  const asBefore = (what: string) => {
+    assert.equal(vb().scope, scope0, `${what}: the panel's scope settings untouched`);
+    assert.equal(JSON.stringify(fake.ch), chans0, `${what}: the device's channels put back`);
+    assert.equal(JSON.stringify(fake.timing), timing0, `${what}: its timing`);
+    assert.equal(fake.autoTimeout, auto0, `${what}: its auto-trigger timeout`);
+    assert.deepEqual(vb().gen, gen0, `${what}: the generator's settings as they were`);
+    assert.deepEqual([fake.gen.running, fake.gen.freq, fake.gen.shape], [gen0.out, gen0.freq, VB_SHAPES.indexOf(gen0.shape)], `${what}: on the device too`);
+  };
+  setTab('bode');
+  vb().set({ bode: { ...vb().bode, inp: 1, out: 3, start: 1000, stop: 100_000, custom: false, ppd: 5 } });
+  const run = vbBodeSweep();
+  await until(() => vb().bode.points.length > 0, 'the first point');
+  setTab('scope');
+  assert.equal(vb().tab, 'bode', 'the page stays while the sweep runs');
+  await run;
+  const pts = vb().bode.points;
+  assert.equal(pts.length, 11, '1 kHz to 100 kHz at 5 a decade: 11 points');
+  for (const f of [1e3, 1e4, 1e5]) {
+    const p = pts.reduce((b, x) => (Math.abs(Math.log(x.f / f)) < Math.abs(Math.log(b.f / f)) ? x : b));
+    const x = p.f / DUT_FC;
+    near(p.db, -10 * Math.log10(1 + x * x), 0.3, `gain at ${f} Hz`);
+    near(p.ph, (-Math.atan(x) * 180) / Math.PI, 2, `phase at ${f} Hz`);
+  }
+  assert.equal(vb().bode.running, false);
+  asBefore('after a sweep');
+  // Stop: the point in progress ends, the rest are left out, and everything goes back.
+  vb().set({ bode: { ...vb().bode, start: 100, stop: 100_000, ppd: 20 } });
+  const stopping = vbBodeSweep();
+  await until(() => vb().bode.points.length >= 2, 'two points');
+  vbBodeStop();
+  await stopping;
+  assert.ok(vb().bode.points.length < 30 && !vb().bode.running, `stopped after ${vb().bode.points.length} of 61 points`);
+  asBefore('after a Stop');
+  setTab('dmm');
+}
+
 // Supply: a too-low current limit is clamped (+6 V: 30 mA); readouts while on; the DMM measures +25 V.
 patchPsOut(0, { i: 0.01 });
 await until(() => fake.ps.i[0] === 0.03 && vb().ps.out[0].i === 0.03, '+6 V current limit clamped to 30 mA');
@@ -1502,6 +1549,28 @@ assert.match(vb().error ?? '', /another program holds the scope's event session/
 assert.ok((vb().timing?.points ?? Infinity) <= TARGET_POINTS.net * 1.01, 'a screen\'s record');
 await disconnect();
 fake.sfpReserved = false;
+
+// A range another program set that the panel's V/div doesn't give (as live: 10 V at the tip with ×10, shown as 1 V/div,
+// whose own request is 4 V, the simulator's 5): a sweep's put-back sends the device's range again; a change made in
+// the panel sends the panel's, and the next put-back keeps that.
+fake.ch[2] = { ...fake.ch[2], on: true, probe: 10, range: 10, offset: 0 };
+await connect({ via: 'net', host: '127.0.0.1', bridge });
+assert.equal(vb().scope.ch[2].vdiv, 1, 'shown as 1 V/div');
+setTab('bode');
+vb().set({ bode: { ...vb().bode, inp: 1, out: 3, start: 1000, stop: 10_000, custom: false, ppd: 5 } });
+await vbBodeSweep();
+assert.equal(vb().bode.points.length, 6, 'a short sweep');
+assert.deepEqual([fake.ch[2].on, fake.ch[2].range], [true, 10], 'CH3 back on at the device\'s own 10 V');
+setTab('scope');
+patchVbChannel(2, { offsetDiv: 0.5 });
+await until(() => near0(fake.ch[2].offset, -0.5), 'an offset change sent');
+assert.equal(fake.ch[2].range, 5, 'with the panel\'s range (4 V, the simulator\'s 5)');
+setTab('bode');
+await vbBodeSweep();
+assert.deepEqual([fake.ch[2].range, fake.ch[2].offset], [5, -0.5], 'the next put-back: the panel\'s');
+setTab('dmm');
+await disconnect();
+fake.ch[2] = { ...fake.ch[2], on: false, offset: 0 };
 
 // An instrument held by another program stays unavailable; the rest work. Zoom comes back at its kept view.
 fake.holders.ps = 999;

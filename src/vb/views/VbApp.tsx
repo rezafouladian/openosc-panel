@@ -1,7 +1,7 @@
 // The VirtualBench panel's frame: the same header, tabs, status bar and toast as the ZOYI panel (App.tsx), over the
 // VirtualBench's four instruments, which all run at once.
 import { clsx } from 'clsx';
-import { Activity, AudioWaveform, BatteryCharging, Gauge, Info, LogOut, MoreVertical, Timer, X } from 'lucide-react';
+import { Activity, AudioWaveform, BatteryCharging, ChartSpline, Gauge, Info, LogOut, MoreVertical, Timer, X } from 'lucide-react';
 import { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import version from '../../../VERSION?raw';
@@ -11,23 +11,28 @@ import { Btn, ErrorNote, Menu, MenuItem, Modal } from '../../ui';
 import { LanguagePicker, ThemePicker } from '../../views/Pickers';
 import { FrameRate } from '../../views/ScopeRun';
 import * as vb from '../io';
-import { useVb, type VbTab } from '../store';
+import { useVb, type VbPage, type VbState } from '../store';
+import { VbBode } from './VbBode';
 import { VbBench } from './VbBench';
 import { VbDmm } from './VbDmm';
 import { VbGen } from './VbGen';
 import { VbPower } from './VbPower';
 import { VbScope } from './VbScope';
 
-const TABS: { id: VbTab; label: string; icon: React.ReactNode; body: () => React.ReactNode }[] = [
+const TABS: { id: VbPage; label: string; icon: React.ReactNode; body: () => React.ReactNode }[] = [
   { id: 'dmm', label: N_('Multimeter'), icon: <Gauge size={15} />, body: VbDmm },
   { id: 'scope', label: N_('Oscilloscope'), icon: <Activity size={15} />, body: VbScope },
   { id: 'gen', label: N_('Generator'), icon: <AudioWaveform size={15} />, body: VbGen },
   { id: 'ps', label: N_('Power supply'), icon: <BatteryCharging size={15} />, body: VbPower },
+  { id: 'bode', label: N_('Bode'), icon: <ChartSpline size={15} />, body: VbBode },
 ];
+
+// A page's instruments opened (Bode: the scope and the generator).
+const opened = (s: VbState) => (s.tab === 'bode' ? s.open.scope && s.open.gen : s.open[s.tab]);
 
 export function VbApp() {
   const tab = useVb((s) => s.tab);
-  const open = useVb((s) => s.open[s.tab]);
+  const open = useVb(opened);
   const Body = TABS.find((x) => x.id === tab)!.body;
   return (
     <div className="flex h-dvh flex-col">
@@ -72,16 +77,17 @@ function Header() {
 }
 
 function Tabs() {
-  const tab = useVb((s) => s.tab);
+  const tab = useVb((s) => s.tab), sweeping = useVb((s) => s.bode.running); // a sweep keeps its page
   return (
     <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label={t('Instrument')}>
       {TABS.map((x) => (
         <button
           key={x.id}
           onClick={() => vb.setTab(x.id)}
+          disabled={sweeping && tab !== x.id}
           aria-current={tab === x.id}
           aria-label={t(x.label)}
-          className={clsx('flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors', tab === x.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg')}
+          className={clsx('flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-40', tab === x.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg')}
         >
           {x.icon}
           <span className="max-sm:hidden">{t(x.label)}</span>

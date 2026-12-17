@@ -7,7 +7,7 @@ import { MATH_SCALES, mathScaleNear, mathUnit, type MathOp } from '../frame';
 import { fmtStable, fmtVolt } from '../format';
 import { mathBlocker, useDev, type State } from '../store';
 import { Refusal, SegOrSelect, SiField, Slider, Stepper, Toggle, useOhms } from '../ui';
-import { FIELD } from './Bode';
+import { FIELD } from './BodeKit';
 import { Fold, useFold } from './ScopeCapture';
 import { t } from '../i18n';
 

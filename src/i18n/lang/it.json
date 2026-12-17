@@ -101,7 +101,7 @@
   "Carbon": "Carbonio",
   "Cardiac": "Cardiaco",
   "Center trigger": "Centra trigger",
-  "CH1 = DUT input · CH2 = DUT output": "CH1 = ingresso del DUT · CH2 = uscita del DUT",
+  "{inp} = DUT input · {out} = DUT output": "{inp} = ingresso del DUT · {out} = uscita del DUT",
   "CH1 before R · CH2 at the part · part to ground": "CH1 prima di R · CH2 sul componente · componente a massa",
   "CH1 interleave": "Interleave CH1",
   "CH1 on {axis}": "CH1 su {axis}",

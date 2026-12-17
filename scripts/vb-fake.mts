@@ -3,7 +3,7 @@
 // arbitration (one UserAPI controller per instrument, −375903), the sample clock (1.5 GHz ÷ 1, 2, 4, 8k), range
 // errors that name their limits, Read's 8-bit codes, outputs readable only while enabled (−375945).
 // Signals: CH1 the probe-compensation square (1 kHz, 0–5 V), CH2 the generator's output, CH3 a 50 kHz 1 Vpp sine,
-// CH4 noise; logic lines D0–D7 the bits of a 100 kHz counter (D0 50 kHz … D7 ≈ 390 Hz), CLK0 a 200 kHz clock, the
+// CH4 the generator through an RC low-pass (DUT_FC, for the Bode sweep: its sine exactly, other shapes as a sine); logic lines D0–D7 the bits of a 100 kHz counter (D0 50 kHz … D7 ≈ 390 Hz), CLK0 a 200 kHz clock, the
 // others low; the DMM's DC volts measure the +25 V supply output.
 // Standalone: node --import ./scripts/ts-resolve.mjs scripts/vb-fake.mts   (listens on 127.0.0.1:9090)
 import { createServer, type Socket } from 'node:net';
@@ -17,6 +17,8 @@ import { listening } from './fake-net.mts';
 import { BusError, busLine, busPeriod, FakeBuses, type Rec } from './vb-fake-bus.mts';
 
 const RANGES = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 0.02];
+// CH4's circuit: a first-order RC low-pass at 10 kHz (−3 dB and −45° there).
+export const DUT_FC = 10e3;
 // The device FFT's windows as cosine sums (w = Σ (−1)^k a_k cos(2πkj / (n − 1))).
 const FFT_WINDOWS: Record<string, number[]> = {
   Rectangle: [1], Hanning: [0.5, 0.5], Hamming: [0.54, 0.46], Blackman: [0.42, 0.5, 0.08], ExactBlackman: [7938 / 18608, 9240 / 18608, 1430 / 18608],
@@ -188,6 +190,8 @@ export class FakeVb {
     d = d <= 1 ? 1 : d <= 2 ? 2 : d <= 4 ? 4 : Math.ceil(d / 8) * 8;
     const rate = 1.5e9 / d, acq = a.AcquisitionTimeIsSet ? (a.AcquisitionTime as number) : this.timing.acq;
     within(acq, 1 / rate, MAX_POINTS / rate);
+    // The device's pretrigger runs from one trigger tick (1 / 1.5 GHz) up: 0 or below is −375902 (live, 2026-12-16).
+    if (a.PretriggerTimeIsSet) within(a.PretriggerTime as number, 0.999 / 1.5e9, 281470, -375902);
     this.timing = { rate, acq, pre: Math.min(acq, a.PretriggerTimeIsSet ? (a.PretriggerTime as number) : this.timing.pre) };
   }
   MSO_QueryTriggerType() { return this.trig.type; }
@@ -467,10 +471,10 @@ export class FakeVb {
   signal(i: number, t: number): number {
     if (i === 0) return (t * 1000) % 1 < 0.5 ? 5 : 0;
     if (i === 2) return 0.5 * Math.sin(2 * Math.PI * 50e3 * t);
-    if (i === 3) return 0;
     const g = this.gen;
     if (!g.running) return 0;
     const p = (((t * g.freq) % 1) + 1) % 1, a = g.amp / 2;
+    if (i === 3) { const x = g.freq / DUT_FC; return g.offset + (a / Math.hypot(1, x)) * Math.sin(2 * Math.PI * p - Math.atan(x)); }
     const shape = [Math.sin(2 * Math.PI * p), p < g.duty / 100 ? 1 : -1, p < 0.5 ? 4 * p - 1 : 3 - 4 * p, 0][g.shape];
     return g.offset + a * shape;
   }
@@ -492,7 +496,7 @@ export class FakeVb {
     const pos = type !== 5 || w.pol === 0;
     return { hold: (t) => f(t) === pos, period };
   }
-  private chPeriod(i: number) { return i === 1 ? 1 / this.gen.freq : i === 2 ? 1 / 50e3 : 1e-3; }
+  private chPeriod(i: number) { return i === 1 || i === 3 ? 1 / this.gen.freq : i === 2 ? 1 / 50e3 : 1e-3; }
   // Whether a change of the condition at t (to `now`) fires the trigger: an edge with its slope, a pulse ending
   // (started at `from`) whose width passes, a high pulse shorter than a logic sample ending, the pattern starting to match.
   private fires(now: boolean, t: number, from: number) {
