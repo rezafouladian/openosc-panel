@@ -13,10 +13,10 @@ import { TekAfgView } from './TekAfg';
 import { TekDvmView } from './TekDvm';
 import { TekScopeView } from './TekScope';
 
-// opt: the option the page needs (TekInfo).
+// In the VirtualBench's order (Multimeter, Oscilloscope, Generator); opt: the option the page needs (TekInfo).
 const TABS: { id: TekPage; label: string; icon: React.ReactNode; body: () => React.ReactNode; opt?: 'afg' | 'dvm' }[] = [
-  { id: 'scope', label: N_('Oscilloscope'), icon: <Activity size={15} />, body: TekScopeView },
   { id: 'dvm', label: N_('Multimeter'), icon: <Gauge size={15} />, body: TekDvmView, opt: 'dvm' },
+  { id: 'scope', label: N_('Oscilloscope'), icon: <Activity size={15} />, body: TekScopeView },
   { id: 'afg', label: N_('Generator'), icon: <AudioWaveform size={15} />, body: TekAfgView, opt: 'afg' },
 ];
 
