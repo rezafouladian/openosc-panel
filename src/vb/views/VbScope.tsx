@@ -13,7 +13,7 @@ import { Fold } from '../../views/ScopeCapture';
 import * as vb from '../io';
 import { DIG_GROUPS, DIG_LINES, DIG_SRC, digLabel, DIVS_X, EXT_SRC, isDigSrc, isLineSrc, logicPeriod, PATTERN_ANY, PATTERN_NEXT, SLOPES, TDIVS, THRESHOLD, VDIVS, WIDTH, type VbLevel } from '../model';
 import { patchVbChannel, useVb, type VbScope as Scope, type VbTrig } from '../store';
-import { NumField } from './NumField';
+import { NumField } from '../../views/NumField';
 import { saveVbPng } from './vbPng';
 import { ARROW, chText, cursorCells, fmtSps, tdivText, trigText } from './vbText';
 import { DragHandles } from '../../views/DragHandles';

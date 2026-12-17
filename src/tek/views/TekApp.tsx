@@ -1,16 +1,25 @@
-// The Tektronix panel's frame: the ZOYI and VirtualBench panels' header, status bar and toast around the scope.
-import { Activity, LogOut, MoreVertical } from 'lucide-react';
+// The Tektronix panel's frame: the ZOYI and VirtualBench panels' header, status bar and toast around the scope and,
+// with the AFG option, its generator (a tab each).
+import { clsx } from 'clsx';
+import { Activity, AudioWaveform, LogOut, MoreVertical, Power } from 'lucide-react';
 import version from '../../../VERSION?raw';
-import { t } from '../../i18n';
+import { N_, t } from '../../i18n';
 import { ErrorNote, Menu, MenuItem } from '../../ui';
 import { LanguagePicker, ThemePicker } from '../../views/Pickers';
 import { FrameRate } from '../../views/ScopeRun';
 import { disconnect } from '../io';
-import { useTek } from '../store';
+import { useTek, type TekPage } from '../store';
+import { TekAfgView } from './TekAfg';
 import { TekScopeView } from './TekScope';
 
+const TABS: { id: TekPage; label: string; icon: React.ReactNode; body: () => React.ReactNode }[] = [
+  { id: 'scope', label: N_('Oscilloscope'), icon: <Activity size={15} />, body: TekScopeView },
+  { id: 'afg', label: N_('Generator'), icon: <AudioWaveform size={15} />, body: TekAfgView },
+];
+
 export function TekApp() {
-  const info = useTek((s) => s.info);
+  const info = useTek((s) => s.info), tab = useTek((s) => s.tab);
+  const Body = (TABS.find((x) => x.id === tab) ?? TABS[0]).body;
   return (
     <div className="flex h-dvh flex-col">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-panel px-4 py-2">
@@ -19,7 +28,9 @@ export function TekApp() {
           <span>OpenOSC Panel</span>
           <span className="rounded border border-border px-1.5 py-0.5 text-[11px] font-medium text-muted">Tektronix</span>
         </div>
+        {info?.afg && <Tabs />}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <AfgBadge />
           <span className="flex items-center gap-1.5 text-xs">
             <span className="h-2 w-2 rounded-full bg-success" />
             <span className="text-success">{t('Connected')}</span>
@@ -33,7 +44,7 @@ export function TekApp() {
         </div>
       </header>
       <main className="relative min-h-0 flex-1 overflow-auto p-4 [container:main/size]">
-        <TekScopeView />
+        <Body />
       </main>
       <footer className="flex items-center justify-between border-t border-border bg-panel px-4 py-1 font-mono text-[11px] text-muted">
         <span>{info?.via === 'usb' ? 'USB (USBTMC)' : `${t('Network')} (${info?.link ?? 'bridge'})`} · <FrameRate count={framesRead} /></span>
@@ -47,6 +58,33 @@ export function TekApp() {
 export function TekErrorToast() {
   const error = useTek((s) => s.error);
   return error && <ErrorNote text={error} onDismiss={() => useTek.getState().set({ error: null })} />;
+}
+
+// The scope and, with the AFG option, the generator.
+function Tabs() {
+  const tab = useTek((s) => s.tab);
+  return (
+    <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label={t('Instrument')}>
+      {TABS.map((x) => (
+        <button key={x.id} onClick={() => useTek.getState().set({ tab: x.id })} aria-current={tab === x.id} aria-label={t(x.label)}
+          className={clsx('flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors', tab === x.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg')}>
+          {x.icon}
+          <span className="max-sm:hidden">{t(x.label)}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+// The AFG output on while the scope is shown: a badge that leads to the generator.
+function AfgBadge() {
+  const on = useTek((s) => s.info?.afg && s.afg.out), tab = useTek((s) => s.tab);
+  if (!on || tab === 'afg') return null;
+  return (
+    <button onClick={() => useTek.getState().set({ tab: 'afg' })} className="flex items-center gap-1 rounded-md border border-success/50 px-2 py-0.5 text-xs text-success" title={t('The AFG output is on')}>
+      <Power size={12} /> AFG
+    </button>
+  );
 }
 
 // The frames read (frameSeq), for the status bar's frames/s.

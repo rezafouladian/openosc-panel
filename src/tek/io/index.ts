@@ -6,7 +6,7 @@ import { download } from '../../download';
 import { chMath, type Frame } from '../../frame';
 import { addMeas, measure, phaseDelay, type Meas, type MeasStat } from '../../meas';
 import { lanesCsv, type Logic } from '../../lanes';
-import { ACQ_QUERY, acqOf, chOf, chQuery, curveFrame, DIG_LINES, DIG_QUERY, DIG_SRC, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, isDigSrc, MATH_KEY, horizOf, partRange, preamble, preambleFits, settingCommands, thrGroup, TRIG_QUERY, trigSrcOf, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekRecord, type TekScope, type TekSlope } from '../model';
+import { ACQ_QUERY, acqOf, AFG_QUERY, afgCommands, afgOf, chOf, chQuery, curveFrame, DIG_LINES, DIG_QUERY, DIG_SRC, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, isDigSrc, MATH_KEY, horizOf, partRange, preamble, preambleFits, settingCommands, thrGroup, TRIG_QUERY, trigSrcOf, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekRecord, type TekScope, type TekSlope } from '../model';
 import { TEK_INITIAL, useTek, type TekState } from '../store';
 import { NoAnswer, QUERY_MS, TekConn, wsLink } from './conn';
 import { pickUsb, usbLink } from './usbtmc';
@@ -25,34 +25,54 @@ function fail(msg: string) {
   errTimer = setTimeout(() => set({ error: null }), 8000);
 }
 
-// The scope's settings as last sent or read: edits are diffed against it, and a reading is dropped while the panel's
-// own edit is on its way (that edit's flush reads back after it).
+// The scope's settings (and the AFG's) as last sent or read: edits are diffed against them, and a reading is dropped
+// while the panel's own edit is on its way (that edit's flush reads back after it).
 let conn: TekConn | null = null;
 let session = 0;
 let lastSent: TekScope | null = null;
+let afgSent: TekAfg | null = null;
 let applying = false;
 
-function remote(p: TekScope) {
-  if (lastSent && get().scope !== lastSent) return;
+// asked: sent, the count of the panel's writes when the reading was queued. A reading queued before a write (a poll
+// just ahead of an edit) holds the values before it: dropped, the edit's own read-back follows.
+type Settings = { scope: TekScope; afg: TekAfg | null; asked: number };
+let sent = 0;
+function remote({ scope, afg, asked }: Settings) {
+  if (asked !== sent) return;
   applying = true;
   try {
     // A change made on the scope (a probe's gain, a coupling…) may change the scaling: preambles are read again.
-    if (JSON.stringify(p) !== JSON.stringify(get().scope)) { set({ scope: p }); invalidate(); }
-    lastSent = get().scope;
+    if (!lastSent || get().scope === lastSent) {
+      if (JSON.stringify(scope) !== JSON.stringify(get().scope)) { set({ scope }); invalidate(); }
+      lastSent = get().scope;
+    }
+    if (afg && (!afgSent || get().afg === afgSent)) {
+      if (JSON.stringify(afg) !== JSON.stringify(get().afg)) set({ afg });
+      afgSent = get().afg;
+    }
   } finally {
     applying = false;
   }
 }
 
 // Every setting in one message (~15 ms): the channels, timebase, edge trigger (with the level of every channel: it
-// is kept per source), acquisition, zoom and the digital lines (when the scope has them).
-async function readSettings(c: TekConn): Promise<TekScope> {
-  const n = get().info?.channels ?? 4, lines = (get().info?.lines ?? 0) > 0;
+// is kept per source), acquisition, zoom, the digital lines (when the scope has them), then the AFG and AUX OUT
+// (with the AFG option: ~6 ms more).
+async function readSettings(c: TekConn): Promise<Settings> {
+  const asked = sent;
+  const n = get().info?.channels ?? 4, lines = (get().info?.lines ?? 0) > 0, gen = get().info?.afg ?? false;
   const chans = Array.from({ length: n }, (_, k) => chQuery(k));
   const levels = Array.from({ length: n }, (_, k) => `TRIGger:A:LEVel:CH${k + 1}?`).join(';:');
-  const a = await c.query([...chans, HORIZ_QUERY, TRIG_QUERY, levels, ACQ_QUERY, ZOOM_QUERY, ...(lines ? [DIG_QUERY] : [])].join(';:'));
+  const a = await c.query([...chans, HORIZ_QUERY, TRIG_QUERY, levels, ACQ_QUERY, ZOOM_QUERY, ...(lines ? [DIG_QUERY] : []), ...(gen ? [AFG_QUERY] : [])].join(';:'));
   const at = (from: number, len: number) => a.slice(from, from + len);
-  const ch = chans.map((_, k) => chOf(at(8 * k, 8)));
+  const scope = scopeOf(a, n, lines);
+  return { scope, afg: gen ? afgOf(at(8 * n + 16 + n + (lines ? DIG_LINES + 2 : 0), 12)) : null, asked };
+}
+// The scope's part of the answers: per channel 8, the timebase 5, the trigger 3, the levels n, acquisition 3, zoom 5,
+// then the lines (16 and two thresholds).
+function scopeOf(a: readonly (string | Uint8Array)[], n: number, lines: boolean): TekScope {
+  const at = (from: number, len: number) => a.slice(from, from + len);
+  const ch = Array.from({ length: n }, (_, k) => chOf(at(8 * k, 8)));
   const h = horizOf(at(8 * n, 5));
   const [srcS, slopeS, modeS] = at(8 * n + 5, 3).map(String);
   const src = trigSrcOf(srcS);
@@ -71,14 +91,17 @@ let writes = 0; // the panel's setting writes, counted as queued (TekConn sends 
 async function flushNow() {
   const c = conn;
   if (!c || get().link !== 'connected') return;
-  const cur = get().scope, prev = lastSent ?? cur;
+  const cur = get().scope, prev = lastSent ?? cur, gen = get().afg, genPrev = afgSent ?? gen;
   lastSent = cur;
-  const cmds = settingCommands(prev, cur);
-  if (!cmds.length) return;
-  writes++;
-  await c.write(cmds);
-  if (cmds.every((x) => x.startsWith('ZOOm:'))) wake = true; // the zoom changes no waveform: its window is read again
-  else invalidate();
+  afgSent = gen;
+  // The AFG's commands change no waveform's scaling: they count as no write (suspect frames) and keep preambles.
+  const cmds = settingCommands(prev, cur), genCmds = get().info?.afg ? afgCommands(genPrev, gen) : [];
+  if (!cmds.length && !genCmds.length) return;
+  if (cmds.length) writes++;
+  sent++;
+  await c.write([...cmds, ...genCmds]);
+  if (cmds.length && cmds.every((x) => x.startsWith('ZOOm:'))) wake = true; // the zoom changes no waveform: its window is read again
+  else if (cmds.length) invalidate();
   const errs = await c.errors();
   if (errs.length) fail(errs.join('; '));
   remote(await readSettings(c));
@@ -100,7 +123,7 @@ function flush() {
 // moved (here or on the scope) is read at once, also while stopped: the panel reads its window itself.
 useTek.subscribe((s, prev) => {
   if (s.scope.zoom !== prev.scope.zoom && JSON.stringify(s.scope.zoom) !== JSON.stringify(prev.scope.zoom)) wake = true;
-  if (applying || s.link !== 'connected' || s.scope === prev.scope || flushTimer) return;
+  if (applying || s.link !== 'connected' || (s.scope === prev.scope && s.afg === prev.afg) || flushTimer) return;
   flushTimer = setTimeout(() => { flushTimer = undefined; flush(); }, 60);
 });
 
@@ -238,6 +261,24 @@ async function newCapture(c: TekConn, n: number, lines: number, w: Watch) {
   w.acq = st[0];
   wake = false;
   return fresh;
+}
+
+// A pass's captures; null: read again (also a stopped scope's capture); undefined: nothing to read yet.
+async function nextPass(c: TekConn, n: number, lines: number, w: Watch, seq: number) {
+  if (get().tab !== 'scope') { await elsewhere(c, w); return undefined; }
+  if (!(await newCapture(c, n, lines, w))) { await sleep(15); return undefined; }
+  return readPass(c, w, seq);
+}
+
+// Another page shown (the AFG): no waveforms, the settings still read once a second (changes made on the scope);
+// back on the scope, the capture is read afresh.
+async function elsewhere(c: TekConn, w: Watch) {
+  if (performance.now() - w.polled > SETTINGS_POLL_MS && !flushing) {
+    w.polled = performance.now();
+    remote(await readSettings(c));
+  }
+  wake = true;
+  await sleep(50);
 }
 
 // Each channel on. The preamble (WFMOutpre?, ~56 ms on the scope) is read with the data until one names the
@@ -382,11 +423,11 @@ async function captureLoop(c: TekConn, alive: () => boolean) {
   const n = get().info?.channels ?? 4, lines = get().info?.lines ?? 0;
   const w: Watch = { acq: '', key: '', polled: 0, on: [], dig: [], recLen: 0, at: [], writes: 0, changed: 0 };
   for (let seq = 1; alive();) {
-    let pass: Awaited<ReturnType<typeof readPass>>;
+    let pass: Awaited<ReturnType<typeof nextPass>>;
     const t0 = performance.now();
     try {
-      if (!(await newCapture(c, n, lines, w))) { await sleep(15); continue; }
-      pass = await readPass(c, w, seq);
+      pass = await nextPass(c, n, lines, w, seq);
+      if (pass === undefined) continue;
     } catch (e) {
       // A query the scope left unanswered, cleared (VXI-11): this pass is lost, the link goes on.
       if (!(e instanceof NoAnswer) || !alive()) throw e;
@@ -440,6 +481,7 @@ export async function connect(to: TekTarget) {
   const { measPicks, math, mathR, fft, fftSrc, fftWin, fftScale, fftSpan, fftMarkers, fftHarm } = get();
   set({ ...TEK_INITIAL, measPicks, math, mathR, fft, fftSrc, fftWin, fftScale, fftSpan, fftMarkers, fftHarm, link: 'connecting' });
   lastSent = null;
+  afgSent = null;
   pre = [];
   scopeData.traces = [];
   scopeData.logic = null;
@@ -457,16 +499,20 @@ export async function connect(to: TekTarget) {
     await c.write(SETUP); // headers off before any other query: *IDN? alone answers without one
     const [chans, bw, digital] = (await c.query('CONFIGuration:ANALOg:NUMCHANnels?;:CONFIGuration:ANALOg:BANDWidth?;:CONFIGuration:DIGITAl:NUMCHANnels?')).map(String);
     const lines = Math.min(DIG_LINES, Math.max(0, Math.round(+digital) || 0));
-    set({ info: { maker, model, serial, fw: fw?.replace(/^.*FV:/, '') ?? '', channels: +chans || 4, lines, bandwidth: +bw || 1e9, via: c.via, link: c.name } });
+    // The AFG option: *OPT? lists "AFG:Arbitrary Function Generator" (every model answers *OPT?, while a scope without
+    // an AFG would leave CONFIGuration:AFG? unanswered).
+    const afg = (await c.query('*OPT?')).map(String).join(';').split(',').some((o) => /^AFG:/i.test(o.trim()));
+    set({ info: { maker, model, serial, fw: fw?.replace(/^.*FV:/, '') ?? '', channels: +chans || 4, lines, bandwidth: +bw || 1e9, via: c.via, link: c.name, afg } });
     await c.errors(); // empties the queue: earlier sessions' events are not this one's
     const settings = await readSettings(c);
     if (s !== session) { c.close(); return; }
     conn = c;
     c.onClose = (why) => lost(s, why);
     applying = true;
-    set({ scope: settings, link: 'connected' });
+    set({ scope: settings.scope, ...(settings.afg ? { afg: settings.afg } : {}), link: 'connected' });
     applying = false;
     lastSent = get().scope;
+    afgSent = get().afg;
     void captureLoop(c, () => s === session && !c!.closed).catch((e) => { if (s === session && !c!.closed) fail(errText(e)); });
   } catch (e) {
     c?.close();

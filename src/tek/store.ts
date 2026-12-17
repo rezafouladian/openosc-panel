@@ -6,18 +6,23 @@ import { IMP_R } from '../bodeMath';
 import type { FftSpan, FftWindow } from '../fft';
 import type { ChMath } from '../frame';
 import type { CursorMode, FftScale } from '../store';
-import { DIG_LINES, type TekChannel, type TekDig, type TekScope, type TekVia } from './model';
+import { DIG_LINES, type TekAfg, type TekChannel, type TekDig, type TekScope, type TekVia } from './model';
 
 type TekLink = 'disconnected' | 'connecting' | 'connected';
 // bandwidth: Hz, the scope's full; link: VXI-11, socket server or USBTMC
-// lines: digital lines (0 without the MSO option)
-type TekInfo = { maker: string; model: string; serial: string; fw: string; channels: number; lines: number; bandwidth: number; via: TekVia; link: string };
+// lines: digital lines (0 without the MSO option); afg: the AFG option (*OPT?), with AUX OUT's choice of it
+type TekInfo = { maker: string; model: string; serial: string; fw: string; channels: number; lines: number; bandwidth: number; via: TekVia; link: string; afg: boolean };
+// The pages: the scope, and the AFG with AUX OUT (only with the AFG option).
+export type TekPage = 'scope' | 'afg';
 
 export type TekState = {
   link: TekLink;
   info: TekInfo | null;
   error: string | null;
   scope: TekScope;
+  // The AFG and AUX OUT, synced as `scope` is (edits diffed into commands, read back; io/index.ts).
+  afg: TekAfg;
+  tab: TekPage;
   frameSeq: number; // captures read: the plot redraws on it
   trigState: string; // TRIGger:STATE?: ARMED, AUTO, READY, SAVE or TRIGGER
   cursors: CursorMode; // the plot's A/B cursors (views/cursors.ts), the panel's own (not the scope's)
@@ -29,7 +34,7 @@ export type TekState = {
   // mathSeq: bumped as MATH is worked out again from the traces held. The spectrum of a channel (views/ChanFft.tsx).
   math: ChMath; mathR: number; mathSeq: number;
   fft: boolean; fftSrc: number; fftWin: FftWindow; fftScale: FftScale; fftSpan: FftSpan; fftMarkers: boolean; fftHarm: boolean;
-  patch: <K extends 'scope'>(k: K, p: Partial<TekState[K]>) => void;
+  patch: <K extends 'scope' | 'afg'>(k: K, p: Partial<TekState[K]>) => void;
   set: (p: Partial<TekState>) => void;
 };
 
@@ -48,6 +53,8 @@ export const TEK_INITIAL = {
     zoom: { on: false, scale: 1e-4, pos: 50 },
     dig: { on: Array<boolean>(DIG_LINES).fill(false), thr: [1.4, 1.4] },
   } satisfies TekScope as TekScope,
+  afg: { out: false, fn: 'SINE', freq: 100e3, amp: 0.5, offset: 0, duty: 50, width: 1e-6, sym: 50, noise: false, noisePct: 0, load: 'HIGHZ', aux: 'ATRIGGER' } satisfies TekAfg as TekAfg,
+  tab: 'scope' as TekPage,
   frameSeq: 0,
   trigState: '',
   cursors: 'OFF' as CursorMode,

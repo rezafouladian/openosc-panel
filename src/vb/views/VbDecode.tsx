@@ -9,7 +9,7 @@ import { Fold } from '../../views/ScopeCapture';
 import { BUS_DEFAULTS, BUS_SLOTS, busLines, PAR_LINES, SPI_BITS, type VbBus, type VbI2c, type VbParallel, type VbSpi } from '../bus';
 import { DIG_LINES, digLabel } from '../model';
 import { useVb } from '../store';
-import { NumField } from './NumField';
+import { NumField } from '../../views/NumField';
 import { busTag } from './vbBus';
 import { ARROW } from './vbText';
 

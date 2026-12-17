@@ -6,7 +6,7 @@ import { until } from './fake-device.mts';
 import { FakeTek, FakeUsbTek, serveFakeTek } from './tek-fake.mts';
 import { localBridge } from './fake-net.mts';
 import { logicAt, logicBit } from '../src/lanes.ts';
-import { bandwidths, DIG_SRC, digLogic, digOf, trigSrcOf, MATH_KEY, chOf, columns, curveFrame, preamble, preambleFits, recordWindow, scpiCut, screenWindow, settingCommands, stepIn, takenWith, TDIVS, units, vdivs, viewWindow, zoomOf, zoomRange, zoomScales, type TekScope } from '../src/tek/model.ts';
+import { AFG_FUNCS, afgCommands, afgFn, afgOf, bandwidths, DIG_SRC, digLogic, digOf, trigSrcOf, MATH_KEY, chOf, columns, curveFrame, preamble, preambleFits, recordWindow, scpiCut, screenWindow, settingCommands, stepIn, takenWith, TDIVS, units, vdivs, viewWindow, zoomOf, zoomRange, zoomScales, type TekAfg, type TekScope } from '../src/tek/model.ts';
 import { autoset, connect, csvParts, disconnect, force, scopeData, setRun } from '../src/tek/io/index.ts';
 import { patchTekChannel, patchTekDig, patchTekTrig, TEK_INITIAL, useTek } from '../src/tek/store.ts';
 import { rpcCall, rpcCut, rpcResults } from '../src/tek/io/vxi11.ts';
@@ -333,6 +333,21 @@ assert.deepEqual(bandwidths(250e6), [20e6, 250e6], 'a 250 MHz model: 250 is Full
   assert.deepEqual(screenWindow({ tdiv: 1e-3, delayOn: true, delay: 0, pos: 50 }), { t0: -5e-3, span: 1e-2 });
   assert.deepEqual(screenWindow({ tdiv: 1e-3, delayOn: true, delay: 2e-3, pos: 50 }), { t0: -3e-3, span: 1e-2 });
   assert.deepEqual(screenWindow({ tdiv: 1e-3, delayOn: false, delay: 2e-3, pos: 20 }), { t0: -2e-3, span: 1e-2 });
+
+  // The AFG: its answers in either form (VERBose on: SQUARE, FIFTY; off: SQU, FIF), the edits as commands.
+  const live = afgOf(units(enc('PULSE;1.0E+3;1.0000;0.0E+0;30.0000;100.0E-6;50.0000;0;0.0E+0;HIGHZ;0;AFG\n')));
+  assert.deepEqual(live, { fn: 'PULSE', freq: 1e3, amp: 1, offset: 0, duty: 30, width: 1e-4, sym: 50, noise: false, noisePct: 0, load: 'HIGHZ', out: false, aux: 'AFG' }, 'the MDO3104\'s answer');
+  assert.equal(afgOf(units(enc('PULS;1;1;0;50;1E-6;50;0;0;FIF;1;ATRIG\n'))).fn, 'PULSE', 'the short form');
+  for (const [ans, fn] of [['HAVERSIN', 'HAVERSINE'], ['EDECA', 'EDECAY'], ['ARB', 'ARBITRARY'], ['ARBITRARY', 'ARBITRARY'], ['SQU', 'SQUARE'], ['SINC', 'SINC'], ['SINE', 'SINE'], ['LOREN', 'LORENTZ']] as const)
+    assert.equal(afgOf([ans]).fn, fn, `${ans} is ${fn}`);
+  assert.equal(new Set(AFG_FUNCS.map((x) => x.short)).size, AFG_FUNCS.length);
+  const g: TekAfg = TEK_INITIAL.afg;
+  assert.deepEqual(afgCommands(g, g), []);
+  assert.deepEqual(afgCommands(g, { ...g, out: true, fn: 'SQUARE', amp: 1, load: 'FIFTY' }),
+    ['AFG:OUTPut:LOAd:IMPEDance FIFTY', 'AFG:FUNCtion SQUARE', 'AFG:AMPLitude 1', 'AFG:OUTPut:STATE ON'], 'the load first, the output last');
+  assert.deepEqual(afgCommands({ ...g, out: true }, { ...g, freq: 2e3 }), ['AFG:OUTPut:STATE OFF', 'AFG:FREQuency 2000'], 'off before the change');
+  assert.deepEqual(afgCommands(g, { ...g, aux: 'AFG', noise: true }), ['AFG:NOISEAdd:STATE ON', 'AUXout:SOUrce AFG']);
+  assert.equal(afgFn('SINC').amp, 3);
 }
 
 // ---------------------------------------------------------------- end to end: bridge → simulator
@@ -351,7 +366,7 @@ globalThis.WebSocket = class extends Plain {
   // Connect: identity, headers off, the transfer format, the settings as the scope has them.
   await connect(net);
   assert.equal(tek().link, 'connected', tek().error ?? '');
-  assert.deepEqual(tek().info, { maker: 'TEKTRONIX', model: 'MDO3104', serial: 'FAKE0001', fw: 'v1.30', channels: 4, lines: 16, bandwidth: 1e9, via: 'net', link: 'VXI-11' });
+  assert.deepEqual(tek().info, { maker: 'TEKTRONIX', model: 'MDO3104', serial: 'FAKE0001', fw: 'v1.30', channels: 4, lines: 16, bandwidth: 1e9, via: 'net', link: 'VXI-11', afg: true });
   assert.equal(fake.headerOn, false);
   assert.equal(fake.data.enc, 'RIBINARY');
   assert.equal(fake.data.stop, 20_000_000, 'the whole record, whatever its length');
@@ -609,6 +624,44 @@ globalThis.WebSocket = class extends Plain {
   await force();
   await until(() => fake.forces === 1, 'TRIGger FORCe sent');
 
+  // The AFG and AUX OUT (CH4 is AFG OUT, CH3 AUX OUT in the simulator, as on the bench): read at connection, edits
+  // sent with the load first and the output last, what the scope clamps read back, and front-panel changes too.
+  {
+    assert.deepEqual(tek().afg, { ...TEK_INITIAL.afg }, 'the AFG\'s power-on settings, read');
+    useTek.getState().set({ tab: 'afg' });
+    await new Promise((r) => setTimeout(r, 100)); // a pass already on its way lands
+    const before = tek().frameSeq;
+    const sent: string[] = [], unit = fake.unit.bind(fake);
+    fake.unit = (text: string) => { if (/^\s*:?(AFG|AUX)/i.test(text) && !text.includes('?')) sent.push(text.trim()); return unit(text); }; // commands, not the read-back
+    tek().patch('afg', { fn: 'SQUARE', freq: 1e3, amp: 2, offset: 1, load: 'FIFTY', out: true, aux: 'AFG' });
+    await until(() => fake.afg.on && fake.aux === 'AFG', 'the AFG on, AUX OUT its sync');
+    assert.equal(sent[0], 'AFG:OUTPut:LOAd:IMPEDance FIFTY', 'the load first');
+    assert.equal(sent.at(-1), 'AFG:OUTPut:STATE ON', 'the output last');
+    await until(() => tek().afg.amp === 2 && tek().afg.offset === 1, 'into 50 Ω: the levels read back');
+    // Past its limits (sinc: 3 Vpp into a high impedance, 1.5 V into 50 Ω): the scope clamps, the panel follows.
+    tek().patch('afg', { fn: 'SINC', freq: 10e6, amp: 3 });
+    await until(() => tek().afg.fn === 'SINC' && tek().afg.amp === 1.5 && tek().afg.freq === 2e6, 'clamped values read back');
+    assert.equal(tek().frameSeq, before, 'no waveforms read on the generator\'s page');
+    fake.afg.freq = 5e3; // a change on the scope's front panel
+    await until(() => tek().afg.freq === 5e3, 'front-panel change read back', 3000);
+    fake.unit = unit;
+    // Back on the scope: CH3 shows the sync, CH4 the square.
+    tek().patch('afg', { fn: 'SQUARE', freq: 1e3, amp: 2, offset: 0, load: 'HIGHZ' });
+    useTek.getState().set({ tab: 'scope' });
+    patchTekChannel(2, { on: true, scale: 1 });
+    patchTekChannel(3, { on: true, scale: 0.5 });
+    await until(() => scopeData.traces.some((t) => t.ch === 2) && scopeData.traces.some((t) => t.ch === 3) && tek().frameSeq > before + 2, 'CH3 and CH4 read');
+    const v3 = scopeData.traces.find((t) => t.ch === 2)!.frame.volts, v4 = scopeData.traces.find((t) => t.ch === 3)!.frame.volts;
+    near(Math.max(...v3), 3.3, 0.05, 'AUX OUT\'s high');
+    near(Math.max(...v4) - Math.min(...v4), 2, 0.05, 'the AFG\'s 2 Vpp');
+    tek().patch('afg', { out: false, aux: 'ATRIGGER' });
+    await until(() => !fake.afg.on && fake.aux === 'ATRIGGER', 'output off, AUX OUT the trigger');
+    patchTekChannel(2, { on: false });
+    patchTekChannel(3, { on: false });
+    await until(() => !fake.ch[2].on && !fake.ch[3].on, 'CH3 and CH4 off');
+    assert.ok(!fake.events.some(([k]) => k === 113 || k === 2244 || k === 410), JSON.stringify(fake.events));
+  }
+
   // A channel turned off while the loop reads another (its CURVe? next in line): never asked for, since the scope
   // would not answer it (event 2244; over VXI-11 a timeout and a device clear). Turned off as CH1's read begins.
   {
@@ -708,6 +761,17 @@ globalThis.WebSocket = class extends Plain {
   await until(() => tek().frameSeq >= 2, 'captures over the picked socket server');
   disconnect();
   await new Promise((r) => setTimeout(r, 300));
+
+  // A scope without the AFG option (an MDO4000, a DPO): no AFG, never asked about it (an unknown query goes unanswered).
+  fake.hasAfg = false;
+  await connect(net);
+  assert.equal(tek().info?.afg, false);
+  await until(() => tek().frameSeq >= 2, 'captures without the AFG');
+  await new Promise((r) => setTimeout(r, 1200)); // a settings poll
+  assert.ok(!fake.events.some(([k]) => k === 113), JSON.stringify(fake.events));
+  disconnect();
+  await new Promise((r) => setTimeout(r, 300));
+  fake.hasAfg = true;
 
   // Connect again (VXI-11): a clean session, the queue emptied first.
   fake.events.push([410, 'Query INTERRUPTED']);

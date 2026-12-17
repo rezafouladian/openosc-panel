@@ -1,8 +1,8 @@
 // A typed value with its unit (SI prefixes: "400u", "1.5 ms") on a sidebar row, kept to [lo, hi]: a note when it is
-// out of range or not a number (shown by the caller's Refusal). The generator's levels, the trigger's pulse widths.
-import { clamp, parseSI } from '../../format';
-import { t } from '../../i18n';
-import { Row, SiField } from '../../ui';
+// out of range or not a number (shown by the caller's Refusal). The generators' levels, the trigger's pulse widths.
+import { clamp, parseSI } from '../format';
+import { t } from '../i18n';
+import { Row, SiField } from '../ui';
 
 const FIELD = 'w-28 rounded-md border border-border bg-canvas px-2 py-1 text-right font-mono text-sm outline-none focus:border-accent';
 

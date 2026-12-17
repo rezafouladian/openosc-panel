@@ -3,11 +3,12 @@
 import { clsx } from 'clsx';
 import { Power } from 'lucide-react';
 import { useState } from 'react';
-import { clamp, fmtHz, fmtVolt, parseSI } from '../../format';
+import { fmtHz, fmtVolt, parseSI } from '../../format';
 import { t } from '../../i18n';
-import { Btn, Panel, Refusal, Seg, SIDE, SiField, SPLIT } from '../../ui';
+import { Btn, Panel, Refusal, Seg, SIDE, SPLIT } from '../../ui';
 import { VB_SHAPES, type VbShape } from '../model';
-import { NumField } from './NumField';
+import { FreqDial, WavePreview } from '../../views/GenParts';
+import { NumField } from '../../views/NumField';
 import { useVb, type VbState } from '../store';
 
 type Gen = VbState['gen'];
@@ -58,22 +59,7 @@ function Frequency({ g, setNote }: { g: Gen; setNote: (n: string | null) => void
     setNote(f > max ? t('{shape} is limited to {max}.', { shape: t(SHAPE_LABEL[g.shape]), max: fmtHz(max) }) : null);
     setGen({ freq: Math.min(f, max) });
   };
-  const step = (k: number) => setGen({ freq: clamp(g.freq * k, 1e-3, max) });
-  return (
-    <div className="flex flex-col items-center gap-4 py-6">
-      <SiField label={t('Frequency')} value={g.freq} fmt={fmtHz} onCommit={commit}
-        className={clsx('w-full max-w-xl bg-transparent text-center font-mono text-[length:clamp(2.5rem,7vw,5.5rem)] leading-none font-bold tabular-nums outline-none', g.out ? 'text-success' : 'text-accent')} />
-      <div className="flex flex-wrap justify-center gap-1.5">
-        {([['÷10', 0.1], ['÷2', 0.5], ['×2', 2], ['×10', 10]] as const).map(([k, f]) => (
-          <button key={k} onClick={() => step(f)} className="rounded-md border border-border bg-canvas px-3 py-1 font-mono text-xs text-muted hover:text-fg">{k}</button>
-        ))}
-        <span className="mx-1 w-px bg-border" />
-        {[50, 1000, 10_000, 100_000, 1_000_000].map((f) => (
-          <button key={f} onClick={() => setGen({ freq: f })} className="rounded-md border border-border bg-canvas px-3 py-1 font-mono text-xs text-muted hover:text-fg">{fmtHz(f, true)}</button>
-        ))}
-      </div>
-    </div>
-  );
+  return <FreqDial value={g.freq} on={g.out} lo={1e-3} max={max} onCommit={commit} onSet={(freq) => setGen({ freq })} />;
 }
 
 function DcLevel({ g }: { g: Gen }) {
@@ -98,23 +84,14 @@ function Levels({ g, setNote }: { g: Gen; setNote: (n: string | null) => void })
   );
 }
 
-// Two periods of the waveform, scaled to its peak (the dashed line is 0 V).
+// Two periods of the waveform, scaled to its peak.
 function Preview({ g }: { g: Gen }) {
-  const W = 400, H = 120, n = 200;
-  const peak = Math.max(Math.abs(g.offset) + (g.shape === 'DC' ? 0 : g.amp / 2), 0.01) * 1.1;
-  const y = (v: number) => H / 2 - (v / peak) * (H / 2 - 4);
-  const at = (p: number) => {
-    const ph = p % 1, a = g.amp / 2;
+  const at = (ph: number) => {
+    const a = g.amp / 2;
     if (g.shape === 'DC') return g.offset;
     if (g.shape === 'Square') return g.offset + (ph < g.duty / 100 ? a : -a);
     if (g.shape === 'Triangle') return g.offset + a * (ph < 0.5 ? 4 * ph - 1 : 3 - 4 * ph);
     return g.offset + a * Math.sin(2 * Math.PI * ph);
   };
-  const pts = Array.from({ length: n + 1 }, (_, i) => `${(i / n) * W},${y(at((2 * i) / n))}`).join(' ');
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="mt-2 h-28 w-full rounded-md border border-border bg-plot" preserveAspectRatio="none" aria-hidden>
-      <line x1={0} x2={W} y1={H / 2} y2={H / 2} stroke="var(--color-border)" strokeDasharray="4 4" />
-      <polyline points={pts} fill="none" stroke={g.out ? 'var(--color-success)' : 'var(--color-accent)'} strokeWidth={2} vectorEffect="non-scaling-stroke" />
-    </svg>
-  );
+  return <WavePreview at={at} peak={Math.max(Math.abs(g.offset) + (g.shape === 'DC' ? 0 : g.amp / 2), 0.01) * 1.1} on={g.out} />;
 }

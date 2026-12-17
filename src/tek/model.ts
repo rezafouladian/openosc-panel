@@ -374,3 +374,57 @@ export function columns(f: Frame, r: TekRecord, n: number) {
   }
   return { lo, hi };
 }
+
+// ---------------------------------------------------------------- AFG and AUX OUT (option AFG, MDO3000)
+// The functions (AFG:FUNCtion), as sent and as the scope answers them (VERBose off: the short form, on: the long one;
+// matched on the short form as a prefix). maxHz: the manual's limit (0: no frequency, NOISe and DC); amp: the most
+// Vpp into a high impedance (50 Ω: half), at least 20 mV (10 mV).
+export type TekAfgFn = 'SINE' | 'SQUARE' | 'PULSE' | 'RAMP' | 'NOISE' | 'DC' | 'SINC' | 'GAUSSIAN' | 'LORENTZ' | 'ERISE' | 'EDECAY' | 'HAVERSINE' | 'CARDIAC' | 'ARBITRARY';
+export const AFG_FUNCS: { id: TekAfgFn; short: string; maxHz: number; amp: number }[] = [
+  { id: 'SINE', short: 'SINE', maxHz: 50e6, amp: 5 }, { id: 'SQUARE', short: 'SQU', maxHz: 25e6, amp: 5 },
+  { id: 'PULSE', short: 'PULS', maxHz: 25e6, amp: 5 }, { id: 'RAMP', short: 'RAMP', maxHz: 500e3, amp: 5 },
+  { id: 'NOISE', short: 'NOIS', maxHz: 0, amp: 5 }, { id: 'DC', short: 'DC', maxHz: 0, amp: 5 },
+  { id: 'SINC', short: 'SINC', maxHz: 2e6, amp: 3 }, { id: 'GAUSSIAN', short: 'GAUS', maxHz: 5e6, amp: 2.5 },
+  { id: 'LORENTZ', short: 'LOREN', maxHz: 5e6, amp: 2.4 }, { id: 'ERISE', short: 'ERIS', maxHz: 5e6, amp: 2.5 },
+  { id: 'EDECAY', short: 'EDECA', maxHz: 5e6, amp: 2.5 }, { id: 'HAVERSINE', short: 'HAVERSIN', maxHz: 5e6, amp: 5 },
+  { id: 'CARDIAC', short: 'CARD', maxHz: 500e3, amp: 5 }, { id: 'ARBITRARY', short: 'ARB', maxHz: 25e6, amp: 5 },
+];
+export const afgFn = (id: TekAfgFn) => AFG_FUNCS.find((f) => f.id === id)!;
+export const AFG_MIN_HZ = 0.1;
+// Offset: ±2.5 V into a high impedance, ±1.25 V into 50 Ω; the high level at most 5 V (2.5 V). The scope clamps a
+// combination it can't make (the panel reads it back). Duty 10–90 %, symmetry 0–100 %, pulse width at least 10 ns
+// and 10–90 % of the period, noise 0–100 %.
+export const afgLimits = (load: TekAfgLoad) => {
+  const k = load === 'FIFTY' ? 0.5 : 1;
+  return { offset: 2.5 * k, high: 5 * k, minAmp: 0.02 * k };
+};
+
+type TekAfgLoad = 'HIGHZ' | 'FIFTY';
+// AUX OUT (AUXout:SOUrce, live 2026-12-16): ATRIGGER, the A trigger (3.3 V while armed, low ~20 ns after the
+// trigger); AFG, the AFG's sync (a 0–3.3 V square at its frequency, 50 % whatever the function, rising where each
+// period starts; ~0 V while the AFG output is off). REFOut answers "Hardware missing" (241) on the MDO3104.
+export type TekAux = 'ATRIGGER' | 'AFG';
+export type TekAfg = {
+  out: boolean; fn: TekAfgFn; freq: number; amp: number; offset: number;
+  duty: number; width: number; sym: number; noise: boolean; noisePct: number; load: TekAfgLoad; aux: TekAux;
+};
+export const AFG_QUERY = 'AFG:FUNCtion?;:AFG:FREQuency?;:AFG:AMPLitude?;:AFG:OFFSet?;:AFG:SQUare:DUty?;:AFG:PULse:WIDth?;:AFG:RAMP:SYMmetry?;:AFG:NOISEAdd:STATE?;:AFG:NOISEAdd:PERCent?;:AFG:OUTPut:LOAd:IMPEDance?;:AFG:OUTPut:STATE?;:AUXout:SOUrce?';
+export function afgOf(u: readonly (string | Uint8Array)[]): TekAfg {
+  const s = (k: number) => String(u[k] ?? '').toUpperCase();
+  const fn = AFG_FUNCS.find((f) => s(0).startsWith(f.short))?.id ?? 'SINE';
+  return { fn, freq: +s(1), amp: +s(2), offset: +s(3), duty: +s(4), width: +s(5), sym: +s(6), noise: s(7) === '1' || s(7) === 'ON', noisePct: +s(8),
+    load: s(9).startsWith('FIF') ? 'FIFTY' : 'HIGHZ', out: s(10) === '1' || s(10) === 'ON', aux: s(11).startsWith('AFG') ? 'AFG' : 'ATRIGGER' };
+}
+
+// What changed, as commands. As the manual asks, the load before any level (the levels are scaled by it), then the
+// function (the limits follow it) and its values; the output turned off first, or on last.
+const AFG_FIELDS: Field<TekAfg>[] = [
+  ['load', 'AFG:OUTPut:LOAd:IMPEDance'], ['fn', 'AFG:FUNCtion'], ['freq', 'AFG:FREQuency'], ['amp', 'AFG:AMPLitude'], ['offset', 'AFG:OFFSet'],
+  ['duty', 'AFG:SQUare:DUty'], ['width', 'AFG:PULse:WIDth'], ['sym', 'AFG:RAMP:SYMmetry'], ['noisePct', 'AFG:NOISEAdd:PERCent'],
+  ['noise', 'AFG:NOISEAdd:STATE', onOff], ['aux', 'AUXout:SOUrce'],
+];
+export function afgCommands(a: TekAfg, b: TekAfg): string[] {
+  const out = changed(a, b, AFG_FIELDS);
+  if (a.out === b.out) return out;
+  return b.out ? [...out, 'AFG:OUTPut:STATE ON'] : ['AFG:OUTPut:STATE OFF', ...out];
+}

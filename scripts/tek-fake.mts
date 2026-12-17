@@ -2,8 +2,10 @@
 // the scope. Models what the MDO3104 (fw 1.30) did on the bench: one answer message per line of queries (answers
 // joined by ';'), binary blocks for CURVe?, no answer at all (and event 2244) to CURVe? of a channel that is off,
 // "Query INTERRUPTED" (410) when a line arrives before the last answer went out, the event queue (*ESR?, ALLEv?).
-// Signals: CH1 the probe-compensation square (1 kHz, 0–2.5 V), CH2 a 10 kHz 1 Vpp sine, CH3 a 100 kHz 0.4 Vpp sine,
-// CH4 noise; D0–D15 (option MDO3MSO) a binary counter of a 100 kHz clock (D0 changes every 10 µs, Dk every 2^k × 10 µs),
+// Signals: CH1 the probe-compensation square (1 kHz, 0–2.5 V), CH2 a 10 kHz 1 Vpp sine; CH3 AUX OUT and CH4 AFG OUT,
+// as on the bench (2026-12-16; option AFG, in *OPT?): AUX OUT the A trigger (3.3 V before the trigger, 0 V after) or
+// the AFG's sync (a 0–3.3 V square at its frequency rising at t = 0, 0 V while the AFG is off), the AFG its sine,
+// square, pulse, ramp or DC (the other functions drawn as a sine), small noise while off; D0–D15 (option MDO3MSO) a binary counter of a 100 kHz clock (D0 changes every 10 µs, Dk every 2^k × 10 µs),
 // read as the digital collection (DATa:SOUrce DIGital, 4 bytes a sample; bits 17–19 set, as the MDO3104 sent them with
 // CH2–CH4 off). Only the commands the panel sends are known; any other is a command error (113, "Undefined header").
 // VXI-11 too (serveFakeTek's `rpcbind`): a portmapper and the core channel, as the MDO3104's (a read with no answer
@@ -21,9 +23,17 @@ const RECORD_LENGTHS = [1000, 10_000, 100_000, 1_000_000, 5_000_000, 10_000_000]
 const SIGNALS: ((t: number) => number)[] = [
   (t) => ((t * 1e3) % 1 + 1) % 1 < 0.5 ? 2.5 : 0,
   (t) => 0.5 * Math.sin(2 * Math.PI * 1e4 * t),
-  (t) => 0.2 * Math.sin(2 * Math.PI * 1e5 * t),
-  () => (Math.random() - 0.5) * 0.02,
 ];
+// The AFG's functions (the manual's names, as sent in full): the most Vpp into a high impedance (50 Ω: half), and the
+// highest frequency (0: none). The short form is the upper-case part of the manual's mnemonic.
+const AFG_FNS: Record<string, { short: string; amp: number; maxHz: number }> = {
+  SINE: { short: 'SINE', amp: 5, maxHz: 50e6 }, SQUARE: { short: 'SQU', amp: 5, maxHz: 25e6 }, PULSE: { short: 'PULS', amp: 5, maxHz: 25e6 },
+  RAMP: { short: 'RAMP', amp: 5, maxHz: 500e3 }, NOISE: { short: 'NOIS', amp: 5, maxHz: 0 }, DC: { short: 'DC', amp: 5, maxHz: 0 },
+  SINC: { short: 'SINC', amp: 3, maxHz: 2e6 }, GAUSSIAN: { short: 'GAUS', amp: 2.5, maxHz: 5e6 }, LORENTZ: { short: 'LOREN', amp: 2.4, maxHz: 5e6 },
+  ERISE: { short: 'ERIS', amp: 2.5, maxHz: 5e6 }, EDECAY: { short: 'EDECA', amp: 2.5, maxHz: 5e6 }, HAVERSINE: { short: 'HAVERSIN', amp: 5, maxHz: 5e6 },
+  CARDIAC: { short: 'CARD', amp: 5, maxHz: 500e3 }, ARBITRARY: { short: 'ARB', amp: 5, maxHz: 25e6 },
+};
+const AUX_HIGH = 3.3; // AUX OUT's high level, measured
 // The 1-2-4 timebase: a typed value goes to the nearest step at or above it (as the knob's).
 const TDIVS = [-9, -8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3].flatMap((e) => [1, 2, 4].map((m) => +(m * 10 ** e).toPrecision(1))).filter((x) => x <= 1000);
 
@@ -55,6 +65,27 @@ export class FakeTek {
   autosets = 0;
   forces = 0; // TRIGger FORCe
   preambles = 0; // WFMOutpre? answered
+  // The AFG (power-on values as the MDO3104's) and AUX OUT's source; hasAfg: the option installed (*OPT?).
+  hasAfg = true;
+  afg = { on: false, fn: 'SINE', freq: 100e3, amp: 0.5, offset: 0, duty: 50, width: 1e-6, sym: 50, noise: false, noisePct: 0, load: 'HIGHZ' };
+  aux = 'ATRIGGER';
+
+  // A channel's signal at t (s from the trigger).
+  signal(k: number, t: number) {
+    if (k < 2) return SIGNALS[k](t);
+    const a = this.afg, p = ((t * a.freq) % 1 + 1) % 1;
+    if (k === 2) return this.aux === 'AFG' ? (a.on && p < 0.5 ? AUX_HIGH : 0) : t < 0 ? AUX_HIGH : 0;
+    if (!a.on) return (Math.random() - 0.5) * 0.02;
+    const shape = a.fn === 'DC' ? 0 : a.fn === 'SQUARE' ? (p < a.duty / 100 ? 1 : -1) : a.fn === 'PULSE' ? (p < a.width * a.freq ? 1 : -1)
+      : a.fn === 'RAMP' ? (p < a.sym / 100 ? (2 * p) / (a.sym / 100) - 1 : 1 - (2 * (p - a.sym / 100)) / (1 - a.sym / 100))
+        : a.fn === 'NOISE' ? Math.random() * 2 - 1 : Math.sin(2 * Math.PI * p);
+    const noise = a.noise ? (Math.random() * 2 - 1) * (a.noisePct / 100) : 0;
+    return a.offset + (a.amp / 2) * (shape + noise);
+  }
+  // The AFG's limits for its function and load (the manual's tables); the scope clamps a value past them.
+  private afgAmpMax() { return AFG_FNS[this.afg.fn].amp * (this.afg.load === 'FIFTY' ? 0.5 : 1); }
+  private afgOffsetMax() { return 2.5 * (this.afg.load === 'FIFTY' ? 0.5 : 1); }
+  private afgFn(a: string) { const u = a.toUpperCase(); return Object.keys(AFG_FNS).find((k) => u.startsWith(AFG_FNS[k].short) && k.startsWith(u)); }
 
   private event(code: number, text: string, bit: number) { this.events.push([code, text]); this.esr |= bit; }
   interrupt() { this.event(410, 'Query INTERRUPTED', 0x04); }
@@ -106,6 +137,40 @@ export class FakeTek {
   }
   private undefinedHeader(head: string) { this.event(113, `Undefined header; Command not found; ${head}`, 0x20); return null; }
 
+  // The AFG's commands and queries (answers in the long or short form, as VERBose says), and AUXout:SOUrce.
+  private afgTable(num: (a: string) => number, onOff: (a: string) => boolean, f: (v: number) => string): ReturnType<FakeTek['table']> {
+    const a = this.afg, lim = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+    const word = (long: string, short: string) => (this.verbose ? long : short);
+    return [
+      [header('AFG:FUNCtion'), () => word(a.fn, AFG_FNS[a.fn].short), (_m, v) => {
+        const fn = this.afgFn(v);
+        if (!fn) return void this.event(222, 'Data out of range', 0x10);
+        a.fn = fn;
+        a.amp = Math.min(a.amp, this.afgAmpMax());
+        if (AFG_FNS[fn].maxHz) a.freq = Math.min(a.freq, AFG_FNS[fn].maxHz);
+      }],
+      [header('AFG:FREQuency'), () => f(a.freq), (_m, v) => { a.freq = lim(num(v), 0.1, AFG_FNS[a.fn].maxHz || 50e6); }],
+      [header('AFG:AMPLitude'), () => f(a.amp), (_m, v) => { a.amp = lim(num(v), 0.02 * (a.load === 'FIFTY' ? 0.5 : 1), this.afgAmpMax()); }],
+      [header('AFG:OFFSet'), () => f(a.offset), (_m, v) => { a.offset = lim(num(v), -this.afgOffsetMax(), this.afgOffsetMax()); }],
+      [header('AFG:SQUare:DUty'), () => f(a.duty), (_m, v) => { a.duty = lim(num(v), 10, 90); }],
+      [header('AFG:PULse:WIDth'), () => f(a.width), (_m, v) => { a.width = lim(num(v), Math.max(10e-9, 0.1 / a.freq), 0.9 / a.freq); }],
+      [header('AFG:RAMP:SYMmetry'), () => f(a.sym), (_m, v) => { a.sym = lim(num(v), 0, 100); }],
+      [header('AFG:NOISEAdd:STATE'), () => (a.noise ? '1' : '0'), (_m, v) => { a.noise = onOff(v); }],
+      [header('AFG:NOISEAdd:PERCent'), () => f(a.noisePct), (_m, v) => { a.noisePct = lim(num(v), 0, 100); }],
+      [header('AFG:OUTPut:LOAd:IMPEDance'), () => (a.load === 'FIFTY' ? word('FIFTY', 'FIF') : 'HIGHZ'), (_m, v) => {
+        const fifty = /^FIF/i.test(v), was = a.load;
+        a.load = fifty ? 'FIFTY' : 'HIGHZ';
+        // The levels follow the load (into 50 Ω the output reaches half): clamped to the new limits.
+        if (was !== a.load) { a.amp = Math.min(a.amp, this.afgAmpMax()); a.offset = lim(a.offset, -this.afgOffsetMax(), this.afgOffsetMax()); }
+      }],
+      [header('AFG:OUTPut:STATE'), () => (a.on ? '1' : '0'), (_m, v) => { a.on = onOff(v); }],
+      [header('AUXout:SOUrce'), () => (this.aux === 'AFG' ? 'AFG' : word('ATRIGGER', 'ATRIG')), (_m, v) => {
+        if (/^REFO/i.test(v)) return void this.event(241, `Hardware missing; AUXout:SOUrce ${v}`, 0x10);
+        this.aux = /^AFG$/i.test(v) ? 'AFG' : 'ATRIGGER';
+      }],
+    ];
+  }
+
   private table(): [RegExp, ((m: RegExpExecArray) => string | Uint8Array | undefined) | null, ((m: RegExpExecArray, a: string) => void) | null][] {
     const c = (m: RegExpExecArray) => this.ch[this.chOf(m[1])];
     const num = (a: string) => +a;
@@ -115,6 +180,8 @@ export class FakeTek {
       [/^\*IDN$/, () => 'TEKTRONIX,MDO3104,FAKE0001,CF:91.1CT FV:v1.30', null],
       [/^\*ESR$/, () => { const v = this.esr; this.esr = 0; return String(v); }, null],
       [/^\*OPC$/, () => '1', null],
+      [/^\*OPT$/, () => `MSO:Mixed Signal Oscilloscope,${this.hasAfg ? 'AFG:Arbitrary Function Generator,' : ''}DVM:Digital Voltmeter`, null],
+      ...(this.hasAfg ? this.afgTable(num, onOff, f) : []),
       [header('ALLEv'), () => {
         const e = this.events.splice(0);
         return e.length ? e.map(([k, s]) => `${k},"${s}"`).join(',') : '0,"No events to report - queue empty"';
@@ -237,7 +304,7 @@ export class FakeTek {
     const out = new Uint8Array(n);
     const view = new DataView(out.buffer);
     for (let i = 0; i < n; i++) {
-      const code = Math.round((SIGNALS[k](x0 + i * dx) - c.offset) / y + c.pos * 25); // as the MDO3104: position 2 div, 0 V → code 50
+      const code = Math.round((this.signal(k, x0 + i * dx) - c.offset) / y + c.pos * 25); // as the MDO3104: position 2 div, 0 V → code 50
       view.setInt8(i, Math.max(-128, Math.min(127, code)));
     }
     return out;
