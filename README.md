@@ -8,7 +8,101 @@ Tested with the NI VirtualBench VB-8034 and a Tektronix MDO3104.
 
 For things related to the Zoyi part of the code, I recommend submitting them to the [original OpenOSC Panel](https://github.com/Fyfar/openosc-panel) repo so those changes make it upstream.
 
-## Original Zoyi Info
+## Bridge Info
+
+A browser can't open a TCP connection, so reaching the VirtualBench or the Tektronix scope over the network
+goes through a small bridge: a Node program on your computer that relays a WebSocket from the page to the
+instrument. USB needs no bridge (see below). The bridge needs [Node.js](https://nodejs.org/) 22.18 or newer and a
+clone of this repo; it has no dependencies, so it runs without `npm install` (a build needs it).
+
+**Just the bridge, with the published panel** (nothing to build):
+
+```sh
+npm run bridge:pages     # serves https://rezafouladian.github.io/openosc-panel/ at http://localhost:8090/
+```
+
+Open http://localhost:8090/ and enter the instrument's address on the connect screen. The bridge fetches the
+site's latest version for each request and keeps the last copy for when you're offline. It also lets the
+github.io page itself use the bridge: open https://rezafouladian.github.io/openosc-panel/ and enter
+`localhost:8090` as the bridge on the connect screen (see the browser notes below).
+
+**The whole server, from your own build:**
+
+```sh
+npm run build
+npm run bridge           # serves dist/ and relays, at http://localhost:8090/
+```
+
+For development, `npm run dev` has the same bridge built into Vite's server.
+
+**Options** (after `--`, e.g. `npm run bridge -- --only tek --port 9000`):
+
+| Option | What it does |
+|---|---|
+| `--only vb` / `--only tek` | Relay to VirtualBenches only, or Tektronix scopes only (default: both). The other instrument's connect card then asks for a bridge address. |
+| `--port <n>` | The port it serves on (8090). |
+| `--listen <address>` | The address it listens on (127.0.0.1: this computer only). `0.0.0.0` lets other machines use it: only on a network you trust. |
+| `--allow-origin <origin>` | Another page origin that may use the bridge (repeatable). Pages the bridge serves itself are always allowed. |
+| `--app <address>` | Serve the panel from that web address instead of `dist/` (what `bridge:pages` does). |
+| `--dir <folder>` | Serve a build from another folder than `dist/`. |
+
+What it dials: a VirtualBench's TCP 9090; a Tektronix scope's VXI-11 server (its portmapper on TCP 111, then the
+port that names) or its socket server on TCP 4000 (turn it on at the scope: Utility → I/O → Socket Server). It
+dials no other port, and only pages from its own origin (or one you allow) may use it, so other websites can't
+use it to reach your network.
+
+**Browsers:**
+
+| The page | Chrome, Edge, Opera | Firefox | Safari |
+|---|---|---|---|
+| Served by the bridge (http://localhost:8090/) | Yes | Yes | Yes |
+| github.io, using a bridge on this computer (`bridge:pages`, or `--allow-origin https://rezafouladian.github.io`) | Yes (Chrome may ask to allow local network access) | Yes | No: it blocks `ws://` from an https page. Open http://localhost:8090/ instead |
+| github.io, using a bridge on another computer | No (mixed content) | No | No |
+
+A bridge on another computer: open the panel that bridge serves (`http://<that computer>:8090/`, with
+`--listen 0.0.0.0`). WebHID and WebUSB need https or localhost, so USB only works from a page on this computer.
+
+## USB Connection Info
+
+USB needs no bridge: the browser talks to the instrument itself, the VirtualBench through **WebHID** and the
+Tektronix scope through **WebUSB** (its USBTMC interface). It's slower than Ethernet: the scope reads fewer points
+per frame.
+
+**Browsers:** Chrome, Edge or Opera on a desktop, from https (the github.io page) or localhost. Firefox and Safari
+have neither WebHID nor WebUSB. On Linux, use Google Chrome's own package: Ubuntu's Chromium is a snap, which
+keeps devices from it.
+
+**Drivers** (tested with a VB-8034 and an MDO3104):
+
+- **macOS:** nothing to install.
+- **Windows:** the browser can only use an instrument whose driver is Windows' generic one, and NI's software
+  installs its own:
+  - *VirtualBench* (not in the browser's list): NI's VirtualBench software and Digilent WaveForms bind it to NI's
+    driver. In Device Manager, under **VirtualBench Devices**, for each of the four "NI VB-80xx Interface n of 4":
+    right-click → **Update driver** → **Browse my computer for drivers** → **Let me pick from a list** → **USB
+    Input Device**.
+  - *Tektronix scope* (in the list, but "Access denied"): NI-VISA's or TekVISA's USBTMC driver holds it, and
+    WebUSB needs **WinUSB**. Device Manager doesn't offer WinUSB here; use [Zadig](https://zadig.akeo.ie/):
+    **Options → List All Devices**, pick the scope, choose **WinUSB**, **Replace Driver**.
+
+  NI's apps (VirtualBench) or VISA programs (Tektronix) then can't reach that instrument over USB on that computer;
+  **Roll back driver** in Device Manager undoes it. The network is unaffected.
+- **Linux:** a normal user can't open either instrument without a udev rule ("Failed to open the device", "Access
+  denied"), and the kernel's `usbtmc` driver claims the Tektronix scope ("Unable to claim interface"). The rules in
+  [`linux/70-openosc-panel.rules`](linux/70-openosc-panel.rules) give the logged-in user access to both (no group
+  to join) and release a Tektronix scope from `usbtmc`; other USBTMC instruments keep it. Install them, then unplug
+  and replug the instrument:
+
+  ```sh
+  sudo wget -O /etc/udev/rules.d/70-openosc-panel.rules https://raw.githubusercontent.com/rezafouladian/openosc-panel/main/linux/70-openosc-panel.rules
+  sudo udevadm control --reload-rules
+  ```
+
+  Programs that use the scope through `/dev/usbtmc*` then no longer see it. Tested on Ubuntu 22.04.
+
+The connect screen shows the note for your system when you pick USB.
+
+# Original Zoyi Info
 
 **Your ZOYI ZT703S, ZT702S or ZT706S on OpenOSC firmware, driven from the browser.** Oscilloscope, signal
 generator, Bode plotter and multimeter on a big screen, over USB or Wi-Fi, in eight languages. No

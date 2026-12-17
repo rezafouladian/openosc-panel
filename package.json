@@ -52,6 +52,8 @@
     "check:transports": "node --import ./scripts/ts-resolve.mjs scripts/check-transports.mts",
     "check:vb": "node --import ./scripts/ts-resolve.mjs scripts/check-vb.mts",
     "check:tek": "node --import ./scripts/ts-resolve.mjs scripts/check-tek.mts",
+    "bridge": "node scripts/vb-bridge.mjs",
+    "bridge:pages": "node scripts/vb-bridge.mjs --app https://rezafouladian.github.io/openosc-panel/",
     "vb:bridge": "node scripts/vb-bridge.mjs",
     "vb:bridge:pages": "node scripts/vb-bridge.mjs --app https://rezafouladian.github.io/openosc-panel/",
     "vb:schema": "node scripts/gen-vb-schema.mjs",

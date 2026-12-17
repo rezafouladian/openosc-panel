@@ -56,12 +56,12 @@ export const remember = (key: string, v: unknown) => { try { localStorage.setIte
 
 // The bridge serving this page answers /vb/hello (scripts/vb-bridge.mjs HELLO): then it needs no address. `ours`
 // says whether that bridge relays to this family's device. null while asking.
-export function useOwnBridge(ours: (hello: { bridge?: string; tek?: number }) => boolean) {
+export function useOwnBridge(ours: (hello: { bridge?: string; vb?: boolean; tek?: number }) => boolean) {
   const [own, setOwn] = useState<boolean | null>(null);
   useEffect(() => {
     if (!location.protocol.startsWith('http')) return setOwn(false);
     let live = true;
-    fetch('/vb/hello').then((r) => r.ok && r.json()).then((j: { bridge?: string; tek?: number } | false) => live && setOwn(j !== false && ours(j)), () => live && setOwn(false));
+    fetch('/vb/hello').then((r) => r.ok && r.json()).then((j: { bridge?: string; vb?: boolean; tek?: number } | false) => live && setOwn(j !== false && ours(j)), () => live && setOwn(false));
     return () => { live = false; };
   }, []); // asked once
   return own;

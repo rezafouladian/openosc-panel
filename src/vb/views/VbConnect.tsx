@@ -11,7 +11,7 @@ export function VbConnect() {
   return (
     <LinkCard
       storeKey="openosc-panel.virtualbench"
-      ours={(j) => j.bridge === 'virtualbench'}
+      ours={(j) => j.bridge === 'virtualbench' && j.vb !== false} // false: a bridge run with --only tek
       usbOk={!!vb.hid() && isSecureContext}
       busy={busy}
       onConnect={(c) => void vb.connect(c.via === 'usb' ? { via: 'usb' } : { via: 'net', host: c.host, bridge: c.bridge })}

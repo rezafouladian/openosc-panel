@@ -22,7 +22,7 @@ const field = 'w-full rounded-md border border-border bg-canvas px-2.5 py-1.5 fo
 // /vb/hello); `onConnect` is given the bridge to use (the page's own when it relays). `protocols`: network protocols to
 // pick from (the first by default), each with its note in place of `text.netNote`.
 export function LinkCard({ storeKey, ours, usbOk, busy, text, protocols, onConnect }: {
-  storeKey: string; ours: (hello: { bridge?: string; tek?: number }) => boolean; usbOk: boolean; busy: boolean; text: LinkText;
+  storeKey: string; ours: (hello: { bridge?: string; vb?: boolean; tek?: number }) => boolean; usbOk: boolean; busy: boolean; text: LinkText;
   protocols?: Protocol[]; onConnect: (c: LinkChoice) => void;
 }) {
   const [saved, setSaved] = useState(() => remembered<LinkChoice>(storeKey, (s) => ({

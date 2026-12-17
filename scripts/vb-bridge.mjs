@@ -7,6 +7,7 @@
 //   node scripts/vb-bridge.mjs --port 8090 --dir dist --listen 127.0.0.1 --allow-origin https://example.org
 //   node scripts/vb-bridge.mjs --app https://rezafouladian.github.io/openosc-panel/   → the published panel at
 //     http://localhost:8090/ (nothing to build; `dist` only if the site cannot be reached), its origin allowed too
+//   node scripts/vb-bridge.mjs --only vb    → relays to VirtualBenches only (--only tek: Tektronix scopes only)
 //
 // Why --app: a page from https may not open a ws:// socket (mixed content). Chrome and Firefox let it reach loopback,
 // Safari does not, so the https site cannot use a bridge here in Safari. Served through the bridge, the page and its
@@ -26,6 +27,9 @@ import { pathToFileURL } from 'node:url';
 // The paths it relays, and the port each dials (VXI-11: the one the portmapper names).
 const ROUTES = { '/vb': { port: 9090, what: 'VirtualBench' }, '/tek': { port: 4000, what: 'Tektronix scope' }, '/vxi11': { port: 'vxi11', what: 'Tektronix scope (VXI-11)' } };
 const VXI11_CORE = 395183, RPCBIND_PORT = 111;
+// --only: the instrument families a bridge relays to, and their paths.
+const FAMILIES = { vb: ['/vb'], tek: ['/tek', '/vxi11'] };
+const pathsOf = (only) => (only ?? Object.keys(FAMILIES)).flatMap((f) => FAMILIES[f]);
 
 // The VXI-11 core channel's TCP port, from the portmapper at host:`at` (ONC RPC GETPORT over TCP: a record-marked
 // call to program 100000 version 2, procedure 3). 0 when it has none.
@@ -156,11 +160,18 @@ function relay(req, socket, head, log, { port: wanted, what }, rpcbindPort) {
 }
 
 // Handles WebSocket upgrades to /vb, /tek and /vxi11 on `server` (and leaves every other upgrade, such as Vite's, alone).
-// `rpcbindPort`: where the portmapper is asked (111; the checks' simulator listens elsewhere).
-export function attachBridge(server, { allowOrigins = [], log = () => {}, rpcbindPort = RPCBIND_PORT } = {}) {
+// `rpcbindPort`: where the portmapper is asked (111; the checks' simulator listens elsewhere). `only`: the families
+// relayed (FAMILIES' keys; all when not given): another family's path is refused.
+export function attachBridge(server, { allowOrigins = [], log = () => {}, rpcbindPort = RPCBIND_PORT, only } = {}) {
+  const paths = pathsOf(only);
   server.on('upgrade', (req, socket, head) => {
-    const route = ROUTES[(req.url ?? '').split('?')[0]];
+    const path = (req.url ?? '').split('?')[0], route = ROUTES[path];
     if (!route) return;
+    if (!paths.includes(path)) {
+      socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
+      log(`refused ${path}: this bridge relays to ${only.join(', ')} only`);
+      return;
+    }
     if (!originOk(req, allowOrigins) || (req.headers.upgrade ?? '').toLowerCase() !== 'websocket') {
       socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
       log(`refused origin ${req.headers.origin ?? '(none)'}`);
@@ -170,15 +181,20 @@ export function attachBridge(server, { allowOrigins = [], log = () => {}, rpcbin
   });
 }
 
-// GET /vb/hello: lets the panel see that a bridge serves it.
-export const HELLO = JSON.stringify({ bridge: 'virtualbench', version: 3, port: VB_PORT, tek: ROUTES['/tek'].port, vxi11: true });
+// GET /vb/hello: lets the panel see that a bridge serves it, and which families it relays to (`vb`; `tek` the scopes'
+// socket port). Version 3 had no `vb` and relayed to both.
+export function hello(only) {
+  const has = (f) => !only || only.includes(f);
+  return JSON.stringify({ bridge: 'virtualbench', version: 4, vb: has('vb'), port: VB_PORT, ...(has('tek') ? { tek: ROUTES['/tek'].port, vxi11: true } : {}) });
+}
+export const HELLO = hello();
 
 // ---------------------------------------------------------------- the standalone server
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon', '.txt': 'text/plain' };
 
-function serveStatic(root, req, res) {
-  if (req.url === '/vb/hello') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(HELLO); }
+function serveStatic(root, req, res, helloJson = HELLO) {
+  if (req.url === '/vb/hello') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(helloJson); }
   if (!root) { res.writeHead(502, { 'Content-Type': 'text/plain' }); return res.end('the panel\'s site cannot be reached, and no local build was found'); }
   let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (path.endsWith('/')) path += 'index.html';
@@ -193,7 +209,7 @@ function serveStatic(root, req, res) {
 
 // The panel from `app` (a web address ending in /), fetched per request so it is always the published version, the
 // last copy of each file kept for when the site cannot be reached, then `root` (a local build, or null).
-export function appServer(app, root, log = () => {}) {
+export function appServer(app, root, log = () => {}, helloJson = HELLO) {
   const base = new URL(app.endsWith('/') ? app : `${app}/`);
   const kept = new Map();
   const send = (res, { status, type, body }) => {
@@ -201,7 +217,7 @@ export function appServer(app, root, log = () => {}) {
     res.end(body);
   };
   return async (req, res) => {
-    if (req.url === '/vb/hello' || (req.method !== 'GET' && req.method !== 'HEAD')) return serveStatic(root, req, res);
+    if (req.url === '/vb/hello' || (req.method !== 'GET' && req.method !== 'HEAD')) return serveStatic(root, req, res, helloJson);
     const asked = new URL(req.url, 'http://x'); // resolves ./ and ../ within the path
     const url = new URL(asked.pathname.slice(1) + asked.search, base);
     if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) { res.writeHead(403); return res.end(); }
@@ -216,7 +232,7 @@ export function appServer(app, root, log = () => {}) {
       log(`${url.href}: ${e.cause?.code ?? e.message}${copy ? ' (last copy served)' : root ? ' (local build served)' : ''}`);
       if (copy) return send(res, copy);
     }
-    serveStatic(root, req, res);
+    serveStatic(root, req, res, helloJson);
   };
 }
 
@@ -225,6 +241,9 @@ function main(argv) {
   const port = +opt('port', 8090), listen = opt('listen', '127.0.0.1'), app = opt('app');
   let root = resolve(opt('dir', 'dist'));
   const allowOrigins = argv.flatMap((a, i) => (a === '--allow-origin' ? [argv[i + 1]] : []));
+  const onlyArg = opt('only'), only = onlyArg ? onlyArg.split(',').map((f) => f.trim().toLowerCase()) : undefined;
+  if (only && (!only.length || only.some((f) => !FAMILIES[f]))) { console.error(`--only: ${Object.keys(FAMILIES).join(' or ')} (comma-separated), not ${onlyArg}`); process.exit(1); }
+  const helloJson = hello(only);
   const log = (m) => console.log(`[bridge] ${m}`);
   try { statSync(join(root, 'index.html')); } catch {
     if (!app) { console.error(`No panel in ${root}: run \`npm run build\` first (or pass --dir, or --app <address>).`); process.exit(1); }
@@ -233,10 +252,11 @@ function main(argv) {
   if (app) {
     try { allowOrigins.push(new URL(app).origin); } catch { console.error(`--app: not a web address: ${app}`); process.exit(1); }
   }
-  const server = createServer(app ? appServer(app, root, log) : (req, res) => serveStatic(root, req, res));
-  attachBridge(server, { allowOrigins, log });
+  const server = createServer(app ? appServer(app, root, log, helloJson) : (req, res) => serveStatic(root, req, res, helloJson));
+  attachBridge(server, { allowOrigins, log, only });
   if (app) log(`serving the panel from ${app}${root ? ` (${root} when it cannot be reached)` : ''}; pages there may use this bridge too`);
-  server.listen(port, listen, () => console.log(`VirtualBench bridge: open http://${listen === '0.0.0.0' ? 'localhost' : listen}:${port}/ (relays to TCP ${VB_PORT}, ${ROUTES['/tek'].port} and VXI-11)`));
+  const to = [...(!only || only.includes('vb') ? [`VirtualBench TCP ${VB_PORT}`] : []), ...(!only || only.includes('tek') ? [`Tektronix TCP ${ROUTES['/tek'].port} and VXI-11`] : [])];
+  server.listen(port, listen, () => console.log(`Instrument bridge: open http://${listen === '0.0.0.0' ? 'localhost' : listen}:${port}/ (relays to ${to.join(', ')})`));
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main(process.argv.slice(2));

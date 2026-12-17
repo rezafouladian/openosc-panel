@@ -11,7 +11,7 @@ import { decimate, REC_MAX } from '../src/recording.ts';
 import { localBridge } from './fake-net.mts';
 import { createServer } from 'node:http';
 import { createConnection, type Socket } from 'node:net';
-import { appServer } from './vb-bridge.mjs';
+import { appServer, attachBridge, hello } from './vb-bridge.mjs';
 import { decodeCall, decodeReply, encodeCall, encodeReply, messageEnd, rangeOf, VbError } from '../src/vb/thrift.ts';
 import { framed, framedCut, type MsgPipe } from '../src/vb/io/pipes.ts';
 import { Inbox } from '../src/inbox.ts';
@@ -392,6 +392,24 @@ globalThis.WebSocket = Page;
   assert.deepEqual(await get('/'), [200, 'index', 'text/html'], 'the site down: the last copy');
   assert.equal((await get('/other'))[0], 502, 'and with no copy and no build, 502');
   front.close();
+
+  // --only: the hello names the families relayed, and another family's path is refused before any dial.
+  const all = JSON.parse(hello()), vbOnly = JSON.parse(hello(['vb'])), tekOnly = JSON.parse(hello(['tek']));
+  assert.ok(all.vb && all.tek === 4000 && all.vxi11, 'a full bridge says it relays to both');
+  assert.ok(vbOnly.vb && vbOnly.tek === undefined, '--only vb: no tek in the hello (the Tektronix card asks for a bridge)');
+  assert.ok(tekOnly.vb === false && tekOnly.tek === 4000 && tekOnly.bridge === 'virtualbench', '--only tek: vb false');
+  const only = createServer();
+  attachBridge(only, { only: ['tek'] });
+  await new Promise<void>((ok) => only.listen(0, '127.0.0.1', ok));
+  const onlyAt = `127.0.0.1:${(only.address() as { port: number }).port}`;
+  const upgrade = (path: string) => new Promise<string>((ok) => {
+    const c = createConnection((only.address() as { port: number }).port, '127.0.0.1', () => c.write(`GET ${path}?host=127.0.0.1 HTTP/1.1\r\nHost: ${onlyAt}\r\nOrigin: http://${onlyAt}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`));
+    c.once('data', (d) => { ok(d.toString().split('\r\n')[0]); c.destroy(); });
+  });
+  assert.equal(await upgrade('/vb'), 'HTTP/1.1 404 Not Found', '--only tek: /vb refused');
+  assert.equal(await upgrade('/tek'), 'HTTP/1.1 101 Switching Protocols', '--only tek: /tek relayed');
+  only.close();
+  only.closeAllConnections();
 }
 
 // Plot handles (as the ZOYI scope's): where the tags sit, and what a drag sets.
