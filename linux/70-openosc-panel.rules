@@ -1,0 +1,15 @@
+# OpenOSC Panel: USB access on Linux for the NI VirtualBench (WebHID) and Tektronix scopes (WebUSB) from the browser.
+# Install:  sudo cp 70-openosc-panel.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules
+# then unplug and replug the instrument. Remove the file to undo. Checked on Ubuntu 22.04 (udev 249) with Chrome,
+# a VB-8034 and an MDO3104 (2026-12-16).
+#
+# NI VirtualBench VB-8012/8034/8054, Digilent ADP5250/5470/5490: WebHID opens /dev/hidraw*.
+# The logged-in user (uaccess) may open them; no group to join.
+KERNEL=="hidraw*", ATTRS{idVendor}=="3923", MODE="0660", TAG+="uaccess"
+# Tektronix (USBTMC scopes): WebUSB opens /dev/bus/usb/BBB/DDD.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0699", MODE="0660", TAG+="uaccess"
+# The kernel's usbtmc driver claims the scope's USBTMC interface, and Chrome cannot claim it then ("Unable to claim
+# interface"): release a Tektronix interface as soon as usbtmc binds it. Other USBTMC instruments keep the driver;
+# a program using the scope through /dev/usbtmc* no longer sees it (pyvisa-py over libusb still does).
+# PRODUCT is the event's own vendor/product/bcdDevice in hex without leading zeros (699/408/131).
+ACTION=="bind", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ENV{DRIVER}=="usbtmc", ENV{PRODUCT}=="699/*", RUN+="/bin/sh -c 'echo %k > /sys/bus/usb/drivers/usbtmc/unbind'"

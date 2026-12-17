@@ -8,6 +8,7 @@
 import type { VbVia } from '../model';
 import { bridgeInbox, bridgeOpened, Inbox } from '../../inbox';
 import { messageEnd } from '../thrift';
+import { hostOs } from '../../platform';
 
 export type MsgPipe = {
   via: VbVia;
@@ -108,7 +109,13 @@ function report(length: number, payload?: Uint8Array) {
 }
 
 export async function hidPipe(device: HidDevice): Promise<MsgPipe> {
-  if (!device.opened) await device.open();
+  if (!device.opened) {
+    await device.open().catch((e: unknown) => {
+      // Linux: without a udev rule the hidraw nodes are root's ("Failed to open the device"; Ubuntu 22.04).
+      if (hostOs() !== 'linux') throw e;
+      throw new Error(`${(e as { message?: string })?.message ?? String(e)} (on Linux the VirtualBench needs the panel's udev rules: see the note on the connect screen)`);
+    });
+  }
   const inbox = new Inbox(messageEnd);
   let chain = Promise.resolve();
   const write = (r: Uint8Array<ArrayBuffer>) => (chain = chain.then(() => device.sendReport(REPORT_ID, r)));

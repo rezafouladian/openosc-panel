@@ -1,6 +1,7 @@
 // The VirtualBench half of the connect screen: over the network through the bridge (a browser cannot open TCP 9090
 // itself), or over USB with WebHID (no driver).
 import { t } from '../../i18n';
+import { UDEV_INSTALL } from '../../platform';
 import { LinkCard } from '../../views/LinkCard';
 import * as vb from '../io';
 import { useVb } from '../store';
@@ -23,6 +24,10 @@ export function VbConnect() {
         noBridge: t('A browser cannot open the VirtualBench\'s TCP port itself. Run the bridge on this computer: npm run vb:bridge:pages (nothing to build), or npm run build, then npm run vb:bridge; and open http://localhost:8090/. Or enter the address of a bridge that is running.'),
         usb: [t('No driver: the browser talks to the VirtualBench\'s HID interface (WebHID)'), t('Pick the "NI VB-80xx" or Digilent ADP entry in the browser\'s list'), t('USB is slower than Ethernet: the scope reads fewer points per frame')],
         noUsb: t('This browser or page has no WebHID: use Chrome, Edge or Opera on a desktop, from https or localhost.'),
+        usbOs: {
+          windows: t('Windows: NI\'s driver (from the VirtualBench software or WaveForms) keeps the VirtualBench out of the browser\'s list. In Device Manager, under VirtualBench Devices, switch each "Interface 1–4 of 4" to "USB Input Device" (Update driver → Browse my computer → Let me pick). NI\'s own apps then cannot reach it over USB on this computer; Roll back driver undoes it.'),
+          linux: t('Linux: the browser may open the VirtualBench only with a udev rule ("Failed to open the device" without it). Install the panel\'s rules, then unplug and replug the VirtualBench: {command}', { command: UDEV_INSTALL }),
+        },
       }}
     />
   );

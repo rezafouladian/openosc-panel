@@ -11,6 +11,7 @@ import { applying, conns, errText, fail, get, handles, type Key, KEYS, lastSent,
 import { autoRestore, dmmLoop, flushDmm, openDmm, startSaving } from './dmm';
 import { flushGen, openGen } from './gen';
 import { hidPipe, pickHid, wsPipe, type MsgPipe } from './pipes';
+import { hostOs } from '../../platform';
 import { flushPs, openPs, readOutputs } from './ps';
 import { closeMonitor, openMonitor } from './deep';
 import { deepOf, fitTiming, flushScope, openScope, scopeLoop, zoomStart } from './scope';
@@ -97,7 +98,11 @@ async function openPipes(t: VbTarget): Promise<MsgPipe[]> {
     return [first, ...(await Promise.all([wsPipe(url), wsPipe(url)]))];
   }
   const devices = await pickHid();
-  if (!devices.length) throw new Error('no VirtualBench was chosen');
+  if (!devices.length) {
+    throw new Error(hostOs() === 'windows'
+      ? 'no VirtualBench was chosen (not in the list? NI\'s Windows driver holds it: see the note on the connect screen)'
+      : 'no VirtualBench was chosen');
+  }
   const pipes: MsgPipe[] = [];
   for (const d of devices.slice(0, 4)) pipes.push(await hidPipe(d)); // the fourth: zoom's event session (openEvents)
   return pipes;

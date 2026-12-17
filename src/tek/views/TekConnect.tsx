@@ -1,6 +1,7 @@
 // The Tektronix half of the connect screen: over the network (VXI-11, else the scope's socket server, TCP 4000, through
 // the bridge: a browser cannot open a TCP port itself) or over USB (USBTMC through WebUSB).
 import { t } from '../../i18n';
+import { UDEV_INSTALL } from '../../platform';
 import { LinkCard } from '../../views/LinkCard';
 import { connect } from '../io';
 import { webUsb } from '../io/usbtmc';
@@ -30,9 +31,12 @@ export function TekConnect() {
         usb: [
           t('No bridge: the browser talks to the scope\'s USBTMC interface (WebUSB)'),
           t('Pick the scope (e.g. "MDO3104") in the browser\'s list'),
-          t('On Windows the scope needs the WinUSB driver: a VISA\'s own USB driver keeps it from the browser'),
         ],
         noUsb: t('This browser or page has no WebUSB: use Chrome, Edge or Opera on a desktop, from https or localhost.'),
+        usbOs: {
+          windows: t('Windows: the browser opens only a device on the WinUSB driver, and a VISA\'s USBTMC driver (NI-VISA\'s "USB Test and Measurement Device (IVI)", or TekVISA\'s) holds the scope ("Access denied"). Replace it with Zadig (zadig.akeo.ie): Options → List All Devices, pick the scope, WinUSB, Replace Driver. VISA programs then cannot reach the scope over USB on this computer; Roll back driver in Device Manager undoes it.'),
+          linux: t('Linux: the browser may open the scope only with a udev rule ("Access denied" without it), and the kernel\'s usbtmc driver must let go of it ("Unable to claim interface"). The panel\'s rules do both; install them, then unplug and replug the scope: {command}. Programs using /dev/usbtmc then no longer see the scope.', { command: UDEV_INSTALL }),
+        },
       }}
     />
   );

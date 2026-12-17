@@ -6,6 +6,7 @@
 // macOS gives no driver to it, so the browser can claim it; on Windows a VISA's USBTMC driver keeps it from the browser
 // (WinUSB must be its driver), on Linux the kernel's usbtmc driver may.
 import type { TekLink } from './conn';
+import { hostOs } from '../../platform';
 
 // The part of WebUSB the link uses (no DOM types for it in this project).
 type UsbEndpoint = { endpointNumber: number; direction: 'in' | 'out'; type: 'bulk' | 'interrupt' | 'isochronous' };
@@ -78,11 +79,29 @@ function header(msgId: number, tag: number, size: number, attr: number) {
   return h;
 }
 
+// What to do about a driver that keeps the scope from the browser, on this system.
+function driverHint(what: string) {
+  const os = hostOs();
+  if (os === 'windows') return `${what}: on Windows the scope needs the WinUSB driver (Zadig: see the note on the connect screen)`;
+  if (os === 'linux') return `${what}: on Linux install the panel's udev rules (see the note on the connect screen)`;
+  return what;
+}
+
 async function openTmc(dev: UsbDev) {
-  await dev.open();
+  await dev.open().catch((e: unknown) => {
+    // Windows: another driver than WinUSB holds the scope (NI-VISA's IVI USBTMC driver); Linux: no udev rule gives the
+    // user the device (both "Access denied", checked 2026-12-16).
+    const { name, message } = (e ?? {}) as { name?: string; message?: string };
+    if (name === 'SecurityError' || /access denied/i.test(message ?? '')) throw new Error(driverHint('the browser may not open the scope over USB (access denied)'));
+    throw e;
+  });
   if (!dev.configuration) await dev.selectConfiguration(1);
   const ep = tmcOf(dev);
-  await dev.claimInterface(ep.iface);
+  await dev.claimInterface(ep.iface).catch((e: unknown) => {
+    // Linux: the kernel's usbtmc driver holds the interface (checked 2026-12-16, Ubuntu 22.04); the rules release it.
+    if (hostOs() !== 'linux') throw e;
+    throw new Error(driverHint(`${(e as { message?: string })?.message ?? String(e)} (the kernel's usbtmc driver holds it)`));
+  });
   return ep;
 }
 

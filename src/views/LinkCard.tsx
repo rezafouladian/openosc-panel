@@ -3,6 +3,7 @@
 import { Loader2, Network, Usb } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { t } from '../i18n';
+import { hostOs } from '../platform';
 import { Btn, Seg } from '../ui';
 import { remember, remembered, useOwnBridge } from './ConnectFrame';
 
@@ -12,7 +13,7 @@ type Protocol = { id: string; label: string; note: string };
 type LinkText = {
   title: string; intro: string;
   host: string; placeholder: string; netNote?: string; ownBridge: string; noBridge: string; // network
-  usb: string[]; noUsb: string; // USB: what to know, and what to do without the browser API
+  usb: string[]; noUsb: string; usbOs?: { windows?: string; linux?: string }; // USB: what to know, what to do without the browser API, per system
 };
 const DEFAULT_BRIDGE = 'localhost:8090';
 const field = 'w-full rounded-md border border-border bg-canvas px-2.5 py-1.5 font-mono text-sm text-fg outline-none focus:border-accent';
@@ -105,11 +106,13 @@ function HttpsNote() {
 }
 
 function UsbNotes({ ok, text }: { ok: boolean; text: LinkText }) {
+  const os = hostOs(), osNote = os === 'other' ? undefined : text.usbOs?.[os];
   return (
     <>
       <ul className="mt-4 space-y-2 text-sm">
         {text.usb.map((item) => <li key={item} className="flex gap-2"><span className="text-success">✓</span> <span>{item}</span></li>)}
       </ul>
+      {ok && osNote && <p className="mt-4 select-text text-xs text-amber">{osNote}</p>}
       {!ok && <p className="mt-4 text-xs text-amber">{text.noUsb}</p>}
     </>
   );
