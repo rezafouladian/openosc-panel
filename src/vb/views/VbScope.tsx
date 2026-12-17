@@ -11,7 +11,7 @@ import { Btn, CH_COLOR, Columns, ItemText, M, MenuItem, Panel, Refusal, Row, Seg
 import { cursorDrag, CURSOR_CLASS, hasT, SIDEWAYS, type CurLine } from '../../views/cursors';
 import { Fold } from '../../views/ScopeCapture';
 import * as vb from '../io';
-import { DIG_GROUPS, DIG_LINES, DIG_SRC, digLabel, DIVS_X, isDigSrc, logicPeriod, PATTERN_ANY, PATTERN_NEXT, SLOPES, TDIVS, THRESHOLD, VDIVS, WIDTH, type VbLevel } from '../model';
+import { DIG_GROUPS, DIG_LINES, DIG_SRC, digLabel, DIVS_X, EXT_SRC, isDigSrc, isLineSrc, logicPeriod, PATTERN_ANY, PATTERN_NEXT, SLOPES, TDIVS, THRESHOLD, VDIVS, WIDTH, type VbLevel } from '../model';
 import { patchVbChannel, useVb, type VbScope as Scope, type VbTrig } from '../store';
 import { NumField } from './NumField';
 import { saveVbPng } from './vbPng';
@@ -436,7 +436,7 @@ function TriggerFold({ open, onToggle }: FoldProps) {
     <Fold title={t('Trigger')} summary={trigText(trig)} {...{ open, onToggle }}>
       <div className="space-y-3">
         <Row label={t('Type')}>
-          <Seg size="xs" value={trig.type} onChange={(type) => set(type === 'glitch' && !isDigSrc(trig.src) ? { type, src: firstLine(scope) } : { type })} options={[
+          <Seg size="xs" value={trig.type} onChange={(type) => set(typeChange(scope, type))} options={[
             { id: 'edge', label: t('Edge') },
             { id: 'width', label: t('Pulse width'), title: t('A pulse longer or shorter than set') },
             { id: 'glitch', label: t('Glitch'), title: t('A pulse on a line shorter than one logic sample') },
@@ -453,17 +453,27 @@ function TriggerFold({ open, onToggle }: FoldProps) {
 // A line to trigger on: the first one on, else D0.
 const firstLine = (scope: Scope) => DIG_SRC + Math.max(0, scope.dig.on.indexOf(true));
 
-// Edge and pulse width: a channel or a line (lines that are off trigger too, live VB-8034), and a channel's level.
+// A new trigger type, and a source it takes: a glitch fires on a line only, the pulse width not on TRIG (−375905).
+function typeChange(scope: Scope, type: VbTrig['type']): Partial<VbTrig> {
+  if (type === 'glitch' && !isLineSrc(scope.trig.src)) return { type, src: firstLine(scope) };
+  if (type === 'width' && scope.trig.src === EXT_SRC) return { type, src: 0 };
+  return { type };
+}
+
+// Edge and pulse width: a channel or a line (lines that are off trigger too, live VB-8034), and a channel's level;
+// the edge also the front panel's TRIG input.
 function SourceControls({ scope, set }: { scope: Scope; set: SetTrig }) {
-  const trig = scope.trig, digital = isDigSrc(trig.src);
+  const trig = scope.trig, digital = isDigSrc(trig.src), line = isLineSrc(trig.src);
   const n = useVb((s) => s.info?.channels ?? 4);
   return (
     <>
       <Row label={t('Source')}>
-        <Seg size="xs" value={digital ? -1 : trig.src} onChange={(src) => set({ src: src < 0 ? firstLine(scope) : src })}
-          options={[...Array.from({ length: n }, (_, i) => ({ id: i, label: `CH${i + 1}` })), { id: -1, label: t('Digital'), title: t('A logic line') }]} />
+        <Seg size="xs" value={line ? -1 : trig.src} onChange={(src) => set({ src: src < 0 ? firstLine(scope) : src })}
+          options={[...Array.from({ length: n }, (_, i) => ({ id: i, label: `CH${i + 1}` })), { id: -1, label: t('Digital'), title: t('A logic line') },
+            { id: EXT_SRC, label: 'TRIG', title: trig.type === 'width' ? t('The pulse width trigger does not take the TRIG input') : t('The TRIG input on the front panel'), disabled: trig.type === 'width' }]} />
       </Row>
-      {digital && <LineRow scope={scope} set={set} />}
+      {line && <LineRow scope={scope} set={set} />}
+      {trig.src === EXT_SRC && <p className="text-xs text-muted">{t('The TRIG input is a logic input: no level to set, and it is not drawn.')}</p>}
       {trig.type === 'width' ? <WidthControls trig={trig} set={set} /> : (
         <Row label={t('Slope')}>
           <Seg size="xs" value={trig.slope} onChange={(slope) => set({ slope })} options={SLOPES.map((x) => ({ id: x, label: ARROW[x], title: t(x) }))} />

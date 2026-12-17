@@ -17,7 +17,7 @@ import { framed, framedCut, type MsgPipe } from '../src/vb/io/pipes.ts';
 import { Inbox } from '../src/inbox.ts';
 import { VbConn } from '../src/vb/io/conn.ts';
 import { logicAt, logicBit } from '../src/lanes.ts';
-import { DIG_SRC, productOf, dmmLsd, dmmReads, logicPeriod, MAX_POINTS, MAX_RATE, parseLines, PATTERN_ANY, patternOf, patternTerms, pickRate, readLogic, readTraces, refsFromCsv, scopeCsv, TARGET_POINTS, TDIVS, DIVS_X, trigSourceLabel, trigSourceName, trigSourceOf, widthLimits, nextVbZoom, screenWindow, deepWindow, deepRescale, nextTdiv, MATH_KEY } from '../src/vb/model.ts';
+import { DIG_SRC, EXT_SRC, MIN_PRETRIGGER, isDigSrc, isLineSrc, productOf, dmmLsd, dmmReads, logicPeriod, MAX_POINTS, MAX_RATE, parseLines, PATTERN_ANY, patternOf, patternTerms, pickRate, readLogic, readTraces, refsFromCsv, scopeCsv, TARGET_POINTS, TDIVS, DIVS_X, trigSourceLabel, trigSourceName, trigSourceOf, widthLimits, nextVbZoom, screenWindow, deepWindow, deepRescale, nextTdiv, MATH_KEY } from '../src/vb/model.ts';
 import { benchResults, benchText, clearHistory, clearTrend, discardDmm, pauseDmm, recFull, clearPersist, clearRef, connect, disconnect, freezeRef, historyOn, loadRefCsv, showHistory, stepHistory, resetScopeStats, resetZoom, runBench, scopeAuto, scopeData, scopeForce, setTab, trend, zoomScope } from '../src/vb/io/index.ts';
 import { patchPsOut, patchVbChannel, useVb, VB_INITIAL } from '../src/vb/store.ts';
 import { levelRange, vbDragPatch, vbHandles } from '../src/vb/views/vbHandles.ts';
@@ -247,7 +247,8 @@ const set = (p: Parameters<ReturnType<typeof useVb.getState>['set']>[0]) => vb()
   assert.equal(trigSourceOf('mso/2'), 1);
   assert.equal(trigSourceOf('mso/d5'), DIG_SRC + 5);
   assert.equal(trigSourceOf('mso/clk1'), DIG_SRC + 33);
-  assert.equal(trigSourceOf('trig'), null);
+  assert.equal(trigSourceOf('trig'), EXT_SRC, 'the TRIG input');
+  assert.deepEqual([trigSourceName(EXT_SRC), trigSourceLabel(EXT_SRC), isDigSrc(EXT_SRC), isLineSrc(EXT_SRC), isLineSrc(DIG_SRC + 33)], ['trig', 'TRIG', true, false, true]);
   assert.equal(trigSourceName(DIG_SRC + 32), 'mso/clk0');
   assert.equal(trigSourceLabel(DIG_SRC + 31), 'D31');
   assert.equal(trigSourceLabel(2), 'CH3');
@@ -1428,6 +1429,39 @@ async function checkBuses() {
     assert.equal(logicAt(lg, 3, 3 * lg.dt), 1, 'and high just after');
     assert.equal(vb().scope.trig.src, DIG_SRC + 3, 'the digital trigger reads back as itself');
     near(vb().scope.trig.level, trig0.level, 1e-9, 'the analog level kept for later');
+  }
+  // The TRIG input (the simulator's: the generator's output): a 0–3.3 V square triggers each edge at t = 0, CH2 (the
+  // same output) shows it, and the source reads back as TRIG.
+  {
+    const gen0 = vb().gen, chs = vb().scope.ch;
+    vb().patch('gen', { shape: 'Square', freq: 1e3, amp: 3.3, offset: 1.65, duty: 50, out: true });
+    vb().patch('scope', { ch: chs.map((c, i) => (i === 1 ? { ...c, on: true, vdiv: 1, offsetDiv: 0 } : c)), trig: { ...vb().scope.trig, src: EXT_SRC, slope: 'Rising' } });
+    await until(() => fake.trig.type === 2 && fake.dtrig.src === 'trig' && fake.gen.running && fake.ch[1].on, 'digital edge trigger on TRIG');
+    const at0 = async (slope: string) => {
+      const n = vb().frameSeq;
+      await until(() => vb().frameSeq > n + 2 && vb().stat === 'TRIG' && scopeData.traces.some((x) => x.ch === 1), `frames triggered by TRIG, ${slope}`, 4000);
+      const f = scopeData.traces.find((x) => x.ch === 1)!.frame, i0 = Math.round(-f.xorig / f.xinc);
+      return [f.volts[i0 - 3] > 1.65, f.volts[i0 + 3] > 1.65];
+    };
+    assert.deepEqual(await at0('rising'), [false, true], 'the generator low just before t = 0, high just after');
+    assert.equal(vb().scope.trig.src, EXT_SRC, 'reads back as TRIG');
+    vb().patch('scope', { trig: { ...vb().scope.trig, slope: 'Falling' } });
+    await until(() => fake.dtrig.slope === 1, 'falling');
+    assert.deepEqual(await at0('falling'), [true, false], 'and on the falling edge');
+    vb().patch('gen', gen0);
+    vb().patch('scope', { ch: chs, trig: { ...vb().scope.trig, src: DIG_SRC + 3, slope: 'Rising' } });
+    await until(() => fake.dtrig.src === 'mso/d3' && fake.gen.running === gen0.out && fake.ch[1].on === chs[1].on, 'back to D3, the generator as it was');
+  }
+  // A trigger position of 0 %: the record starts at the trigger, sent as one tick of pretrigger at once (0 is refused,
+  // and configure's clamp would only send the tick on a second call).
+  {
+    const pos0 = vb().scope.pos;
+    vb().set({ error: null });
+    vb().patch('scope', { pos: 0 });
+    await until(() => near0(fake.timing.pre, MIN_PRETRIGGER), 'a pretrigger of one tick');
+    assert.deepEqual([vb().scope.pos, vb().error], [0, null], 'read back as 0 %, no error');
+    vb().patch('scope', { pos: pos0 });
+    await until(() => fake.timing.pre > MIN_PRETRIGGER, 'the position back');
   }
   fake.dig.on[20] = true; // another program
   patchDig({ threshold: 1.4 });

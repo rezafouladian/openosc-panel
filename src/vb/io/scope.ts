@@ -10,7 +10,7 @@ import { clamp } from '../../format';
 import { chMath, type Frame } from '../../frame';
 import { addTraces, clearPersistence, newPersistence } from '../../persist';
 import { addMeas, measure, phaseDelay, type Meas, type MeasStat } from '../../meas';
-import { BW_LIMIT, CHANNEL_NAMES, DIVS_X, MATH_KEY, deepRescale, deepWindow, nextTdiv, nextVbZoom, refsFromCsv, pickRate, PROBES, rangeFor, readLogic, readTraces, scopeCsv, screenWindow, TARGET_POINTS, TDIVS, VDIVS, type ScopeRead, type VbLogic, type VbRefs, type VbTrace, type VbZoomAct } from '../model';
+import { BW_LIMIT, CHANNEL_NAMES, DIVS_X, MATH_KEY, MIN_PRETRIGGER, deepRescale, deepWindow, nextTdiv, nextVbZoom, refsFromCsv, pickRate, PROBES, rangeFor, readLogic, readTraces, scopeCsv, screenWindow, TARGET_POINTS, TDIVS, VDIVS, type ScopeRead, type VbLogic, type VbRefs, type VbTrace, type VbZoomAct } from '../model';
 import { withParallel, type VbDecoded } from '../bus';
 import { deepRate, mainRead, readThumb, THUMB_POINTS, zoomScopeArgs, type VbThumb } from '../deep';
 import { completed, zoomReadScope } from './deep';
@@ -324,7 +324,9 @@ const recordOf = (s: VbScope) => (deepOn(s) ? deepWindow(s) : screenWindow(s));
 function timingArgs(s: VbScope, via: 'net' | 'usb') {
   const acq = recordOf(s).span, on = Math.max(1, s.ch.filter((c) => c.on).length);
   const rate = deepOn(s) ? deepRate(acq) : pickRate(acq, TARGET_POINTS[via] / Math.sqrt(on));
-  return { InstrumentHandle: handles.scope, SampleRate: rate, AcquisitionTime: acq, PretriggerTime: -recordOf(s).t0 };
+  // At a trigger position of 0 % the record starts at the trigger: one tick before it, the least the device takes (0 is
+  // refused, then configure's clamp sends the tick: one call instead of two).
+  return { InstrumentHandle: handles.scope, SampleRate: rate, AcquisitionTime: acq, PretriggerTime: Math.max(-recordOf(s).t0, MIN_PRETRIGGER) };
 }
 
 export async function flushScope(a: VbScope, b: VbScope) {

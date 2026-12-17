@@ -81,6 +81,8 @@ const CODES_PER_RANGE = 120;
 export const voltsPerCode = (range: number | undefined, probe: number | undefined) => (rangeVolts(range ?? 4) * (probe ?? 1)) / CODES_PER_RANGE;
 const TICKS_PER_SECOND = 3e9; // trigger ticks
 export const MAX_RATE = 1.5e9;
+// ConfigureTiming's least pretrigger: one trigger tick (live: 0 and below −375902, its range from 6.67e-10 s).
+export const MIN_PRETRIGGER = 1 / MAX_RATE;
 const MAX_DIVISOR = 98304; // the slowest clock, ≈ 15.26 kS/s (ConfigureTiming refuses lower)
 export const MAX_POINTS = 1_048_575; // per channel
 // The record the panel asks for: enough points for a wide screen, few enough to read many times a second. Over a
@@ -149,14 +151,20 @@ export const DIG_GROUPS = [[0, 8], [8, 16], [16, 24], [24, 32], [32, 34]] as con
 // The comparator threshold for every mso/ line (the device refuses outside); presets in lanes.ts.
 export const THRESHOLD = { min: -0.8, max: 3.3 } as const;
 
-// The trigger source: an analog channel (0–3), or a digital line k as DIG_SRC + k.
+// The trigger source: an analog channel (0–3), a digital line k as DIG_SRC + k, or the front panel's TRIG input
+// (EXT_SRC). TRIG is digital (the digital edge trigger, no level: `trig`, live VB-8034; `mso/trig` −375905) but no
+// line: it can't be captured (not in QueryEnabledChannelMask), and the pulse width trigger refuses it (−375905).
 export const DIG_SRC = 4;
+export const EXT_SRC = DIG_SRC + DIG_LINES;
+const EXT_NAME = 'trig';
 export const isDigSrc = (src: number) => src >= DIG_SRC;
-export const trigSourceName = (src: number) => (isDigSrc(src) ? digName(src - DIG_SRC) : CHANNEL_NAMES[src]);
-export const trigSourceLabel = (src: number) => (isDigSrc(src) ? digLabel(src - DIG_SRC) : `CH${src + 1}`);
+export const isLineSrc = (src: number) => src >= DIG_SRC && src < EXT_SRC;
+export const trigSourceName = (src: number) => (src === EXT_SRC ? EXT_NAME : isDigSrc(src) ? digName(src - DIG_SRC) : CHANNEL_NAMES[src]);
+export const trigSourceLabel = (src: number) => (src === EXT_SRC ? 'TRIG' : isDigSrc(src) ? digLabel(src - DIG_SRC) : `CH${src + 1}`);
 export function trigSourceOf(name: string): number | null {
   const a = CHANNEL_NAMES.indexOf(name);
   if (a >= 0) return a;
+  if (name.trim() === EXT_NAME) return EXT_SRC;
   const m = /^mso\/(d|clk)(\d+)$/.exec(name);
   return m ? DIG_SRC + Number(m[2]) + (m[1] === 'clk' ? 32 : 0) : null;
 }

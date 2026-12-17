@@ -4,7 +4,7 @@
 // errors that name their limits, Read's 8-bit codes, outputs readable only while enabled (−375945).
 // Signals: CH1 the probe-compensation square (1 kHz, 0–5 V), CH2 the generator's output, CH3 a 50 kHz 1 Vpp sine,
 // CH4 the generator through an RC low-pass (DUT_FC, for the Bode sweep: its sine exactly, other shapes as a sine); logic lines D0–D7 the bits of a 100 kHz counter (D0 50 kHz … D7 ≈ 390 Hz), CLK0 a 200 kHz clock, the
-// others low; the DMM's DC volts measure the +25 V supply output.
+// others low; the TRIG input the generator's output; the DMM's DC volts measure the +25 V supply output.
 // Standalone: node --import ./scripts/ts-resolve.mjs scripts/vb-fake.mts   (listens on 127.0.0.1:9090)
 import { createServer, type Socket } from 'node:net';
 import { pathToFileURL } from 'node:url';
@@ -17,6 +17,9 @@ import { listening } from './fake-net.mts';
 import { BusError, busLine, busPeriod, FakeBuses, type Rec } from './vb-fake-bus.mts';
 
 const RANGES = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 0.02];
+// The TRIG input: wired to the generator's output (as on the bench, 2026-12-16), a logic input at this threshold
+// (assumed: an LVTTL input's 1.4 V; not measured).
+const TRIG_IN_THRESHOLD = 1.4;
 // CH4's circuit: a first-order RC low-pass at 10 kHz (−3 dB and −45° there).
 export const DUT_FC = 10e3;
 // The device FFT's windows as cosine sums (w = Σ (−1)^k a_k cos(2πkj / (n − 1))).
@@ -227,7 +230,7 @@ export class FakeVb {
     this.notAcquiring();
     if (a.TriggerInstance !== 0) throw new LciError(-375902, '{}');
     const src = a.TriggerSourceIsSet ? String(a.TriggerSource) : this.dtrig.src;
-    this.digLines(src);
+    if (src !== 'trig') this.digLines(src); // the TRIG input too (as live; `mso/trig` −375905)
     this.dtrig = { src, slope: a.TriggerSlopeIsSet ? (a.TriggerSlope as number) : this.dtrig.slope };
     this.trig.type = 2;
   }
@@ -488,6 +491,7 @@ export class FakeVb {
       const period = Math.max(1e-6, ...lines.filter((k, i) => want[i] !== 'X' && (k < 8 || k === 32)).map((k) => FakeVb.linePeriod(k)));
       return { hold: (t) => lines.every((k, i) => want[i] === 'X' || String(this.logic(k, t)) === want[i]), period };
     }
+    if (type === 2 && this.dtrig.src === 'trig') return { hold: (t) => this.signal(1, t) >= TRIG_IN_THRESHOLD, period: this.chPeriod(1) };
     if (type === 2 || type === 4 || type === 6) {
       const src = [, , this.dtrig.src, , this.glitch, , this.dwidth.src][type]!, k = this.digLines(src)[0], pos = type !== 6 || this.dwidth.pol === 0;
       return { hold: (t) => line(k)(t) === pos, period: FakeVb.linePeriod(k) };

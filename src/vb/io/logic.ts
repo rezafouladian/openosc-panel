@@ -2,7 +2,7 @@
 // edge or a pulse width on a channel or a line, a glitch on a line, or a pattern over the lines), and the bus decoders. The lines come in the same acquisition
 // as the analog channels (io/scope.ts reads both); this module only configures them and reads them back.
 import { BUS_SLOTS, BUS_TYPE, busArgs, busName, busOf, decodedOf, sameOnDevice, withPanelSide, withParallel, zoomWindow, type I2cQuery, type ParQuery, type SpiQuery, type VbBuses, type VbDecoded, type ZoomRead } from '../bus';
-import { CMPS, DIG_LINES, DIG_MASK_QUERY, digName, isDigSrc, patternOf, POLARITIES, SLOPES, trigSourceName, trigSourceOf, widthLimits, type VbLogic, type VbView } from '../model';
+import { CMPS, DIG_LINES, EXT_SRC, DIG_MASK_QUERY, digName, isDigSrc, isLineSrc, patternOf, POLARITIES, SLOPES, trigSourceName, trigSourceOf, widthLimits, type VbLogic, type VbView } from '../model';
 import { VbError } from '../thrift';
 import { zoomLogic, type ZoomLogicRead } from '../deep';
 import { ENUMS, type Method } from '../schema';
@@ -40,7 +40,7 @@ const READERS: Partial<Record<number, (prev: Trig) => Promise<Trig | null>>> = {
   [TYPE.DigitalPulseWidth]: async (prev) => widthOf(prev, await query<Width>('LCI_MSO_QueryDigitalPulseWidthTrigger')),
   [TYPE.DigitalGlitch]: async (prev) => {
     const src = trigSourceOf(await query<string>('LCI_MSO_QueryDigitalGlitchTrigger'));
-    return src === null || !isDigSrc(src) ? null : { ...prev, type: 'glitch', src };
+    return src === null || !isLineSrc(src) ? null : { ...prev, type: 'glitch', src };
   },
   [TYPE.DigitalPattern]: async (prev) => {
     const t = await query<{ TriggerSource: string; TriggerPattern: string }>('LCI_MSO_QueryDigitalPatternTrigger');
@@ -51,7 +51,7 @@ const READERS: Partial<Record<number, (prev: Trig) => Promise<Trig | null>>> = {
 
 function widthOf(prev: Trig, t: Width): Trig | null {
   const src = trigSourceOf(t.TriggerSource);
-  if (src === null) return null;
+  if (src === null || src === EXT_SRC) return null;
   return { ...prev, type: 'width', src, level: t.TriggerLevel ?? prev.level, pol: POLARITIES[t.TriggerPolarity] ?? 'Positive',
     cmp: CMPS[t.ComparisonMode] ?? 'GreaterThanUpperLimit', lo: t.LowerLimit, hi: t.UpperLimit };
 }
