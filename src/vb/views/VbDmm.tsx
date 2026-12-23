@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { fmtCharge, fmtStable } from '../../format';
 import { t } from '../../i18n';
 import { SavedOffer, MeterRecording } from '../../views/SavedRec';
-import { MeterEmptyNote, FunctionButtons, manualYOf, MeterBadges, MeterBigValue, MeterMeta, MeterStats, MeterTrendViews, readingRate, type YRange } from '../../views/dmmTrend';
+import { MeterEmptyNote, FunctionButtons, manualYOf, MeterBadges, MeterBigValue, MeterMeta, MeterStats, MeterTrendViews, readingRate, type YRange } from '../../views/meterTrend';
 import { Btn, Panel, Row, Seg, SIDE, SPLIT, Stat, Toggle } from '../../ui';
 import * as vb from '../io';
 import { CONT_OHMS, DMM_FUNCS, dmmLsd, dmmReads, dmmSpec, type VbDmmFunc } from '../model';
@@ -74,7 +74,7 @@ function rangeText(dmm: ReturnType<typeof useVb.getState>['dmm']) {
 // ---------------------------------------------------------------- trend
 
 // Line: the readings over time; Histogram: their distribution (one bar per display count, model.ts dmmLsd), as the
-// ZOYI's (views/dmmTrend.tsx).
+// ZOYI's (views/meterTrend.tsx).
 function Trend() {
   const count = useVb((s) => s.dmmCount), func = useVb((s) => s.dmm.func), center = useVb((s) => s.reading?.v ?? 0);
   const lsd = useVb((s) => vb.trend.stats.lsd || dmmLsd(s.dmm.func, 0, s.dmm.auto ? null : s.dmm.range));

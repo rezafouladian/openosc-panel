@@ -9,7 +9,7 @@ import { heldIdx, histogram, stdDev, windowExtent } from '../stats';
 import * as io from '../io';
 import { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
 import { axis, legendIn, legendValue, Plot } from '../Plot';
-import { ChartNote, gapTicks, histData, histNote, histOpts, ManualY, RangeNotes, TrendPanel, yAuto, YInput, type TrendKind } from './dmmTrend';
+import { ChartNote, gapTicks, histData, histNote, histOpts, ManualY, RangeNotes, TrendPanel, yAuto, YInput, type TrendKind } from './meterTrend';
 import { SavedOffer, SaveStatus } from './SavedRec';
 import { decimate, REC_MAX, type Trace } from '../recording';
 import { useDev, type Cond, type State } from '../store';

@@ -5,7 +5,7 @@ import { MeterRecording, SavedOffer } from '../../views/SavedRec';
 import { fmtCharge, fmtStable, parseR } from '../../format';
 import { t } from '../../i18n';
 import { Btn, Panel, Refusal, Row, Seg, SIDE, SiField, SPLIT, Stat, Toggle } from '../../ui';
-import { MeterEmptyNote, FunctionButtons, manualYOf, MeterBadges, MeterBigValue, MeterMeta, MeterStats, MeterTrendViews, readingRate, type YRange } from '../../views/dmmTrend';
+import { MeterEmptyNote, FunctionButtons, manualYOf, MeterBadges, MeterBigValue, MeterMeta, MeterStats, MeterTrendViews, readingRate, type YRange } from '../../views/meterTrend';
 import * as sdm from '../io';
 import { CONT_OHMS, rangeUnit, readingUnit, voltageInput, sdmSpec, SDM_FUNCS, SDM_NPLCS, type SdmFunc } from '../model';
 import { useSdm } from '../store';

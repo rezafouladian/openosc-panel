@@ -11,7 +11,7 @@ import { N_, t } from '../../i18n';
 import { axis, legendIn, legendValue, Plot } from '../../Plot';
 import { decimate } from '../../recording';
 import { heldIdx, spanAtLeast, windowExtent } from '../../stats';
-import { METER_STEPS, MeterDistribution, MeterStats, MeterTrend, MeterBigValue } from '../../views/dmmTrend';
+import { METER_STEPS, MeterDistribution, MeterStats, MeterTrend, MeterBigValue } from '../../views/meterTrend';
 import { useDev } from '../../store';
 import { colors } from '../../theme';
 import { Btn, CH_COLOR, Panel, Seg, SIDE, SPLIT, Stat, Toggle, useNow } from '../../ui';
