@@ -226,7 +226,7 @@ export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChang
 
 // Steps through a fixed list — the firmware accepts only listed values (V/div, timebase, probe).
 export function Stepper({ label, value, display, count, onChange, color }: {
-  label: string; value: number; display: string; count: number; onChange: (i: number) => void; color?: string;
+  label: string; value: number; display: ReactNode; count: number; onChange: (i: number) => void; color?: string;
 }) {
   return (
     <div className="flex items-center justify-between gap-2 text-xs">

@@ -2,7 +2,7 @@
 // Measured on a VB-8034, firmware 18.0.0f0.
 import type { Frame } from '../frame';
 import { lanesCsv, type Logic } from '../lanes';
-import { N_, t } from '../i18n';
+import { N_ } from '../i18n';
 import { clamp, step125 } from '../format';
 
 export type VbModel = 'VB-8012' | 'VB-8034' | 'VB-8054' | 'ADP5250' | 'ADP5470' | 'ADP5490';
@@ -307,30 +307,7 @@ export const MATH_KEY = 4;
 // CSV too (scopeCsv: time (s), CHn (V) columns, line columns skipped). Times stay trigger-relative, as captured.
 export type VbRefs = readonly (Frame | null)[]; // [channel]
 
-const CH_COL = /^CH([1-4]) \(V\)$/;
-export function refsFromCsv(text: string): { refs: Map<number, Frame> } | { error: string } {
-  const lines = text.split(/\r?\n/).filter(Boolean), head = lines[0]?.split(',') ?? [], n = lines.length - 1;
-  const cols = head.flatMap((h, i) => { const m = CH_COL.exec(h); return m ? [{ i, ch: Number(m[1]) - 1 }] : []; });
-  if (head[0] !== 'time (s)' || !cols.length) return { error: t('not a VirtualBench scope CSV from this panel (time (s), CH1 (V)…)') };
-  if (n < 2) return { error: t('the file has fewer than two rows') };
-  const times = new Float64Array(n), volts = cols.map(() => new Float32Array(n));
-  for (let r = 0; r < n; r++) {
-    const bad = readRow(lines[r + 1].split(','), [0, ...cols.map((c) => c.i)], (k, v) => { if (k) volts[k - 1][r] = v; else times[r] = v; });
-    if (bad !== null) return { error: t('row {row}: {problem}', { row: r + 2, problem: t('"{value}" is not a number', { value: bad }) }) };
-  }
-  const xinc = (times[n - 1] - times[0]) / (n - 1);
-  return { refs: new Map(cols.map((c, k) => [c.ch, { ch: 0, seq: 0, xorig: times[0], xinc, volts: volts[k] } satisfies Frame])) };
-}
-
-// The cells at `at` as numbers into `put` (the k-th asked); the first that isn't one, else null.
-function readRow(cells: string[], at: number[], put: (k: number, v: number) => void): string | null {
-  for (const [k, i] of at.entries()) {
-    const v = Number(cells[i]);
-    if (!cells[i] || !Number.isFinite(v)) return cells[i] ?? '';
-    put(k, v);
-  }
-  return null;
-}
+export { refsFromCsv } from '../lanes';
 
 // ---------------------------------------------------------------- Bode (io/bode.ts)
 // The generator's sine ceiling: the datasheet's 20 MHz (VbGen.tsx MAX_HZ; the simulator's too).

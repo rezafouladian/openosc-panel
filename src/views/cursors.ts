@@ -1,12 +1,13 @@
 // The plot's A/B cursors, shared by the ZOYI scope (Scope.tsx), the VirtualBench's (vb/views/VbScope.tsx) and the
 // Tektronix's (tek/views/TekScope.tsx): the mode choice, the canvas's pointer classes, a drag of the nearest line. Pure
 // (no theme: the checks import it); their drawing is drawCursors in scopeCanvas.ts.
+import { useRef } from 'react';
 import { clamp } from '../format';
 import { N_ } from '../i18n';
 import type { CursorMode } from '../store';
 
 // Cursor lines: time a/b and level ya/yb, normalized to the plot (0 = left / top).
-export type CurLine = 'a' | 'b' | 'ya' | 'yb';
+type CurLine = 'a' | 'b' | 'ya' | 'yb';
 export type Cur = Record<CurLine, number> & { drag: CurLine | null };
 export const hasT = (m: CursorMode) => m === 'T' || m === 'TV';
 export const hasV = (m: CursorMode) => m === 'V' || m === 'TV';
@@ -36,4 +37,18 @@ export function cursorDrag(e: React.PointerEvent<HTMLElement>, c: Cur, mode: Cur
   if (!c.drag) return false;
   c[c.drag] = clamp(c.drag.startsWith('y') ? y : x, 0, 1);
   return true;
+}
+
+// A drag on the plot moves the nearest cursor line (the markers' grab areas over it keep theirs), as on the other scopes.
+export function useCursorPointer(mode: CursorMode, get: () => { cur: Omit<Cur, 'drag'>; set: (p: { cur: Omit<Cur, 'drag'> }) => void }) {
+  const drag = useRef<CurLine | null>(null);
+  const on = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (mode === 'OFF') return;
+    const c = { ...get().cur, drag: drag.current };
+    const moved = cursorDrag(e, c, mode);
+    drag.current = c.drag;
+    if (moved) get().set({ cur: { a: c.a, b: c.b, ya: c.ya, yb: c.yb } });
+  };
+  // The browser took the gesture for a scroll: no pointerup follows.
+  return { onPointerDown: on, onPointerMove: on, onPointerUp: on, onPointerCancel: () => { drag.current = null; } };
 }

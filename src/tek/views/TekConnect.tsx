@@ -4,7 +4,7 @@ import { t } from '../../i18n';
 import { UDEV_INSTALL } from '../../platform';
 import { LinkCard } from '../../views/LinkCard';
 import { connect } from '../io';
-import { webUsb } from '../io/usbtmc';
+import { webUsb } from '../../io/usbtmc';
 import { useTek } from '../store';
 
 export function TekConnect() {

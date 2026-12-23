@@ -1,0 +1,184 @@
+// The Siglent SDM3055 multimeter: readout, trend, statistics; function, range, NPLC and NULL on the side, laid out as
+// the VirtualBench's and ZOYI's multimeter views (views/Dmm.tsx, vb/views/VbDmm.tsx).
+import { useEffect, useState } from 'react';
+import { MeterRecording, SavedOffer } from '../../views/SavedRec';
+import { fmtCharge, fmtStable, parseR } from '../../format';
+import { t } from '../../i18n';
+import { Btn, Panel, Refusal, Row, Seg, SIDE, SiField, SPLIT, Stat, Toggle } from '../../ui';
+import { MeterEmptyNote, FunctionButtons, manualYOf, MeterBadges, MeterBigValue, MeterMeta, MeterStats, MeterTrendViews, readingRate, type YRange } from '../../views/dmmTrend';
+import * as sdm from '../io';
+import { CONT_OHMS, rangeUnit, readingUnit, voltageInput, sdmSpec, SDM_FUNCS, SDM_NPLCS, type SdmFunc } from '../model';
+import { useSdm } from '../store';
+
+const DIGITS = 6; // 5½ digits
+const si = (v: number, unit: string, digits = DIGITS) => fmtStable(v, unit, digits).text;
+
+export function SdmDmm() {
+  return (
+    <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_320px]`}>
+      <div className="min-w-0 space-y-4">
+        <Readout />
+        <SavedNotice />
+        <Trend />
+        <Statistics />
+      </div>
+      <aside className={`space-y-4 ${SIDE}`}>
+        <FunctionPanel />
+        <RangePanel />
+        <RecordingPanel />
+      </aside>
+    </div>
+  );
+}
+
+function Readout() {
+  const setup = useSdm((s) => s.setup);
+  const reading = useSdm((s) => s.reading);
+  const paused = useSdm((s) => s.paused);
+  const count = useSdm((s) => s.count);
+  const spec = sdmSpec(setup.func);
+  const perSecond = readingRate(sdm.trend.rec); // `count` re-renders this per reading
+  const live = reading !== null && reading.v !== null && !paused;
+  return (
+    <Panel title={t(spec.label)} right={<MeterBadges auto={setup.auto && spec.ranges.length > 0} rel={setup.null} paused={paused} live={live} />}>
+      <MeterBigValue value={reading?.v ?? null} over={reading?.over ?? false} unit={readingUnit(setup)} live={live} />
+      {reading === null && !paused && <Settling />}
+      {setup.func === 'CONT' && live && reading.v! < setup.cont && <p className="mb-2 text-center text-sm font-semibold text-success">{t('Continuity: below {ohms} Ω', { ohms: setup.cont })}</p>}
+      <div className="flex flex-wrap justify-around gap-x-4 gap-y-1 border-t border-border pt-3 text-xs">
+        {spec.ranges.length > 0 && <MeterMeta label={voltageInput(setup.func) ? t('Input range') : t('Range')} value={rangeText(setup.func, setup.auto, setup.range)} />}
+        {setup.func === 'VDC' && <MeterMeta label={t('Input')} value={setup.hiZ && setup.range <= 2 ? '10 GΩ' : '10 MΩ'} />}
+        {spec.nplc && <MeterMeta label="NPLC" value={String(setup.nplc)} />}
+        <MeterMeta label={t('Rate')} value={perSecond ? `${perSecond.toFixed(1)}/s` : '—'} />
+        <MeterMeta label={t('Samples')} value={count.toLocaleString('en')} />
+      </div>
+    </Panel>
+  );
+}
+
+// No reading yet after a change: shown once the wait is noticeable (as the VirtualBench meter's), so a quick DC change
+// does not flash it.
+function Settling() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const id = setTimeout(() => setSlow(true), 700); return () => clearTimeout(id); }, []);
+  return slow && <p className="mb-2 text-center text-xs text-muted">{t('The meter is settling: the first reading after a change can take a few seconds.')}</p>;
+}
+
+function rangeText(func: SdmFunc, auto: boolean, range: number) {
+  const r = si(range, rangeUnit(func), 3);
+  return auto ? t('Auto · {range}', { range: r }) : r;
+}
+
+// ---------------------------------------------------------------- trend
+function Trend() {
+  const { setup, count, reading, paused, savedOffer } = useSdm(), func = setup.func, center = reading?.v ?? 0;
+  const lsd = useSdm(() => sdm.trend.stats.lsd || 1);
+  const manual = manualYOf(useSdm((s) => s.trendY), func);
+  const setManual = (r: YRange | null) => useSdm.getState().set({ trendY: r && { func, ...r } });
+  return <MeterTrendViews rec={sdm.trend.rec} count={count} unit={readingUnit(setup)} center={center} stats={sdm.trend.stats} lsd={lsd}
+    manual={manual} setManual={setManual} check={(x) => unreadable(x, func)}
+    empty={(shown) => <MeterEmptyNote shown={shown} offered={!!savedOffer} paused={paused} over={!!reading?.over} full={sdm.recFull()} />} />;
+}
+
+// Null when the meter reads `x` in `func`, else why not.
+function unreadable(x: number, func: SdmFunc) {
+  const spec = sdmSpec(func);
+  // Frequency and period's range list is their voltage input (FREQ:VOLT:RANG), not what they read: any Y range goes.
+  if (voltageInput(func)) return null;
+  const top = spec.ranges.length ? spec.ranges[spec.ranges.length - 1] : Infinity;
+  if (x >= -top && x <= top) return null;
+  return t('{func} reads {lo} … {hi}', { func: t(spec.label), lo: si(-top, spec.unit, 4), hi: Number.isFinite(top) ? si(top, spec.unit, 4) : '∞' });
+}
+
+function Statistics() {
+  useSdm((s) => s.count); // re-render per reading
+  const setup = useSdm((s) => s.setup);
+  const charge = setup.func === 'ADC' && !setup.null && <Stat label={t('Charge')} value={fmtCharge(sdm.trend.rec.coulombs / 3600)} />;
+  return <MeterStats stats={sdm.trend.stats} fmt={(x) => si(x, readingUnit(setup))} extra={charge} />;
+}
+
+// ---------------------------------------------------------------- controls
+function FunctionPanel() {
+  const func = useSdm((s) => s.setup.func);
+  return (
+    <Panel title={t('Function')}>
+      <FunctionButtons funcs={SDM_FUNCS} current={func} pick={sdm.setFunc} />
+    </Panel>
+  );
+}
+
+function RangePanel() {
+  const setup = useSdm((s) => s.setup);
+  const patch = useSdm((s) => s.patch);
+  const spec = sdmSpec(setup.func);
+  if (setup.func === 'CONT') return <ContinuityPanel />;
+  if (setup.func === 'DIOD') return null;
+  const title = voltageInput(setup.func) ? t('Input range') : spec.nplc ? t('Range & speed') : setup.func === 'TEMP' ? t('Temperature') : t('Range');
+  return (
+    <Panel title={title}>
+      <div className="space-y-3">
+        {spec.ranges.length > 0 && <>
+          <Toggle label={t('Auto range')} on={setup.auto} onChange={(auto) => patch({ auto })} />
+          <div className="flex flex-wrap gap-1.5">
+            {spec.ranges.map((r) => (
+              <Btn key={r} active={!setup.auto && setup.range === r} onClick={() => patch({ auto: false, range: r })} className="font-mono">{si(r, rangeUnit(setup.func), 3)}</Btn>
+            ))}
+          </div>
+        </>}
+        {spec.nplc && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-muted">NPLC</span>
+            <Seg size="xs" value={setup.nplc} options={SDM_NPLCS.map((n) => ({ id: n, label: String(n) }))} onChange={(nplc) => patch({ nplc })} />
+          </div>
+        )}
+        {setup.func === 'VDC' && (
+          <Row label={t('Input resistance')}>
+            <Seg size="xs" value={setup.hiZ && setup.range <= 2 ? 'hi' : 'lo'} onChange={(v) => patch({ hiZ: v === 'hi' })}
+              options={[{ id: 'lo', label: '10 MΩ' }, { id: 'hi', label: '10 GΩ', disabled: setup.range > 2, title: t('Available on the 200 mV and 2 V ranges') }]} />
+          </Row>
+        )}
+        {setup.func === 'TEMP' && <Row label={t('Unit')}>
+          <Seg size="xs" value={setup.temp} options={[{ id: 'C', label: '°C' }, { id: 'F', label: '°F' }, { id: 'K', label: 'K' }]} onChange={(temp) => patch({ temp })} />
+        </Row>}
+        <Toggle label={t('NULL (relative)')} on={setup.null} onChange={(nul) => patch({ null: nul })} />
+      </div>
+    </Panel>
+  );
+}
+
+// The continuity threshold (the meter beeps at or below it), typed in ohms.
+function ContinuityPanel() {
+  const cont = useSdm((s) => s.setup.cont);
+  const patch = useSdm((s) => s.patch);
+  const [note, setNote] = useState<string | null>(null);
+  const commit = (text: string) => {
+    const v = parseR(text, CONT_OHMS.min, CONT_OHMS.max);
+    setNote(typeof v === 'string' ? v : null);
+    if (typeof v === 'number') patch({ cont: v });
+  };
+  return (
+    <Panel title={t('Continuity')}>
+      <div className="space-y-2">
+        <Row label={t('Threshold')}>
+          <SiField className="w-28 rounded-md border border-border bg-canvas px-2 py-1 text-right font-mono text-xs text-fg outline-none focus:border-accent"
+            label={t('Continuity threshold')} value={cont} fmt={(v) => si(v, 'Ω', 4)} onCommit={commit} />
+        </Row>
+        <Refusal text={note} />
+      </div>
+    </Panel>
+  );
+}
+
+function SavedNotice() {
+  const offer = useSdm((s) => s.savedOffer);
+  if (!offer) return null;
+  const name = offer.known ? t(sdmSpec(offer.setup.func).label) : '';
+  return <SavedOffer offer={offer} name={name} hint={t('Restore switches the meter to {name} and carries on recording.', { name })}
+    restore={() => sdm.restore()} discard={sdm.discard} />;
+}
+
+function RecordingPanel() {
+  const { paused, savedOffer, saveState, restored } = useSdm();
+  return <MeterRecording paused={paused} count={sdm.trend.rec.valid} full={sdm.recFull()} offered={!!savedOffer}
+    note={t('This browser saves up to 1.8 million readings per meter. Changing the function, temperature unit or NULL setting starts a new recording. Export CSV first to keep the current one.')}
+    saveState={saveState} restored={restored} pause={sdm.togglePause} clear={sdm.clearTrend} csv={sdm.exportCsv} />;
+}

@@ -1,5 +1,6 @@
 // Logic lines as the scopes' lanes show them (VirtualBench, Tektronix): a capture's lines as entries, each holding from
 // its stamp to the next one's; the threshold presets; the CSV of channels and lines. Pure.
+import { t } from './i18n';
 import type { Frame } from './frame';
 
 // lines: the line numbers captured (bit k of an entry's word is line k: lo for 0–31, hi for 32 and up); stamps: each
@@ -67,3 +68,52 @@ function analogRows(tr: { frame: Frame }[], lg: Logic | null) {
 
 const logicRows = (lg: Logic) => Array.from({ length: lg.stamps.length - 1 }, (_, j) =>
   `${(lg.t0 + lg.stamps[j] * lg.dt).toExponential(9)},${lg.lines.map((k) => logicBit(lg, k, j)).join(',')}\n`);
+
+const CH_COL = /^CH([1-4]) \(V\)$/;
+export function refsFromCsv(text: string): { refs: Map<number, Frame> } | { error: string } {
+  const lines = text.split(/\r?\n/).filter(Boolean), head = lines[0]?.split(',') ?? [], n = lines.length - 1;
+  const cols = head.flatMap((h, i) => { const m = CH_COL.exec(h); return m ? [{ i, ch: Number(m[1]) - 1 }] : []; });
+  if (head[0] !== 'time (s)' || !cols.length) return { error: t('not a scope CSV from this panel (time (s), CH1 (V)…)') };
+  if (n < 2) return { error: t('the file has fewer than two rows') };
+  const times = new Float64Array(n), volts = cols.map(() => new Float32Array(n));
+  for (let r = 0; r < n; r++) {
+    const bad = readRow(lines[r + 1].split(','), [0, ...cols.map((c) => c.i)], (k, v) => { if (k) volts[k - 1][r] = v; else times[r] = v; });
+    if (bad !== null) return { error: t('row {row}: {problem}', { row: r + 2, problem: t('"{value}" is not a number', { value: bad }) }) };
+  }
+  const xinc = (times[n - 1] - times[0]) / (n - 1);
+  if (!(xinc > 0)) return { error: t('Sample times must increase') };
+  return { refs: new Map(cols.map((c, k) => [c.ch, { ch: 0, seq: 0, xorig: times[0], xinc, volts: volts[k] } satisfies Frame])) };
+}
+
+// The cells at `at` as numbers into `put` (the k-th asked); the first that isn't one, else null.
+function readRow(cells: string[], at: number[], put: (k: number, v: number) => void): string | null {
+  for (const [k, i] of at.entries()) {
+    const v = Number(cells[i]);
+    if (!cells[i] || !Number.isFinite(v)) return cells[i] ?? '';
+    put(k, v);
+  }
+  return null;
+}
+
+// References use the same time and voltage columns as lanesCsv. Changes redraw even a stopped scope.
+export function channelRefs(scopeData: { refs: readonly (Frame | null)[]; traces: { ch: number; frame: Frame }[] }, changed: () => void) {
+  const withRefs = (p: Map<number, Frame | null>) => {
+    scopeData.refs = scopeData.refs.map((r, ch) => (p.has(ch) ? p.get(ch)! : r));
+    changed();
+  };
+  // False when the channel has no trace captured.
+  function freezeRef(ch: number) {
+    const f = scopeData.traces.find((tr) => tr.ch === ch)?.frame;
+    if (f) withRefs(new Map([[ch, { ...f, volts: f.volts.slice() }]]));
+    return !!f;
+  }
+  const clearRef = (ch: number) => withRefs(new Map([[ch, null]]));
+  // The channels loaded, or what is wrong with the file.
+  function loadRefCsv(text: string): { chans: number[] } | { error: string } {
+    const r = refsFromCsv(text);
+    if ('error' in r) return r;
+    withRefs(r.refs);
+    return { chans: [...r.refs.keys()] };
+  }
+  return { freezeRef, clearRef, loadRefCsv };
+}

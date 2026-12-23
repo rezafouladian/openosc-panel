@@ -8,7 +8,7 @@ import type { Meas } from '../../meas';
 import { t } from '../../i18n';
 import { useDev, type CursorMode } from '../../store';
 import { Btn, CH_COLOR, Columns, ItemText, M, MenuItem, Panel, Refusal, Row, Seg, Select, SIDE, SPLIT, Slider, Stepper, useChangedDraw } from '../../ui';
-import { cursorDrag, CURSOR_CLASS, hasT, SIDEWAYS, type CurLine } from '../../views/cursors';
+import { useCursorPointer, CURSOR_CLASS, hasT, SIDEWAYS } from '../../views/cursors';
 import { Fold } from '../../views/ScopeCapture';
 import * as vb from '../io';
 import { DIG_GROUPS, DIG_LINES, DIG_SRC, digLabel, DIVS_X, EXT_SRC, isDigSrc, isLineSrc, logicPeriod, PATTERN_ANY, PATTERN_NEXT, SLOPES, TDIVS, THRESHOLD, VDIVS, WIDTH, type VbLevel } from '../model';
@@ -94,19 +94,16 @@ function useDrawLoop(canvas: React.RefObject<HTMLCanvasElement | null>, at: Reac
 // A drag on the plot (or, time lines only, on the logic lanes) moves the nearest cursor line, as on the ZOYI scope;
 // with the cursors off it pans a zoomed capture. X-Y: the pointer is its readout's (xy).
 function usePlotPointer(mode: CursorMode, xy: (e: React.PointerEvent<HTMLCanvasElement>) => boolean = () => false) {
-  const drag = useRef<CurLine | null>(null);
+  const cursor = useCursorPointer(mode, get);
   const panX = useRef<number | null>(null); // a pan drag's last pointer x
   const pans = useVb((s) => s.zoom !== null || vb.deepOf(s)) && mode === 'OFF';
   const onPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (xy(e)) return;
     if (mode === 'OFF') return pans && panDrag(e, panX);
-    const c = { ...get().cur, drag: drag.current };
-    const moved = cursorDrag(e, c, mode);
-    drag.current = c.drag;
-    if (moved) get().set({ cur: { a: c.a, b: c.b, ya: c.ya, yb: c.yb } });
+    cursor.onPointerMove(e);
   };
   // The browser took the gesture for a scroll: no pointerup follows.
-  const onPointerCancel = () => { drag.current = null; panX.current = null; };
+  const onPointerCancel = () => { cursor.onPointerCancel(); panX.current = null; };
   return { pans, handlers: { onPointerDown: onPointer, onPointerMove: onPointer, onPointerUp: onPointer, onPointerCancel } };
 }
 

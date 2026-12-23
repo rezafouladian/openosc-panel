@@ -1,11 +1,12 @@
 // One SCPI session with a Tektronix scope over a link: VXI-11 (vxi11.ts) or the socket server (TCP 4000) through the
-// bridge (scripts/vb-bridge.mjs, paths /vxi11 and /tek, or `npm run dev`), or USBTMC over WebUSB (usbtmc.ts). Text
-// commands out, whole response messages in.
+// bridge (scripts/vb-bridge.mjs, paths /vxi11 and /tek, or `npm run dev`), or USBTMC over WebUSB (src/io/usbtmc.ts).
+// Text commands out, whole response messages in.
 // Everything goes out in turn, a write too: a message sent while an answer is still pending makes the scope drop that
 // answer ("Query INTERRUPTED", event 410; seen on the MDO3104). A query left unanswered (the scope sends nothing for,
 // e.g., CURVe? of a channel that is off) closes the link: the answers would be out of step from then on. Unless the link
 // can clear the scope (VXI-11): then that query fails alone, and the link goes on.
 import { bridgeInbox, bridgeOpened, Inbox } from '../../inbox';
+import { TurnQueue } from '../../io/turn';
 import { scpiCut, units, type TekVia } from '../model';
 
 export const QUERY_MS = 5000;
@@ -49,7 +50,7 @@ export async function wsLink(url: string): Promise<TekLink> {
 
 export class TekConn {
   private link: TekLink;
-  private turn: Promise<unknown> = Promise.resolve();
+  private turns = new TurnQueue();
   closed = false;
   // The link went down by itself (or after an unanswered query), and why. Not called for close().
   onClose: ((why: string) => void) | null = null;
@@ -71,7 +72,7 @@ export class TekConn {
 
   // After the answer on its way, if any (at most `ms`): closing under it makes the scope log "Query INTERRUPTED".
   async closeAfterPending(ms: number) {
-    await Promise.race([this.turn, new Promise((r) => setTimeout(r, ms))]);
+    await this.turns.settled(ms);
     this.close();
   }
 
@@ -83,9 +84,7 @@ export class TekConn {
 
   // In turn after everything sent before it.
   private inTurn<T>(run: () => Promise<T>): Promise<T> {
-    const next = this.turn.then(run, run);
-    this.turn = next.catch(() => {});
-    return next;
+    return this.turns.run(run);
   }
 
   private send(lines: readonly string[]) {

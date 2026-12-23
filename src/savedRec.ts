@@ -98,6 +98,7 @@ export function savedRecording<M extends object>(o: {
       if (!db) return null;
       const tx = db.transaction(['chunks', 'meta']);
       const [m, chunks] = await Promise.all([readMeta(tx), request<SavedChunk[]>(tx.objectStore('chunks').getAll())]); // key order = chunk order
+      if (!db) return null; // disconnected while loading
       if (!m || chunks.reduce((n, c) => n + c.t.length, 0) !== m.length) return 'incomplete';
       rec.load(chunks);
       mark = { gen: rec.gen, length: rec.length };
@@ -114,10 +115,13 @@ export function savedRecording<M extends object>(o: {
     // Vite hot reload runs the owner again: the old copy must let go of the lock, or the page would report itself
     // as another tab.
     stop() {
+      if (typeof window === 'undefined') return;
+      flush();
       clearInterval(timer);
       removeEventListener('pagehide', flush);
       document.removeEventListener('visibilitychange', onHide);
       db?.close();
+      db = null;
       releaseLock?.();
     },
   };

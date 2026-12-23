@@ -3,14 +3,17 @@
 // Measured on an MDO3104 over Ethernet (fw 1.30): CURVe? costs ~35 ms on the scope whatever the length (sometimes
 // ~180 ms), then ~6 MB/s; WFMOutpre? ~56 ms; a group of text settings ~8 ms. One channel per CURVe?.
 import { download } from '../../download';
-import { chMath, type Frame } from '../../frame';
-import { addMeas, measure, phaseDelay, type Meas, type MeasStat } from '../../meas';
+import { bridgeWsUrl } from '../../io/scpi';
+import { errorToast } from '../../io/errors';
+import { analyze, updateMath } from '../../scopeAnalysis';
+import type { Frame } from '../../frame';
+import { addMeas, type Meas, type MeasStat } from '../../meas';
 import { lanesCsv, type Logic } from '../../lanes';
-import { ACQ_QUERY, acqOf, AFG_QUERY, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_LINES, DIG_QUERY, DIG_SRC, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, isDigSrc, MATH_KEY, horizOf, partRange, preamble, preambleFits, settingCommands, thrGroup, TRIG_QUERY, trigSrcOf, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope, type TekSlope } from '../model';
+import { ACQ_QUERY, acqOf, AFG_QUERY, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_LINES, DIG_QUERY, DIG_SRC, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, isDigSrc, horizOf, partRange, preamble, preambleFits, settingCommands, thrGroup, TRIG_QUERY, trigSrcOf, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope, type TekSlope } from '../model';
 import { TEK_INITIAL, useTek, type TekState } from '../store';
 import { NoAnswer, QUERY_MS, TekConn, wsLink } from './conn';
 import { clearDvm, dvmChanged, readDvm, showDvmEvents } from './dvm';
-import { pickUsb, usbLink } from './usbtmc';
+import { pickUsb, usbLink, type UsbTmcKind } from '../../io/usbtmc';
 import { vxi11Link } from './vxi11';
 
 const get = useTek.getState;
@@ -18,19 +21,13 @@ const set = (p: Partial<TekState>) => get().set(p);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-let errTimer: ReturnType<typeof setTimeout> | undefined;
 // The scope's events: its measurement qualifiers (the DVM's) go to the DVM's readout, the others are errors.
 function report(errs: string[]) {
   const other = errs.filter((e) => !isMeasEvent(e));
   showDvmEvents(errs.filter(isMeasEvent));
   if (other.length) fail(other.join('; '));
 }
-function fail(msg: string) {
-  console.warn('[tektronix]', msg);
-  set({ error: msg });
-  clearTimeout(errTimer);
-  errTimer = setTimeout(() => set({ error: null }), 8000);
-}
+const fail = errorToast('tektronix', (error) => set({ error }));
 
 // The scope's settings (and the AFG's and DVM's) as last sent or read: edits are diffed against them, and a reading
 // is dropped while the panel's own edit is on its way (that edit's flush reads back after it).
@@ -204,7 +201,7 @@ const readableLines = (w: Watch) => (autosetting ? [] : w.dig.filter((k) => get(
 
 // ---------------------------------------------------------------- capture
 // The traces shown (one per channel on), outside the store: frames are large.
-export type TekTrace = { ch: number; frame: Frame };
+type TekTrace = { ch: number; frame: Frame };
 // traces: what the plot draws (zoomed into a long record: its window's part alone); record: the whole record's time
 // span (from the preamble); overview: the whole record's traces, for the zoom's overview bar, and their capture.
 // math: MATH of the traces (null when off or a source is missing); meas: each trace's readouts (by channel, MATH's at
@@ -223,20 +220,14 @@ export const scopeData = {
 // change starts them over, Run / Stop does not. MATH, the panel's own, from the same pass's traces: like phase, of two
 // acquisitions, so it holds for a stable triggered signal (Single: one acquisition, exact).
 let statsAcq = '';
-function measureTraces(traces: TekTrace[], acq: string, current: boolean) {
-  const ch1 = traces.find((t) => t.ch === 0)?.frame;
-  scopeData.meas = new Map(traces.map((t) => [t.ch, {
-    ...measure(t.frame), clipped: !!t.frame.clipped, ...(ch1 && t.ch > 0 ? phaseDelay(ch1, t.frame) : { phase: NaN, delay: NaN }),
-  }]));
-  remath();
+function measureTraces(acq: string, current: boolean) {
+  analyze(scopeData, get());
   if (!current || acq === statsAcq) return;
   statsAcq = acq;
   for (const [ch, m] of scopeData.meas) addMeas(scopeData.stats, ch, m);
 }
 function remath() {
-  const { math, mathR } = get(), m = (scopeData.math = chMath(scopeData.traces, math, mathR));
-  if (m) scopeData.meas.set(MATH_KEY, { ...measure(m), clipped: !!m.clipped, phase: NaN, delay: NaN });
-  else scopeData.meas.delete(MATH_KEY);
+  updateMath(scopeData, get());
 }
 export const resetStats = () => scopeData.stats.clear();
 const settingsOf = ({ run: _, ...rest }: TekScope) => JSON.stringify(rest);
@@ -479,19 +470,13 @@ async function captureLoop(c: TekConn, alive: () => boolean) {
     const { traces } = pass;
     scopeData.traces = traces;
     scopeData.logic = pass.logic;
-    measureTraces(traces, w.acq, traces.every((t) => pre[t.ch]));
+    measureTraces(w.acq, traces.every((t) => pre[t.ch]));
     scopeData.readMs = performance.now() - t0;
     set({ frameSeq: seq++ });
   }
 }
 
 // ---------------------------------------------------------------- connect / disconnect
-// The bridge's socket for a scope address (path /vxi11 or /tek). A page the bridge serves itself reaches it on its
-// own origin.
-function bridgeUrl(bridge: string, host: string, path: string) {
-  const secure = typeof location !== 'undefined' && location.protocol === 'https:' && bridge === location.host;
-  return `${secure ? 'wss' : 'ws'}://${bridge}${path}?host=${encodeURIComponent(host.trim())}`;
-}
 
 // The transfer format the panel reads in: signed bytes, the whole record (DATa:STOP may exceed it), no headers.
 const SETUP = ['HEADer OFF', 'DATa:ENCdg RIBinary', 'DATa:WIDth 1', 'DATa:STARt 1', 'DATa:STOP 20000000'];
@@ -500,17 +485,18 @@ const SETUP = ['HEADer OFF', 'DATa:ENCdg RIBinary', 'DATa:WIDth 1', 'DATa:STARt 
 // `net` tries VXI-11 first (no setting on the scope; an unanswered query is cleared, not the end of the link), then the
 // socket server (a scope without VXI-11, or a bridge from before it: they keep the panel's older way).
 type TekTarget = { via: 'net'; host: string; bridge: string; net?: 'vxi11' | 'socket' } | { via: 'usb' };
+const TEK_USB: UsbTmcKind = { vendorId: 0x0699, what: 'scope' };
 async function openLink(to: TekTarget) {
-  if (to.via === 'usb') return new TekConn(await usbLink(await pickUsb()));
+  if (to.via === 'usb') return new TekConn(await usbLink(await pickUsb(TEK_USB), TEK_USB));
   if (to.net !== 'socket') {
     try {
-      return new TekConn(await vxi11Link(bridgeUrl(to.bridge, to.host, '/vxi11')));
+      return new TekConn(await vxi11Link(bridgeWsUrl(to.bridge, to.host, '/vxi11')));
     } catch (e) {
       if (to.net === 'vxi11') throw e;
       console.info('[tektronix] no VXI-11, the socket server instead:', errText(e));
     }
   }
-  return new TekConn(await wsLink(bridgeUrl(to.bridge, to.host, '/tek')));
+  return new TekConn(await wsLink(bridgeWsUrl(to.bridge, to.host, '/tek')));
 }
 
 export async function connect(to: TekTarget) {

@@ -25,10 +25,13 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // The paths it relays, and the port each dials (VXI-11: the one the portmapper names).
-const ROUTES = { '/vb': { port: 9090, what: 'VirtualBench' }, '/tek': { port: 4000, what: 'Tektronix scope' }, '/vxi11': { port: 'vxi11', what: 'Tektronix scope (VXI-11)' } };
+const ROUTES = {
+  '/vb': { port: 9090, what: 'VirtualBench' }, '/tek': { port: 4000, what: 'Tektronix scope' }, '/vxi11': { port: 'vxi11', what: 'Tektronix scope (VXI-11)' },
+  '/sdm': { port: 5025, what: 'Siglent multimeter' }, '/sds': { port: 5025, what: 'Siglent scope' },
+};
 const VXI11_CORE = 395183, RPCBIND_PORT = 111;
 // --only: the instrument families a bridge relays to, and their paths.
-const FAMILIES = { vb: ['/vb'], tek: ['/tek', '/vxi11'] };
+const FAMILIES = { vb: ['/vb'], tek: ['/tek', '/vxi11'], sdm: ['/sdm'], sds: ['/sds'] };
 const pathsOf = (only) => (only ?? Object.keys(FAMILIES)).flatMap((f) => FAMILIES[f]);
 
 // The VXI-11 core channel's TCP port, from the portmapper at host:`at` (ONC RPC GETPORT over TCP: a record-marked
@@ -161,8 +164,9 @@ function relay(req, socket, head, log, { port: wanted, what }, rpcbindPort) {
 
 // Handles WebSocket upgrades to /vb, /tek and /vxi11 on `server` (and leaves every other upgrade, such as Vite's, alone).
 // `rpcbindPort`: where the portmapper is asked (111; the checks' simulator listens elsewhere). `only`: the families
-// relayed (FAMILIES' keys; all when not given): another family's path is refused.
-export function attachBridge(server, { allowOrigins = [], log = () => {}, rpcbindPort = RPCBIND_PORT, only } = {}) {
+// relayed (FAMILIES' keys; all when not given): another family's path is refused. `ports`: a device port other than the
+// real one, per path (the checks run in parallel, each simulator on its own port).
+export function attachBridge(server, { allowOrigins = [], log = () => {}, rpcbindPort = RPCBIND_PORT, only, ports = {} } = {}) {
   const paths = pathsOf(only);
   server.on('upgrade', (req, socket, head) => {
     const path = (req.url ?? '').split('?')[0], route = ROUTES[path];
@@ -177,7 +181,7 @@ export function attachBridge(server, { allowOrigins = [], log = () => {}, rpcbin
       log(`refused origin ${req.headers.origin ?? '(none)'}`);
       return;
     }
-    relay(req, socket, head, log, route, rpcbindPort);
+    relay(req, socket, head, log, { ...route, port: ports[path] ?? route.port }, rpcbindPort);
   });
 }
 
@@ -185,7 +189,11 @@ export function attachBridge(server, { allowOrigins = [], log = () => {}, rpcbin
 // socket port). Version 3 had no `vb` and relayed to both.
 export function hello(only) {
   const has = (f) => !only || only.includes(f);
-  return JSON.stringify({ bridge: 'virtualbench', version: 4, vb: has('vb'), port: VB_PORT, ...(has('tek') ? { tek: ROUTES['/tek'].port, vxi11: true } : {}) });
+  return JSON.stringify({
+    bridge: 'virtualbench', version: 4, vb: has('vb'), port: VB_PORT,
+    ...(has('tek') ? { tek: ROUTES['/tek'].port, vxi11: true } : {}),
+    ...(has('sdm') ? { sdm: ROUTES['/sdm'].port } : {}), ...(has('sds') ? { sds: ROUTES['/sds'].port } : {}),
+  });
 }
 export const HELLO = hello();
 
@@ -255,7 +263,12 @@ function main(argv) {
   const server = createServer(app ? appServer(app, root, log, helloJson) : (req, res) => serveStatic(root, req, res, helloJson));
   attachBridge(server, { allowOrigins, log, only });
   if (app) log(`serving the panel from ${app}${root ? ` (${root} when it cannot be reached)` : ''}; pages there may use this bridge too`);
-  const to = [...(!only || only.includes('vb') ? [`VirtualBench TCP ${VB_PORT}`] : []), ...(!only || only.includes('tek') ? [`Tektronix TCP ${ROUTES['/tek'].port} and VXI-11`] : [])];
+  const to = [
+    ...(!only || only.includes('vb') ? [`VirtualBench TCP ${VB_PORT}`] : []),
+    ...(!only || only.includes('tek') ? [`Tektronix TCP ${ROUTES['/tek'].port} and VXI-11`] : []),
+    ...(!only || only.includes('sdm') ? [`SDM TCP ${ROUTES['/sdm'].port}`] : []),
+    ...(!only || only.includes('sds') ? [`SDS TCP ${ROUTES['/sds'].port}`] : []),
+  ];
   server.listen(port, listen, () => console.log(`Instrument bridge: open http://${listen === '0.0.0.0' ? 'localhost' : listen}:${port}/ (relays to ${to.join(', ')})`));
 }
 

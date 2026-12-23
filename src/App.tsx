@@ -18,6 +18,9 @@ import { LanguagePicker, ThemePicker } from './views/Pickers';
 const VbRoot = VB_BUILT_IN ? lazy(() => import('./vb/views/VbRoot')) : null;
 // The Tektronix scope panel (src/tek), likewise.
 const TekRoot = VB_BUILT_IN ? lazy(() => import('./tek/views/TekRoot')) : null;
+// The Siglent panels (src/sdm, src/sds), likewise.
+const SdmRoot = VB_BUILT_IN ? lazy(() => import('./sdm/views/SdmRoot')) : null;
+const SdsRoot = VB_BUILT_IN ? lazy(() => import('./sds/views/SdsRoot')) : null;
 import { FilesDialog } from './views/Files';
 import { CalDialog } from './views/ScopeCal';
 import version from '../VERSION?raw';
@@ -36,6 +39,17 @@ function rich(text: string, parts: Record<string, ReactNode> = {}) {
     const bold = piece.match(/^<b>(.*)<\/b>$/), slot = piece.match(/^\{(\w+)\}$/);
     return <Fragment key={i}>{bold ? <b>{bold[1]}</b> : slot && slot[1] in parts ? parts[slot[1]] : piece}</Fragment>;
   });
+}
+
+// The chosen family's own panel (null: the ZOYI's screens are shown instead).
+function familyPanel(family: Family, onFamily: (f: Family) => void) {
+  switch (family) {
+    case 'vb': return VbRoot && <VbRoot onFamily={onFamily} />;
+    case 'tek': return TekRoot && <TekRoot onFamily={onFamily} />;
+    case 'sdm': return SdmRoot && <SdmRoot onFamily={onFamily} />;
+    case 'sds': return SdsRoot && <SdsRoot onFamily={onFamily} />;
+    default: return null;
+  }
 }
 
 const TABS: { id: Mode; label: string; icon: React.ReactNode }[] = [
@@ -71,9 +85,12 @@ export function App() {
   const [family, setFamily] = useState(savedFamily);
   const pick = (f: Family) => { saveFamily(f); setFamily(f); };
   const offline = link === 'disconnected' || link === 'connecting';
-  if (offline && family === 'vb' && VbRoot) return <Suspense><VbRoot onFamily={pick} /><UpdateToast /></Suspense>;
-  if (offline && family === 'tek' && TekRoot) return <Suspense><TekRoot onFamily={pick} /><UpdateToast /></Suspense>;
-  if (offline) return <><ConnectScreen onFamily={pick} /><FwDialog /><ErrorToast /><UpdateToast /></>;
+  if (offline) {
+    const panel = familyPanel(family, pick);
+    return panel
+      ? <Suspense>{panel}<UpdateToast /></Suspense>
+      : <><ConnectScreen onFamily={pick} /><FwDialog /><ErrorToast /><UpdateToast /></>;
+  }
 
   return (
     <div className="flex h-dvh flex-col">

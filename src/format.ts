@@ -119,6 +119,12 @@ export function startsFreqEntry(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'meta
 
 // The next 1-2-5 value above (dir 1) or below (-1) v. The decade is parsed, exact: 10 ** −n differs by an ulp
 // between V8 versions (Node 22 vs 26), and the zoom length with it.
+// The step before or after `v` in `list` (sorted): a device rounds a typed value to its own steps.
+export function stepIn(list: readonly number[], v: number, dir: 1 | -1) {
+  if (dir > 0) return list.find((x) => x > v * (1 + 1e-9)) ?? list[list.length - 1];
+  return list.findLast((x) => x < v * (1 - 1e-9)) ?? list[0];
+}
+
 export function step125(v: number, dir: 1 | -1) {
   const d = Number(`1e${Math.floor(Math.log10(v))}`), all = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].map((m) => m * d);
   return dir > 0 ? all.find((x) => x > v * (1 + 1e-9))! : all.findLast((x) => x < v * (1 - 1e-9))!;

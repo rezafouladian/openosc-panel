@@ -1,22 +1,14 @@
 // The VirtualBench multimeter: readout, trend, statistics; function, range and input on the side, as the ZOYI
 // multimeter view lays them out (views/Dmm.tsx).
-import { clsx } from 'clsx';
-import { Download, Pause, Play, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import uPlot from 'uplot';
+import { useEffect, useState } from 'react';
 import { fmtCharge, fmtStable } from '../../format';
 import { t } from '../../i18n';
-import { axis, legendIn, legendValue, Plot } from '../../Plot';
-import { decimate, REC_MAX } from '../../recording';
-import { heldIdx, windowExtent } from '../../stats';
-import { SavedOffer, SaveStatus } from '../../views/SavedRec';
-import { ChartNote, gapTicks, ManualY, METER_STEPS, MeterDistribution, MeterStats, MeterTrend, RangeNotes, yAuto, type YRange } from '../../views/dmmTrend';
-import { useDev } from '../../store';
-import { colors } from '../../theme';
-import { Btn, Panel, Row, Seg, SIDE, SPLIT, Stat, Toggle, useNow } from '../../ui';
+import { SavedOffer, MeterRecording } from '../../views/SavedRec';
+import { MeterEmptyNote, FunctionButtons, manualYOf, MeterBadges, MeterBigValue, MeterMeta, MeterStats, MeterTrendViews, readingRate, type YRange } from '../../views/dmmTrend';
+import { Btn, Panel, Row, Seg, SIDE, SPLIT, Stat, Toggle } from '../../ui';
 import * as vb from '../io';
 import { CONT_OHMS, DMM_FUNCS, dmmLsd, dmmReads, dmmSpec, type VbDmmFunc } from '../model';
-import { useVb, type VbReading } from '../store';
+import { useVb } from '../store';
 
 const DIGITS = 6; // 5½ digits
 const si = (v: number, unit: string, digits = DIGITS) => fmtStable(v, unit, digits).text;
@@ -39,58 +31,28 @@ export function VbDmm() {
   );
 }
 
-// Readings per second over the last 20 recorded.
-function rate() {
-  const r = vb.trend.rec, n = r.length, k = Math.min(20, n - 1);
-  const dt = k > 1 ? r.t(n - 1) - r.t(n - 1 - k) : 0;
-  return dt > 0 ? k / dt : 0;
-}
-
 function Readout() {
   const dmm = useVb((s) => s.dmm);
+  const auto = useVb((s) => s.dmm.auto && dmmSpec(s.dmm.func).ranges.length > 0);
   const reading = useVb((s) => s.reading);
   const paused = useVb((s) => s.dmmPaused);
   const count = useVb((s) => s.dmmCount);
   const spec = dmmSpec(dmm.func);
-  const perSecond = rate(); // `count` re-renders this per reading
+  const perSecond = readingRate(vb.trend.rec); // `count` re-renders this per reading
   const live = reading !== null && !reading.over && !paused;
   const beep = dmm.func === 'CONT' && live && reading.v < CONT_OHMS;
   return (
-    <Panel title={t(spec.label)} right={<Badges live={live} />}>
-      <BigValue reading={reading} unit={spec.unit} live={live} />
+    <Panel title={t(spec.label)} right={<MeterBadges auto={auto} paused={paused} live={live} />}>
+      <MeterBigValue value={reading && !reading.over ? reading.v : null} over={reading?.over ?? false} unit={spec.unit} live={live} />
       {reading === null && !paused && <Settling />}
       {beep && <p className="mb-2 text-center text-sm font-semibold text-success">{t('Continuity: below {ohms} Ω', { ohms: CONT_OHMS })}</p>}
       <div className="flex flex-wrap justify-around gap-x-4 gap-y-1 border-t border-border pt-3 text-xs">
-        <Meta label={t('Range')} value={rangeText(dmm)} />
-        {dmm.func === 'DCV' && <Meta label={t('Input')} value={dmm.hiZ ? '> 10 GΩ' : '10 MΩ'} />}
-        <Meta label={t('Rate')} value={perSecond ? `${perSecond.toFixed(1)}/s` : '—'} />
-        <Meta label={t('Samples')} value={count.toLocaleString('en')} />
+        <MeterMeta label={t('Range')} value={rangeText(dmm)} />
+        {dmm.func === 'DCV' && <MeterMeta label={t('Input')} value={dmm.hiZ ? '> 10 GΩ' : '10 MΩ'} />}
+        <MeterMeta label={t('Rate')} value={perSecond ? `${perSecond.toFixed(1)}/s` : '—'} />
+        <MeterMeta label={t('Samples')} value={count.toLocaleString('en')} />
       </div>
     </Panel>
-  );
-}
-
-// The value in 5½ digits, its prefix held while it hovers at a decade (fmtStable); OL on an overload.
-function BigValue({ reading, unit, live }: { reading: VbReading | null; unit: string; live: boolean }) {
-  const prev = useRef<number | undefined>(undefined);
-  let text = '—', shown = unit;
-  if (reading?.over) [text, shown] = ['OL', ''];
-  else if (reading) {
-    const f = fmtStable(reading.v, unit, DIGITS, prev.current);
-    prev.current = f.exp;
-    [text, shown] = splitUnit(f.text);
-  }
-  const tone = reading?.over ? 'text-danger' : live ? 'text-accent' : 'text-muted';
-  return (
-    <div className="@container flex items-end justify-center gap-4 py-6">
-      <span
-        className={clsx('font-mono text-[length:clamp(3rem,14cqw,7rem)] leading-none font-bold tabular-nums', tone)}
-        style={live ? { textShadow: '0 0 28px color-mix(in srgb, var(--color-accent) var(--glow-text), transparent)' } : undefined}
-      >
-        {text}
-      </span>
-      <span className="mb-2 font-mono text-3xl font-semibold text-muted">{shown}</span>
-    </div>
   );
 }
 
@@ -102,9 +64,6 @@ function Settling() {
   return slow && <p className="mb-2 text-center text-xs text-muted">{t('The meter is settling: the first AC reading on auto range takes about 5 s.')}</p>;
 }
 
-// fmtStable's "1.23456 mV" → ['1.23456', 'mV'].
-const splitUnit = (s: string): [string, string] => { const i = s.lastIndexOf(' '); return [s.slice(0, i), s.slice(i + 1)]; };
-
 function rangeText(dmm: ReturnType<typeof useVb.getState>['dmm']) {
   const spec = dmmSpec(dmm.func);
   if (!spec.ranges.length) return '—';
@@ -112,68 +71,17 @@ function rangeText(dmm: ReturnType<typeof useVb.getState>['dmm']) {
   return dmm.auto ? t('Auto · {range}', { range: r }) : r;
 }
 
-function Meta({ label, value }: { label: string; value: string }) {
-  return <span className="flex gap-1.5"><span className="text-muted">{label}</span><span className="font-mono text-fg">{value}</span></span>;
-}
-
-function Badges({ live }: { live: boolean }) {
-  const auto = useVb((s) => s.dmm.auto && dmmSpec(s.dmm.func).ranges.length > 0);
-  const paused = useVb((s) => s.dmmPaused);
-  const badge = 'rounded border px-1.5 py-0.5';
-  return (
-    <div className="flex gap-1.5 text-xs font-semibold">
-      {auto && <span className={`${badge} border-border text-muted`}>{t('AUTO')}</span>}
-      {paused && <span className={`${badge} border-amber/50 text-amber`}>{t('PAUSED')}</span>}
-      {live && <span className={`${badge} border-success/50 text-success`}>{t('LIVE')}</span>}
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------- trend
 
 // Line: the readings over time; Histogram: their distribution (one bar per display count, model.ts dmmLsd), as the
 // ZOYI's (views/dmmTrend.tsx).
 function Trend() {
-  return <MeterTrend line={(legend, win) => <TrendLine legend={legend} win={win} />} hist={(legend) => <Distribution legend={legend} />} />;
-}
-
-function Distribution({ legend }: { legend: React.RefObject<HTMLDivElement | null> }) {
-  const count = useVb((s) => s.dmmCount), unit = useVb((s) => dmmSpec(s.dmm.func).unit), center = useVb((s) => s.reading?.v ?? 0);
-  return <MeterDistribution legend={legend} stats={vb.trend.stats} center={center} unit={unit} digits={DIGITS} count={count} />;
-}
-
-// The readings over time, stepped; Y auto (never narrower than ±20 counts) or a typed range, kept per function.
-function TrendLine({ legend, win }: { legend: React.RefObject<HTMLDivElement | null>; win: number }) {
-  const count = useVb((s) => s.dmmCount);
-  const func = useVb((s) => s.dmm.func), unit = dmmSpec(func).unit;
+  const count = useVb((s) => s.dmmCount), func = useVb((s) => s.dmm.func), center = useVb((s) => s.reading?.v ?? 0);
   const lsd = useVb((s) => vb.trend.stats.lsd || dmmLsd(s.dmm.func, 0, s.dmm.auto ? null : s.dmm.range));
-  const stored = useVb((s) => s.trendY), manual = stored?.func === func ? stored : null;
+  const manual = manualYOf(useVb((s) => s.trendY), func);
   const setManual = (r: YRange | null) => useVb.getState().set({ trendY: r && { func, ...r } });
-  const theme = useDev((s) => s.theme);
-  const now = useNow();
-  const rec = vb.trend.rec;
-  const x1 = Math.max(now, rec.last ?? 0), x0 = win ? x1 - win : (rec.first ?? x1 - 10);
-  const trace = useMemo(() => decimate(rec, x0, x1), [count, x0, x1]);
-  const gaps = useRef(trace.gaps);
-  gaps.current = trace.gaps;
-  const opts = useMemo<Omit<uPlot.Options, 'width' | 'height'>>(() => ({
-    legend: legendIn(legend),
-    hooks: { draw: [gapTicks(gaps)] },
-    cursor: { y: false, drag: { x: false }, dataIdx: (u, _s, near, x) => heldIdx(u.data[0], near, x) },
-    scales: { x: { time: true, auto: false }, y: { range: manual ? [manual.lo, manual.hi] : (_u, mn, mx) => yAuto(mn, mx, lsd) } },
-    axes: [{ ...axis(), space: 70 }, { ...axis(), size: 80, values: (_u, ticks) => ticks.map((v) => si(v, unit, 4)) }],
-    series: [{}, { label: t('Reading'), value: legendValue((v) => si(v, unit)), stroke: colors().accent, width: 1.5, paths: METER_STEPS, points: { show: false } }],
-  }), [unit, theme, legend, manual?.lo, manual?.hi, lsd]);
-  const [lo, hi] = windowExtent(trace.t, trace.v, x0, x1);
-  const auto = () => yAuto(lo, hi, lsd);
-  return <>
-    <div className="relative">
-      <Plot opts={opts} data={[trace.t, trace.v]} x={[x0, x1]} className="h-64" />
-      <EmptyNote shown={trace.v.some((v) => v != null)} />
-      {manual && <RangeNotes manual={manual} lo={lo} hi={hi} fmt={(x) => si(x, unit)} />}
-    </div>
-    <ManualY manual={manual} setManual={setManual} sc={yScale(auto(), unit, lsd)} auto={auto} check={(x) => unreadable(x, func)} />
-  </>;
+  return <MeterTrendViews rec={vb.trend.rec} count={count} unit={dmmSpec(func).unit} center={center} stats={vb.trend.stats} lsd={lsd}
+    manual={manual} setManual={setManual} check={(x) => unreadable(x, func)} empty={(shown) => <EmptyNote shown={shown} />} />;
 }
 
 // No reading in the window: why. A pause and an overload are gaps (the amber ticks under the line).
@@ -181,20 +89,7 @@ function EmptyNote({ shown }: { shown: boolean }) {
   const paused = useVb((s) => s.dmmPaused);
   const over = useVb((s) => s.reading?.over ?? false);
   const offered = useVb((s) => s.savedOffer !== null);
-  if (shown) return null;
-  const text = offered ? t('Restore or discard the saved recording to chart readings')
-    : paused ? t('Paused: press "Resume" to chart readings and collect statistics')
-    : over ? t('Overload (OL): the input is beyond the range. Readings chart again once it is back in range.')
-    : vb.recFull() ? t('The recording is full: the trend shows its readings up to then.')
-    : t("Waiting for the meter's first reading");
-  return <ChartNote text={text} />;
-}
-
-// The Min / Max fields' unit: the prefix of the readings shown (`[lo, hi]`: their auto range), so it does not move
-// while a range is typed; decimals down to one count (`lsd`).
-function yScale([lo, hi]: [number, number], unit: string, lsd: number) {
-  const { text, exp } = fmtStable(Math.max(Math.abs(lo), Math.abs(hi)), unit, DIGITS), div = 10 ** exp;
-  return { div, unit: splitUnit(text)[1], dp: Math.min(6, Math.max(0, Math.round(-Math.log10(lsd / div)))) };
+  return <MeterEmptyNote shown={shown} offered={offered} paused={paused} over={over} full={vb.recFull()} />;
 }
 
 // Null when the meter reads `x` in `func`, else why not.
@@ -218,18 +113,7 @@ function FunctionPanel() {
   const pick = (f: VbDmmFunc) => useVb.getState().patch('dmm', { func: f, auto: true });
   return (
     <Panel title={t('Function')}>
-      <div className="grid grid-cols-2 gap-2">
-        {DMM_FUNCS.map((f) => (
-          <button
-            key={f.id}
-            onClick={() => pick(f.id)}
-            aria-pressed={f.id === func}
-            className={clsx('rounded-md border px-2 py-2 text-xs font-medium transition-colors', f.id === func ? 'border-accent bg-accent/15 text-fg' : 'border-border bg-canvas text-muted hover:text-fg')}
-          >
-            {t(f.label)}
-          </button>
-        ))}
-      </div>
+      <FunctionButtons funcs={DMM_FUNCS} current={func} pick={pick} />
     </Panel>
   );
 }
@@ -271,30 +155,9 @@ function SavedNotice() {
   return <SavedOffer offer={offer} name={name} hint={hint} restore={() => vb.restoreDmm()} discard={vb.discardDmm} />;
 }
 
-// The recording carries on from the one saved before the reload (restored on its own when the meter was still in
-// its function, or by Restore).
-function RestoredNote() {
-  const r = useVb((s) => s.restored);
-  return r && <p className="mb-3 text-xs text-muted">{t('Carried on from the saved recording: {n} readings, up to {time}.', { n: r.valid.toLocaleString('en'), time: new Date(r.last * 1000).toLocaleString() })}</p>;
-}
-
 function LogPanel() {
   const paused = useVb((s) => s.dmmPaused);
-  const count = useVb((s) => s.dmmCount);
-  const full = useVb(() => vb.recFull()); // re-read per reading (`count`)
-  const offered = useVb((s) => s.savedOffer !== null);
-  return (
-    <Panel title={t('Recording')}>
-      <p className="mb-3 text-xs text-muted">{t('Every reading since the function changed is kept (up to 1.8 million) for the trend, statistics and CSV, and saved in the browser: a reload offers it back.')}</p>
-      <div className="mb-3"><SaveStatus st={useVb((s) => s.saveState)} /></div>
-      <RestoredNote />
-      {offered && <p className="mb-3 text-xs text-amber">{t('Restore or discard the saved recording first: until then readings show and are not recorded.')}</p>}
-      {full && <p role="status" className="mb-3 text-xs text-amber">{t('The limit of {n} readings is reached: the trend, statistics and CSV stop here. Export the CSV, then press "Clear" to start again.', { n: REC_MAX.toLocaleString('en') })}</p>}
-      <div className="flex flex-wrap gap-2">
-        <Btn onClick={() => vb.pauseDmm(!paused)} active={paused}>{paused ? <><Play size={13} /> {t('Resume')}</> : <><Pause size={13} /> {t('Pause')}</>}</Btn>
-        <Btn onClick={vb.clearTrend}><Trash2 size={13} /> {t('Clear')}</Btn>
-        <Btn onClick={vb.exportDmmCsv} disabled={!count}><Download size={13} /> CSV</Btn>
-      </div>
-    </Panel>
-  );
+  return <MeterRecording paused={paused} count={useVb((s) => s.dmmCount)} full={useVb(() => vb.recFull())}
+    offered={useVb((s) => !!s.savedOffer)} saveState={useVb((s) => s.saveState)} restored={useVb((s) => s.restored)}
+    pause={() => vb.pauseDmm(!paused)} clear={vb.clearTrend} csv={vb.exportDmmCsv} />;
 }

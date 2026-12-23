@@ -2,18 +2,18 @@
 
 ## Fork Info
 
-This is a fork of the [original OpenOSC Panel](https://github.com/Fyfar/openosc-panel) heavily modified to add support for the National Intruments VirtualBench (and potentially the Digilent Analog Discovery Pro 5000 series), as well as the Tektronix MDO3000 series.
+This fork of the [original OpenOSC Panel](https://github.com/Fyfar/openosc-panel) adds support for the National Instruments VirtualBench (and potentially the Digilent Analog Discovery Pro 5000 series), the Tektronix MDO3000 series, the Siglent SDM3055 multimeter and four-channel Siglent SDS1000X-E oscilloscopes.
 
-Tested with the NI VirtualBench VB-8034 and a Tektronix MDO3104.
+The NI VirtualBench VB-8034 and Tektronix MDO3104 have been tested on hardware. Initial Siglent protocol checks used an SDM3055 and SDS1204X-E. The updated Siglent controls have been tested with local simulators.
 
 For things related to the Zoyi part of the code, I recommend submitting them to the [original OpenOSC Panel](https://github.com/Fyfar/openosc-panel) repo so those changes make it upstream.
 
 ## Bridge Info
 
-A browser can't open a TCP connection, so reaching the VirtualBench or the Tektronix scope over the network
-goes through a small bridge: a Node program on your computer that relays a WebSocket from the page to the
-instrument. USB needs no bridge (see below). The bridge needs [Node.js](https://nodejs.org/) 22.18 or newer and a
-clone of this repo; it has no dependencies, so it runs without `npm install` (a build needs it).
+The VirtualBench, Tektronix and Siglent panels use a small bridge for network connections. It runs on
+your computer and relays messages between the browser's WebSocket and the instrument's TCP connection.
+USB needs no bridge (see below). The bridge needs [Node.js](https://nodejs.org/) 22.18 or newer and a
+clone of this repo. Only a local build needs `npm install`.
 
 **Just the bridge, with the published panel** (nothing to build):
 
@@ -39,7 +39,7 @@ For development, `npm run dev` has the same bridge built into Vite's server.
 
 | Option | What it does |
 |---|---|
-| `--only vb` / `--only tek` | Relay to VirtualBenches only, or Tektronix scopes only (default: both). The other instrument's connect card then asks for a bridge address. |
+| `--only vb` / `tek` / `sdm` / `sds` | Relay to that instrument family only (default: all). The other instruments' connect cards then ask for a bridge address. |
 | `--port <n>` | The port it serves on (8090). |
 | `--listen <address>` | The address it listens on (127.0.0.1: this computer only). `0.0.0.0` lets other machines use it: only on a network you trust. |
 | `--allow-origin <origin>` | Another page origin that may use the bridge (repeatable). Pages the bridge serves itself are always allowed. |
@@ -47,9 +47,9 @@ For development, `npm run dev` has the same bridge built into Vite's server.
 | `--dir <folder>` | Serve a build from another folder than `dist/`. |
 
 What it dials: a VirtualBench's TCP 9090; a Tektronix scope's VXI-11 server (its portmapper on TCP 111, then the
-port that names) or its socket server on TCP 4000 (turn it on at the scope: Utility → I/O → Socket Server). It
-dials no other port, and only pages from its own origin (or one you allow) may use it, so other websites can't
-use it to reach your network.
+port that names) or its socket server on TCP 4000 (turn it on at the scope: Utility → I/O → Socket Server); a
+Siglent SDM multimeter's or SDS scope's SCPI port, TCP 5025. It dials no other port, and only pages from its own
+origin (or one you allow) may use it, so other websites can't use it to reach your network.
 
 **Browsers:**
 
@@ -65,7 +65,7 @@ A bridge on another computer: open the panel that bridge serves (`http://<that c
 ## USB Connection Info
 
 USB needs no bridge: the browser talks to the instrument itself, the VirtualBench through **WebHID** and the
-Tektronix scope through **WebUSB** (its USBTMC interface). It's slower than Ethernet: the scope reads fewer points
+Tektronix and Siglent instruments through **WebUSB** (their USBTMC interface). It's slower than Ethernet: the scope reads fewer points
 per frame.
 
 **Browsers:** Chrome, Edge or Opera on a desktop, from https (the github.io page) or localhost. Firefox and Safari
@@ -84,13 +84,14 @@ keeps devices from it.
   - *Tektronix scope* (in the list, but "Access denied"): NI-VISA's or TekVISA's USBTMC driver holds it, and
     WebUSB needs **WinUSB**. Device Manager doesn't offer WinUSB here; use [Zadig](https://zadig.akeo.ie/):
     **Options → List All Devices**, pick the scope, choose **WinUSB**, **Replace Driver**.
+  - *Siglent SDM / SDS*: the same as the Tektronix scope if a VISA's or Siglent's USBTMC driver holds it.
 
   NI's apps (VirtualBench) or VISA programs (Tektronix) then can't reach that instrument over USB on that computer;
   **Roll back driver** in Device Manager undoes it. The network is unaffected.
 - **Linux:** a normal user can't open either instrument without a udev rule ("Failed to open the device", "Access
   denied"), and the kernel's `usbtmc` driver claims the Tektronix scope ("Unable to claim interface"). The rules in
   [`linux/70-openosc-panel.rules`](linux/70-openosc-panel.rules) give the logged-in user access to both (no group
-  to join) and release a Tektronix scope from `usbtmc`; other USBTMC instruments keep it. Install them, then unplug
+  to join) and release Tektronix and Siglent instruments from `usbtmc`; other USBTMC instruments keep it. Install them, then unplug
   and replug the instrument:
 
   ```sh

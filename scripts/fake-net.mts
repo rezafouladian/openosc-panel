@@ -1,7 +1,7 @@
 // Plumbing shared by the network simulators (vb-fake.mts, tek-fake.mts) and their checks: a simulator's listening
 // server, and a local bridge (vb-bridge.mjs) on a free port.
 import { createServer as httpServer, type Server as HttpServer } from 'node:http';
-import type { Server, Socket } from 'node:net';
+import { createServer, type Server, type Socket } from 'node:net';
 import { attachBridge } from './vb-bridge.mjs';
 
 // Listens; close() drops every connection (tracked in `sockets`), runs `stop`, then closes the server. `port` 0: any
@@ -16,11 +16,47 @@ export function listening(server: Server, sockets: Set<Socket>, port: number, ho
   });
 }
 
+// A simulator's server on 127.0.0.1:`port` (0: any free port), each client given to `onSocket`.
+export async function serveOn(port: number, onSocket: (s: Socket) => void) {
+  const sockets = new Set<Socket>();
+  const server = createServer((s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); onSocket(s); });
+  return listening(server, sockets, port, '127.0.0.1');
+}
+
+// A simulator's line loop: each '\n'-ended line of a client is answered in order by `answer` (after `wait` ms), its
+// text as it is (latin1: binary bytes go as they are).
+export function serveLines(socket: Socket, answer: (cmd: string) => string, wait: (cmd: string) => number = () => 0) {
+  let pending = '';
+  let queue = Promise.resolve();
+  socket.on('data', (d) => {
+    pending += d.toString('latin1');
+    for (let i = pending.indexOf('\n'); i >= 0; i = pending.indexOf('\n')) {
+      const cmd = pending.slice(0, i);
+      pending = pending.slice(i + 1);
+      queue = queue.then(() => new Promise<void>((done) => {
+        setTimeout(() => {
+          const a = answer(cmd);
+          if (a && !socket.destroyed) socket.write(a, 'latin1');
+          done();
+        }, wait(cmd));
+      }));
+    }
+  });
+}
+
+// The browser's WebSocket as a page the bridge served would have it: its own origin (Node's sends none unless told).
+export function pageSocket(bridge: string) {
+  const Plain = globalThis.WebSocket;
+  return class extends Plain {
+    constructor(url: string | URL, origin = `http://${bridge}`) { super(url, { headers: { origin } } as never); }
+  } as typeof WebSocket;
+}
+
 // The bridge on 127.0.0.1 and a free port: its address (host:port), and the server to close.
-// `rpcbindPort`: the simulator's portmapper (VXI-11), when it has one.
-export async function localBridge(rpcbindPort?: number): Promise<{ http: HttpServer; bridge: string }> {
+// `rpcbindPort`: the simulator's portmapper (VXI-11), when it has one. `ports`: a path's device port, when not the real one.
+export async function localBridge(rpcbindPort?: number, ports?: Record<string, number>): Promise<{ http: HttpServer; bridge: string }> {
   const http = httpServer((_q, r) => r.end());
-  attachBridge(http, { rpcbindPort });
+  attachBridge(http, { rpcbindPort, ports });
   await new Promise<void>((ok) => http.listen(0, '127.0.0.1', ok));
   return { http, bridge: `127.0.0.1:${(http.address() as { port: number }).port}` };
 }

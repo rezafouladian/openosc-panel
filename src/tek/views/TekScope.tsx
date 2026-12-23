@@ -8,9 +8,9 @@ import { useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { fmtTime, fmtVolt, parseSI } from '../../format';
 import { t } from '../../i18n';
-import { useDev, type CursorMode } from '../../store';
+import { useDev } from '../../store';
 import { CH_COLOR, Columns, ItemText, M, MenuItem, Panel, Row, Seg, Select, SIDE, SiField, Slider, SPLIT, Stepper, Toggle, useChangedDraw } from '../../ui';
-import { CURSOR_CLASS, cursorDrag, hasT, type CurLine } from '../../views/cursors';
+import { CURSOR_CLASS, hasT, useCursorPointer } from '../../views/cursors';
 import { CursorPick } from '../../views/Pickers';
 import { ExportMenu, FftToggle, RunButtons, StateBadge, SweepPick, useFolds, useRunKeys, ZoomToggle } from '../../views/ScopeRun';
 import { Fold } from '../../views/ScopeCapture';
@@ -28,7 +28,7 @@ import { DIG_COLOR, LineGroup, ThresholdControls } from '../../views/DigLines';
 import { LaneGrip, laneHeight, useLaneHeight } from '../../views/LaneGrip';
 import { DragHandles } from '../../views/DragHandles';
 import { useWheelSteps } from '../../views/wheelSteps';
-import { drawTek } from './tekCanvas';
+import { drawChannels } from '../../views/channelCanvas';
 import { TekZoomBar } from './TekZoomBar';
 import { chLabel, cursorCells, edgeMark, fmtPoints, runState, timeText, trigText } from './tekText';
 import { levelRange, POS_RANGE, tekDragPatch, tekHandles, tekWheel, type TekHandleId } from './tekHandles';
@@ -47,9 +47,9 @@ export function TekScopeView() {
   useRunKeys(runStop, single);
   useChangedDraw(() => {
     const s = useTek.getState(), c = canvas.current;
-    return c && { key: [s.frameSeq, s.mathSeq, s.math, s.scope, s.cursors, s.cur, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => drawTek(c, s.scope, scopeData.traces, scopeData.math, viewOf(s.scope), s) };
+    return c && { key: [s.frameSeq, s.mathSeq, s.math, s.scope, s.cursors, s.cur, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => drawChannels(c, s.scope, scopeData.traces, scopeData.math, viewOf(s.scope), s) };
   }, []);
-  const cursors = useTek((s) => s.cursors), pointer = useCursorPointer(cursors);
+  const cursors = useTek((s) => s.cursors), pointer = useCursorPointer(cursors, useTek.getState);
   return (
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_340px]`}>
       <div className="min-w-0 space-y-3">
@@ -142,7 +142,7 @@ function Lanes({ lines }: { lines: number }) {
     const s = useTek.getState(), c = canvas.current;
     return c && { key: [s.frameSeq, s.scope, s.cursors, s.cur, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => drawTekLogic(c, s.scope, scopeData.logic, viewOf(s.scope), s) };
   }, [lines]);
-  const time = hasT(useTek((s) => s.cursors)), pointer = useCursorPointer(time ? 'T' : 'OFF');
+  const time = hasT(useTek((s) => s.cursors)), pointer = useCursorPointer(time ? 'T' : 'OFF', useTek.getState);
   const [chosen, setLane] = useLaneHeight('openosc-panel-tek-lanes'), lane = chosen ?? laneHeight(lines);
   return (
     <div ref={box} className="overflow-hidden rounded-lg border border-border bg-plot">
@@ -192,20 +192,6 @@ const CLIP_NOTE = 'The ADC clipped: levels read wrong. Raise volts/div or move t
 function EdgeMark({ mark }: { mark: string }) {
   if (mark === 'clip') return <b className="ml-1.5 rounded bg-danger px-1 text-on-danger" title={t(CLIP_NOTE)}>CLIP</b>;
   return mark && <b className="ml-1.5 text-amber" title={t('Off screen: raise volts/div or move the trace.')}>{mark}</b>;
-}
-
-// A drag on the plot moves the nearest cursor line (the markers' grab areas over it keep theirs), as on the other scopes.
-function useCursorPointer(mode: CursorMode) {
-  const drag = useRef<CurLine | null>(null);
-  const on = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (mode === 'OFF') return;
-    const c = { ...useTek.getState().cur, drag: drag.current };
-    const moved = cursorDrag(e, c, mode);
-    drag.current = c.drag;
-    if (moved) useTek.getState().set({ cur: { a: c.a, b: c.b, ya: c.ya, yb: c.yb } });
-  };
-  // The browser took the gesture for a scroll: no pointerup follows.
-  return { onPointerDown: on, onPointerMove: on, onPointerUp: on, onPointerCancel: () => { drag.current = null; } };
 }
 
 // Under the plot, as the VirtualBench's Measurements panel: the clipped channels, the readouts and the cursors' (shown

@@ -8,10 +8,11 @@ import uPlot from 'uplot';
 import { fmtStable } from '../format';
 import { N_, t } from '../i18n';
 import { axis, legendIn, legendValue, Plot } from '../Plot';
-import { histogram, spanAtLeast, stdDev, type DmmStats } from '../stats';
+import { histogram, heldIdx, spanAtLeast, stdDev, windowExtent, type DmmStats } from '../stats';
+import { decimate, type Recording } from '../recording';
 import { useDev } from '../store';
 import { colors } from '../theme';
-import { Panel, Seg, Stat, Toggle } from '../ui';
+import { Panel, Seg, Stat, Toggle, useNow } from '../ui';
 
 type Bins = ReturnType<typeof histogram>;
 const TREND_KINDS = [{ id: 'line' as const, label: N_('Line') }, { id: 'hist' as const, label: N_('Histogram') }];
@@ -48,6 +49,137 @@ export const histData = (bins: Bins): uPlot.AlignedData =>
 export const histNote = (bins: Bins, n: number) => (bins.some((b) => b.kind !== 'in')
   ? t('{n} readings recorded, one bar per display count · amber: beyond ±100 counts.', { n: n.toLocaleString('en') })
   : t('{n} readings recorded, one bar per display count.', { n: n.toLocaleString('en') }));
+
+// Readings a second, over the last 20 recorded.
+export function readingRate(r: Recording) {
+  const n = r.length, k = Math.min(20, n - 1);
+  const dt = k > 1 ? r.t(n - 1) - r.t(n - 1 - k) : 0;
+  return dt > 0 ? k / dt : 0;
+}
+
+// The live reading as a meter's screen shows it: `digits` digits, the prefix held while it hovers at a decade
+// (fmtStable); OL on an overload.
+export function MeterBigValue({ value, over, unit, live, digits = 6 }: { value: number | null; over: boolean; unit: string; live: boolean; digits?: number }) {
+  const prev = useRef<number | undefined>(undefined);
+  let text = '—', shown = unit;
+  if (over) [text, shown] = ['OL', ''];
+  else if (value !== null) {
+    const f = fmtStable(value, unit, digits, prev.current);
+    prev.current = f.exp;
+    const i = f.text.lastIndexOf(' ');
+    [text, shown] = [f.text.slice(0, i), f.text.slice(i + 1)];
+  }
+  const tone = over ? 'text-danger' : live ? 'text-accent' : 'text-muted';
+  return (
+    <div className="@container flex items-end justify-center gap-4 py-6">
+      <span className={clsx('font-mono text-[length:clamp(3rem,14cqw,7rem)] leading-none font-bold tabular-nums', tone)}
+        style={live ? { textShadow: '0 0 28px color-mix(in srgb, var(--color-accent) var(--glow-text), transparent)' } : undefined}>
+        {text}
+      </span>
+      <span className="mb-2 font-mono text-3xl font-semibold text-muted">{shown}</span>
+    </div>
+  );
+}
+
+// A readout's details line: the label in muted, the value in mono.
+export function MeterMeta({ label, value }: { label: string; value: string }) {
+  return <span className="flex gap-1.5"><span className="text-muted">{label}</span><span className="font-mono text-fg">{value}</span></span>;
+}
+
+// The manual Y range of a chart, kept per function in the panel's store (`saved`): the one of the function shown, if any.
+export function manualYOf<T extends { func: string }>(saved: T | null | undefined, func: string): T | null {
+  return saved?.func === func ? saved : null;
+}
+
+// The trend line: the recording's readings over time, stepped; Y auto (never narrower than ±20 counts) or a typed
+// range. `empty(shown)`: what to show over the chart (shown: it has a reading in the window).
+function MeterLine({ legend, win, rec, count, unit, lsd, manual, setManual, check, empty }: {
+  legend: RefObject<HTMLDivElement | null>; win: number; rec: Recording; count: number; unit: string; lsd: number;
+  manual: YRange | null; setManual: (r: YRange | null) => void; check: (x: number) => string | null;
+  empty: (shown: boolean) => ReactNode;
+}) {
+  const theme = useDev((s) => s.theme);
+  const now = useNow();
+  const x1 = Math.max(now, rec.last ?? 0), x0 = win ? x1 - win : (rec.first ?? x1 - 10);
+  const trace = useMemo(() => decimate(rec, x0, x1), [count, x0, x1]);
+  const gaps = useRef(trace.gaps);
+  gaps.current = trace.gaps;
+  const opts = useMemo(() => meterLineOpts({ legend, gaps, manual, lsd, unit }), [unit, theme, legend, manual?.lo, manual?.hi, lsd]);
+  const [lo, hi] = windowExtent(trace.t, trace.v, x0, x1);
+  const auto = () => yAuto(lo, hi, lsd);
+  return <>
+    <div className="relative">
+      <Plot opts={opts} data={[trace.t, trace.v]} x={[x0, x1]} className="h-64" />
+      {empty(trace.v.some((v) => v != null))}
+      {manual && <RangeNotes manual={manual} lo={lo} hi={hi} fmt={(x) => fmtStable(x, unit, 6).text} />}
+    </div>
+    <ManualY manual={manual} setManual={setManual} sc={meterYScale(auto(), unit, 6, lsd)} auto={auto} check={check} />
+  </>;
+}
+
+// The trend line's uPlot options, for a meter's stepped readings: X the readings' time, Y auto (never narrower than
+// ±20 counts) or `manual`; the axis in `unit` with 4 digits, the cursor's value with 6.
+function meterLineOpts({ legend, gaps, manual, lsd, unit }: {
+  legend: RefObject<HTMLDivElement | null>; gaps: RefObject<number[]>; manual: YRange | null; lsd: number; unit: string;
+}): Omit<uPlot.Options, 'width' | 'height'> {
+  const fmt = (v: number, digits = 6) => fmtStable(v, unit, digits).text;
+  return {
+    legend: legendIn(legend),
+    hooks: { draw: [gapTicks(gaps)] },
+    cursor: { y: false, drag: { x: false }, dataIdx: (u, _s, near, x) => heldIdx(u.data[0], near, x) },
+    scales: { x: { time: true, auto: false }, y: { range: manual ? [manual.lo, manual.hi] : (_u, mn, mx) => yAuto(mn, mx, lsd) } },
+    axes: [{ ...axis(), space: 70 }, { ...axis(), size: 80, values: (_u, ticks) => ticks.map((v) => fmt(v, 4)) }],
+    series: [{}, { label: t('Reading'), value: legendValue((v) => fmt(v)), stroke: colors().accent, width: 1.5, paths: METER_STEPS, points: { show: false } }],
+  };
+}
+
+// The Min / Max fields' unit of the trend: the prefix of the readings shown (`[lo, hi]`: their auto range), so it
+// does not move while a range is typed; decimals down to one count (`lsd`).
+function meterYScale([lo, hi]: [number, number], unit: string, digits: number, lsd: number) {
+  const { text, exp } = fmtStable(Math.max(Math.abs(lo), Math.abs(hi)), unit, digits), div = 10 ** exp;
+  const i = text.lastIndexOf(' ');
+  return { div, unit: text.slice(i + 1), dp: Math.min(6, Math.max(0, Math.round(-Math.log10(lsd / div)))) };
+}
+
+// The readout's state badges, each panel's own state: AUTO, REL Δ, PAUSED, LIVE.
+export function MeterBadges({ auto, rel, paused, live }: { auto?: boolean; rel?: boolean; paused?: boolean; live?: boolean }) {
+  const badge = 'rounded border px-1.5 py-0.5';
+  return (
+    <div className="flex gap-1.5 text-xs font-semibold">
+      {auto && <span className={`${badge} border-border text-muted`}>{t('AUTO')}</span>}
+      {rel && <span className={`${badge} border-accent/50 text-accent`}>REL Δ</span>}
+      {paused && <span className={`${badge} border-amber/50 text-amber`}>{t('PAUSED')}</span>}
+      {live && <span className={`${badge} border-success/50 text-success`}>{t('LIVE')}</span>}
+    </div>
+  );
+}
+
+// The function buttons: each function's label, the active one marked.
+export function FunctionButtons<T extends string>({ funcs, current, pick }: { funcs: readonly { id: T; label: string }[]; current: T; pick: (id: T) => void }) {
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      {funcs.map((f) => (
+        <button key={f.id} onClick={() => pick(f.id)} aria-pressed={f.id === current}
+          className={clsx('rounded-md border px-2 py-2 text-xs font-medium transition-colors', f.id === current ? 'border-accent bg-accent/15 text-fg' : 'border-border bg-canvas text-muted hover:text-fg')}>
+          {t(f.label)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// The trend's two views: the line (the recording, `rec`, in `unit`) and the distribution of `stats` around `center`.
+// `manual` / `setManual`: the line's typed Y range; `check` refuses one the meter cannot read; `empty(shown)`: what to
+// show over an empty chart.
+export function MeterTrendViews({ rec, count, unit, center, stats, lsd, manual, setManual, check, empty, digits = 6 }: {
+  rec: Recording; count: number; unit: string; center: number; stats: DmmStats; lsd: number;
+  manual: YRange | null; setManual: (r: YRange | null) => void; check: (x: number) => string | null;
+  empty: (shown: boolean) => ReactNode; digits?: number;
+}) {
+  return <MeterTrend
+    line={(legend, win) => <MeterLine legend={legend} win={win} rec={rec} count={count} unit={unit} lsd={lsd} manual={manual} setManual={setManual} check={check} empty={empty} />}
+    hist={(legend) => <MeterDistribution legend={legend} stats={stats} center={center} unit={unit} digits={digits} count={count} />} />;
+}
 
 // The trend panel: Trend (line, with its time window, seconds, 0 all) or Distribution; the chart's legend in its header.
 export function TrendPanel({ kind, setKind, win, setWin, legend, children }: {
@@ -218,4 +350,16 @@ export function ChartNote({ text }: { text: string }) {
       <p className="rounded-md border border-border bg-panel px-3 py-2 text-center text-sm text-muted">{text}</p>
     </div>
   );
+}
+
+export function MeterEmptyNote({ shown, offered, paused, over, full }: {
+  shown: boolean; offered: boolean; paused: boolean; over: boolean; full: boolean;
+}) {
+  if (shown) return null;
+  const text = offered ? t('Restore or discard the saved recording to chart readings')
+    : paused ? t('Paused: press "Resume" to chart readings and collect statistics')
+    : over ? t('Overload (OL): the input is beyond the range. Readings chart again once it is back in range.')
+    : full ? t('The recording is full: the trend shows its readings up to then.')
+    : t("Waiting for the meter's first reading");
+  return <ChartNote text={text} />;
 }

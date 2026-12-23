@@ -6,11 +6,12 @@
 // rather than after the daemon's ~0.5 s. Deep memory (../deep.ts, ./deep.ts): the record fills the memory, Run →
 // status polls → a zoom read of the window and the thumbnail, and the lines' own zoom read.
 import { PERSIST_INFINITE } from '../../device';
+import { channelRefs } from '../../lanes';
 import { clamp } from '../../format';
 import { chMath, type Frame } from '../../frame';
 import { addTraces, clearPersistence, newPersistence } from '../../persist';
 import { addMeas, measure, phaseDelay, type Meas, type MeasStat } from '../../meas';
-import { BW_LIMIT, CHANNEL_NAMES, DIVS_X, MATH_KEY, MIN_PRETRIGGER, deepRescale, deepWindow, nextTdiv, nextVbZoom, refsFromCsv, pickRate, PROBES, rangeFor, readLogic, readTraces, scopeCsv, screenWindow, TARGET_POINTS, TDIVS, VDIVS, type ScopeRead, type VbLogic, type VbRefs, type VbTrace, type VbZoomAct } from '../model';
+import { BW_LIMIT, CHANNEL_NAMES, DIVS_X, MATH_KEY, MIN_PRETRIGGER, deepRescale, deepWindow, nextTdiv, nextVbZoom, pickRate, PROBES, rangeFor, readLogic, readTraces, scopeCsv, screenWindow, TARGET_POINTS, TDIVS, VDIVS, type ScopeRead, type VbLogic, type VbRefs, type VbTrace, type VbZoomAct } from '../model';
 import { withParallel, type VbDecoded } from '../bus';
 import { deepRate, mainRead, readThumb, THUMB_POINTS, zoomScopeArgs, type VbThumb } from '../deep';
 import { completed, zoomReadScope } from './deep';
@@ -69,25 +70,7 @@ function persistRecord() {
   addTraces(scopeData.persist, traces, screenWindow(s.scope), s.interp, dt, s.persist === PERSIST_INFINITE ? Infinity : s.persist, true);
 }
 
-// ---- References: a channel's last capture frozen, a CSV of this panel's loaded, one cleared. refSeq redraws.
-const withRefs = (p: Map<number, Frame | null>) => {
-  scopeData.refs = scopeData.refs.map((r, ch) => (p.has(ch) ? p.get(ch)! : r));
-  set({ refSeq: get().refSeq + 1 });
-};
-// False when the channel has no trace captured.
-export function freezeRef(ch: number) {
-  const f = scopeData.traces.find((tr) => tr.ch === ch)?.frame;
-  if (f) withRefs(new Map([[ch, { ...f, volts: f.volts.slice() }]]));
-  return !!f;
-}
-export const clearRef = (ch: number) => withRefs(new Map([[ch, null]]));
-// The channels loaded, or what is wrong with the file.
-export function loadRefCsv(text: string): { chans: number[] } | { error: string } {
-  const r = refsFromCsv(text);
-  if ('error' in r) return r;
-  withRefs(r.refs);
-  return { chans: [...r.refs.keys()] };
-}
+export const { freezeRef, clearRef, loadRefCsv } = channelRefs(scopeData, () => set({ refSeq: get().refSeq + 1 }));
 
 // MATH again from the held traces on a change of its settings (a stopped scope shows it at once too).
 function remath() {

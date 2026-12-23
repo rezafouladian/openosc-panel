@@ -15,6 +15,7 @@
 import { createServer, type Socket } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { listening } from './fake-net.mts';
+import { FakeUsbTmc } from './fake-usbtmc.mts';
 
 type Ch = { on: boolean; scale: number; pos: number; offset: number; coupling: string; bw: number; term: number; gain: number };
 const FULL_BW = 1e9;
@@ -609,106 +610,24 @@ async function serveVxi11(fake: FakeTek, host: string, rpcbind: number) {
 }
 
 // ---------------------------------------------------------------- USB: USBTMC, as WebUSB shows the device
-// The WebUSB device of an MDO3104 (src/tek/io/usbtmc.ts UsbDev): interface 0 class 0xFE/3/1, bulk OUT 2, bulk IN 1.
-// A request for an answer (REQUEST_DEV_DEP_MSG_IN) is met by the next bulk IN read once the answer is made, in parts
-// of at most the size asked and PART bytes (the MDO3104's limit); a read with none to give waits (WebUSB has no
-// timeout) until close(). As on the MDO3104, an answer part asked for and not read (the device closed under it, or
-// the answer made after) stays on bulk IN, and until it is read no control request is answered.
-const PART = 161_792;
-export class FakeUsbTek {
+// The WebUSB device of an MDO3104 (scripts/fake-usbtmc.mts): answer parts of at most 161 792 bytes, the scope's own
+// session behind it (a line while an answer is pending interrupts it, as on the socket server).
+export class FakeUsbTek extends FakeUsbTmc {
   vendorId = 0x0699;
   productId = 0x0408;
   productName = 'MDO3104';
-  configuration = { configurationValue: 1, interfaces: [{ interfaceNumber: 0, alternate: { interfaceClass: 0xfe, interfaceSubclass: 3, interfaceProtocol: 1, endpoints: [
-    { endpointNumber: 1, direction: 'in', type: 'bulk' }, { endpointNumber: 2, direction: 'out', type: 'bulk' }, { endpointNumber: 3, direction: 'in', type: 'interrupt' }] } }] };
-  opened = false;
-  claimed = false;
-  clears = 0;
-  outBuf: Buffer | null = null; // the answer made and not yet sent (all of it)
-  tail: Buffer | null = null; // a part stuck on bulk IN
-  private asked: { tag: number; size: number } | null = null;
-  private waiters: (() => void)[] = [];
+  protected session: Session;
   private stop: (() => void) | null = null;
-  private session: Session;
   private fake: FakeTek;
   constructor(fake: FakeTek) {
+    super();
     this.fake = fake;
-    this.session = new Session(fake, (b) => {
-      if (this.outBuf) fake.interrupt(); // an unread answer is dropped for the new one
-      this.outBuf = b;
-      if (this.asked && !this.claimed) this.tail = this.part(); // asked for, and nobody reads any more
-      this.wake();
-    });
+    this.session = new Session(fake, (b) => this.answered(b));
   }
-
-  async open() { this.opened = true; this.stop ??= this.fake.run(); }
-  async close() {
-    if (this.claimed && this.asked && this.outBuf) this.tail = this.part(); // a read cancelled under a part
-    this.opened = this.claimed = false;
-    this.wake();
-  }
+  protected onOpen() { this.stop ??= this.fake.run(); }
+  protected dropped() { this.fake.interrupt(); }
   // Acquisitions stop with the simulator (they go on while the device is closed, as the scope's do).
   shutdown() { this.stop?.(); this.stop = null; }
-  async selectConfiguration() {}
-  async claimInterface(n: number) { if (!this.opened || n !== 0) throw new Error('cannot claim'); this.claimed = true; }
-  async clearHalt() {}
-
-  // INITIATE_CLEAR (5): pending input and output dropped; CHECK_CLEAR_STATUS (6): done. Neither while a part is stuck.
-  async controlTransferIn(setup: { request: number }, length: number) {
-    await this.until(() => !this.tail);
-    if (setup.request === 5) {
-      this.clears++;
-      this.session.clear();
-      this.outBuf = null;
-      this.asked = null;
-      return { status: 'ok' as const, data: new DataView(new Uint8Array([1]).buffer) };
-    }
-    if (setup.request === 6) return { status: 'ok' as const, data: new DataView(new Uint8Array([1, 0]).buffer, 0, length) };
-    return { status: 'stall' as const };
-  }
-
-  async transferOut(ep: number, data: Uint8Array) {
-    this.live();
-    const b = Buffer.from(data), id = b[0], tag = b[1], size = b.readUInt32LE(4);
-    if (ep !== 2 || b[2] !== (~tag & 0xff)) return { status: 'stall' };
-    if (id === 1) this.session.push(b.subarray(12, 12 + size).toString('latin1').replace(/\n$/, ''));
-    if (id === 2) this.asked = { tag, size };
-    return { status: 'ok' };
-  }
-
-  async transferIn(_ep: number, length: number) {
-    await this.until(() => !!this.tail || (!!this.outBuf && !!this.asked));
-    const msg = this.tail ?? this.part();
-    const data = msg.subarray(0, length);
-    this.tail = data.length < msg.length ? msg.subarray(data.length) : null;
-    this.wake();
-    return { status: 'ok' as const, data: new DataView(data.buffer, data.byteOffset, data.length) };
-  }
-
-  // The next part of the answer asked for, its header first (EOM on the last), out of `outBuf`.
-  private part() {
-    const { tag, size } = this.asked!;
-    const data = this.outBuf!.subarray(0, Math.min(size, PART));
-    const rest = this.outBuf!.subarray(data.length);
-    this.outBuf = rest.length ? rest : null;
-    this.asked = null;
-    const h = Buffer.alloc(12);
-    h.set([2, tag, ~tag & 0xff]);
-    h.writeUInt32LE(data.length, 4);
-    h[8] = rest.length ? 0 : 1;
-    return Buffer.concat([h, data, Buffer.alloc(-data.length & 3)]);
-  }
-
-  // Waits for `ready`, for as long as the interface is claimed (a transfer is cancelled by close()).
-  private async until(ready: () => boolean) {
-    this.live();
-    while (!ready()) {
-      await new Promise<void>((r) => this.waiters.push(r));
-      this.live();
-    }
-  }
-  private wake() { for (const w of this.waiters.splice(0)) w(); }
-  private live() { if (!this.claimed) throw new Error('The transfer was cancelled.'); }
 }
 
 // A line's units: split at ';' outside quotes.

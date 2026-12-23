@@ -6,73 +6,9 @@ import { logicRuns, type Logic } from '../lanes';
 import { N_ } from '../i18n';
 
 // ---------------------------------------------------------------- SCPI responses (IEEE 488.2)
-// Several queries in one write come back as one message: their answers joined by ';', ended by '\n'. An answer is
-// text, a quoted string (may hold ';' or '\n'), or a binary block '#N<N digits: length><bytes>' (may hold anything).
-const SEMI = 0x3b, NL = 0x0a, QUOTE = 0x22, HASH = 0x23;
-
-// The first message's length in `b` with its '\n', or -1 while incomplete: Inbox's cut (src/inbox.ts).
-export function scpiCut(b: Uint8Array) {
-  let i = 0, unitStart = true;
-  while (i < b.length) {
-    const c = b[i];
-    if (unitStart && c === HASH) {
-      const end = blockEnd(b, i);
-      if (end < 0) return -1;
-      i = end;
-      unitStart = false;
-      continue;
-    }
-    if (c === QUOTE) {
-      const close = b.indexOf(QUOTE, i + 1);
-      if (close < 0) return -1;
-      i = close + 1;
-      unitStart = false;
-      continue;
-    }
-    if (c === NL) return i + 1;
-    unitStart = c === SEMI;
-    i++;
-  }
-  return -1;
-}
-
-// Where the block starting at b[at] ('#') ends, or -1 while incomplete. '#0' (indefinite length) runs to the '\n'
-// ending the message: the scope does not send it.
-function blockEnd(b: Uint8Array, at: number) {
-  if (at + 2 > b.length) return -1;
-  const n = parseInt(String.fromCharCode(b[at + 1]), 16);
-  if (!(n > 0)) throw new Error('indefinite-length SCPI block');
-  if (at + 2 + n > b.length) return -1;
-  const size = +String.fromCharCode(...b.subarray(at + 2, at + 2 + n));
-  const end = at + 2 + n + size;
-  return end > b.length ? -1 : end;
-}
-
-// A message's answers: text (quotes kept, as sent) or a block's bytes. Without '\n'.
-export function units(msg: Uint8Array): (string | Uint8Array)[] {
-  const out: (string | Uint8Array)[] = [];
-  const dec = new TextDecoder();
-  for (let start = 0; start < msg.length;) {
-    const end = unitEnd(msg, start);
-    out.push(msg[start] === HASH ? blockData(msg, start) : dec.decode(msg.subarray(start, end)).trim());
-    if (msg[end] !== SEMI) break; // '\n' or the end
-    start = end + 1;
-  }
-  return out;
-}
-// Where the unit starting at `at` ends: its ';' or '\n', or the message's end.
-function unitEnd(msg: Uint8Array, at: number) {
-  if (msg[at] === HASH) return blockEnd(msg, at);
-  for (let i = at; i < msg.length; i++) {
-    if (msg[i] === QUOTE) i = msg.indexOf(QUOTE, i + 1) < 0 ? msg.length : msg.indexOf(QUOTE, i + 1);
-    else if (msg[i] === SEMI || msg[i] === NL) return i;
-  }
-  return msg.length;
-}
-function blockData(msg: Uint8Array, at: number) {
-  const n = parseInt(String.fromCharCode(msg[at + 1]), 16);
-  return msg.subarray(at + 2 + n, blockEnd(msg, at));
-}
+// The message framing (src/scpi.ts): an answer is text, a quoted string, or a binary block, possibly several joined
+// by ';', ended by '\n'.
+export { scpiCut, units } from '../scpi';
 
 const unquote = (s: string) => (s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s);
 
@@ -184,7 +120,7 @@ export function digLogic(data: Uint8Array, p: Preamble, lines: number[], first =
 // ---------------------------------------------------------------- the panel's settings
 export type TekVia = 'net' | 'usb'; // the socket server through the bridge, or USBTMC
 export const DIVS_X = 10, DIVS_Y = 8; // the scope's graticule (and the panel's grid)
-export const MATH_KEY = 4; // MATH's readouts and statistics: after CH1–CH4's (io scopeData.meas)
+export { MATH_KEY } from '../scopeAnalysis';
 export type TekCoupling = 'DC' | 'AC' | 'DCREJ';
 export type TekChannel = {
   on: boolean;
@@ -226,10 +162,7 @@ const BANDWIDTHS = [20e6, 250e6]; // limits; the channel's full bandwidth beside
 export const bandwidths = (full: number) => [...BANDWIDTHS.filter((b) => b < full * 0.999), full];
 
 // The step before or after `v` in `list` (sorted): the scope rounds a typed value, the panel steps through these.
-export function stepIn(list: readonly number[], v: number, dir: 1 | -1) {
-  if (dir > 0) return list.find((x) => x > v * (1 + 1e-9)) ?? list[list.length - 1];
-  return list.findLast((x) => x < v * (1 - 1e-9)) ?? list[0];
-}
+export { stepIn } from '../format';
 
 // ---------------------------------------------------------------- settings ⇄ SCPI
 // One message per group: the queries joined, the answers in the same order.

@@ -43,7 +43,7 @@ export type VbTrig = {
   pol: VbPolarity; cmp: VbCmp; lo: number; hi: number; pattern: string;
 };
 type VbStat = 'STOP' | 'ARM' | 'TRIG' | 'AUTO'; // ARM: waiting for a trigger
-export type VbReading = { v: number; at: number; over: boolean };
+type VbReading = { v: number; at: number; over: boolean };
 type PsOut = { v: number; i: number };
 export type PsRead = { v: number; i: number; cc: boolean };
 

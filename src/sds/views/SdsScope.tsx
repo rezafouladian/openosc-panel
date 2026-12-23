@@ -1,0 +1,214 @@
+// The SDS screen and the panel's own analysis. Zoom only changes the view of the downloaded samples.
+import { clsx } from 'clsx';
+import { FileSpreadsheet, Image } from 'lucide-react';
+import { useRef } from 'react';
+import { clamp, fmtHz, fmtTime, fmtVolt, stepIn } from '../../format';
+import { t } from '../../i18n';
+import { useDev } from '../../store';
+import { colors } from '../../theme';
+import { CH_COLOR, Columns, fitCanvas, ItemText, M, MenuItem, Panel, SPLIT, useChangedDraw } from '../../ui';
+import { chanSpectrum } from '../../views/ChanFft';
+import { chanMathApi, chanMathLabel, chanMathMissing, ChanMathPick } from '../../views/ChanMath';
+import { drawChannels } from '../../views/channelCanvas';
+import { channelReadouts } from '../../views/ChannelReadouts';
+import { cursorCells, edgeMark, fmtRate } from '../../views/channelText';
+import { CURSOR_CLASS, useCursorPointer } from '../../views/cursors';
+import { DragHandles } from '../../views/DragHandles';
+import { offsetDrag, type OnDrag } from '../../views/grab';
+import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
+import { CursorPick } from '../../views/Pickers';
+import { savePlotPng } from '../../views/plotPng';
+import { barWindow, drawTrace } from '../../views/scopeCanvas';
+import { fftPngParts } from '../../views/ScopeFft';
+import { MATH_COLOR } from '../../views/ScopeMath';
+import { ExportMenu, FftToggle, RunButtons, StateBadge, SweepPick, useRunKeys, ZoomToggle } from '../../views/ScopeRun';
+import { useWheelSteps } from '../../views/wheelSteps';
+import { autoset, exportCsv, force, resetStats, sdsData, setRun } from '../io';
+import { DIVS_X, DIVS_Y, type SdsChannel, type SdsScope } from '../model';
+import { useSds, type SdsState } from '../store';
+import { markerLeft, sdsDragPatch, sdsHandles, sdsWheel, trigAt, viewWindow, type SdsHandleId } from './sdsHandles';
+import { HistoryMenu, HistoryButtons, historyKey } from './SdsHistory';
+import { Sidebar, triggerText, ZOOMS, setZoom } from './SdsSettings';
+
+const get = useSds.getState;
+const mathApi = chanMathApi(get, (s, i) => s.scope.ch[i].vdiv);
+const readouts = channelReadouts(useSds, get, sdsData);
+const fft = chanSpectrum({
+  use: useSds, get, set: (p) => get().set(p),
+  channels: (s) => s.scope.ch.length, on: (s, i) => s.scope.ch[i].on, vdiv: (s, i) => s.scope.ch[i].vdiv,
+  frame: (ch) => sdsData.traces.find((tr) => tr.ch === ch)?.frame ?? null,
+  about: () => t('Spectrum of the downloaded samples across the full screen. Zoom only changes the time plot.'),
+});
+const runStop = () => setRun(get().scope.trigMode === 'STOPPED' ? get().sweep : 'STOPPED');
+const single = () => setRun('SINGLE');
+const vertical = (c: SdsChannel) => ({ on: c.on, scale: c.vdiv, offset: -c.offset, pos: 0 });
+const plotSetup = (s: SdsScope) => ({ ch: s.ch.map(vertical), trig: s.trig });
+const cells = (s: SdsState) => cursorCells(s.cursors, s.cur, plotSetup(s.scope), viewWindow(s.scope, s.zoom));
+
+export function SdsScopeView() {
+  const canvas = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null);
+  const s = useSds(), pointer = useCursorPointer(s.cursors, get);
+  useRunKeys(runStop, single, historyKey);
+  useWheelSteps(box, wheel);
+  useChangedDraw(() => {
+    const state = get(), c = canvas.current;
+    return c && { key: [state, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () =>
+      drawChannels(c, plotSetup(state.scope), sdsData.traces, sdsData.math, viewWindow(state.scope, state.zoom), state, {
+        divisions: DIVS_X, interp: state.interp, left: markerLeft(state.scope, sdsData.math ? state.math.offsetDiv : undefined),
+        refs: sdsData.refs, persist: state.persist && state.zoom.factor === 1 ? sdsData.persist : undefined,
+      }) };
+  }, []);
+  const grabs = sdsHandles(s.scope, sdsData.math ? s.math.offsetDiv : undefined).filter((g) => s.zoom.factor === 1 || g.id !== 'trig');
+  const missing = chanMathMissing(s.math, (i) => s.scope.ch[i].on);
+  return (
+    <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_340px]`}>
+      <div className="min-w-0 space-y-3">
+        <Toolbar save={() => canvas.current && saveImage(canvas.current)} />
+        {s.zoom.factor > 1 && <Overview />}
+        <div ref={box} className="relative overflow-hidden rounded-lg border border-border bg-plot"
+          title={t("Wheel: time/div (zoomed: the zoom's); over a channel's marker, its V/div. Drag a marker: position, trigger level, trigger point")}>
+          <canvas ref={canvas} {...pointer} className={clsx('block h-[clamp(320px,58vh,680px)] w-full', CURSOR_CLASS[s.cursors])} />
+          <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-between gap-3 px-3 py-1.5 font-mono text-[11px] text-muted">
+            <span className={clsx(s.zoom.factor > 1 && 'text-accent')}>{timeText(s)}</span>
+            <span className="shrink-0">T {triggerText(s.scope.trig)}</span>
+          </div>
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap gap-x-4 px-3 py-1.5 font-mono text-[11px]">
+            {s.scope.ch.map((ch, i) => ch.on && <span key={i} style={{ color: CH_COLOR[i] }}>{channelText(s, i)}<EdgeMark mark={markOf(s, i)} /></span>)}
+            {sdsData.math && <span style={{ color: MATH_COLOR }}>{chanMathLabel(s.math, s.mathR)}</span>}
+            {sdsData.refs.map((r, i) => r && <span key={i} className="opacity-60" style={{ color: CH_COLOR[i] }}>R{i + 1}</span>)}
+            {s.persist > 0 && <span className="text-muted">{t('PERSIST')} · {s.zoom.factor > 1 ? t('hidden while zoomed') : sdsData.persist.records}</span>}
+            {missing && <span className="text-amber">{missing}</span>}
+          </div>
+          <DragHandles grabs={grabs} onDrag={drag} />
+          <HistoryButtons />
+          <readouts.Picker />
+        </div>
+        {s.fft && <fft.Spectrum />}
+        <Panel title={t('Measurements')} right={<span className="flex gap-2"><readouts.Button /><ResetStatsButton onClick={resetStats} /></span>}>
+          {sdsData.traces.map(({ ch, frame }) => frame.clipped && s.scope.ch[ch].on && <ClipNote key={ch} name={`CH${ch + 1}`} />)}
+          {sdsData.math?.clipped && <ClipNote name="M" />}
+          {s.back > 0 && <p className="mb-1.5 text-xs text-accent">{t('History −{back}: the values of that capture; the statistics stay those of every capture', { back: s.back })}</p>}
+          <readouts.Rows />
+          {s.cursors !== 'OFF' && <Columns className="mt-2 border-t border-border pt-1.5 font-mono text-xs text-accent" head={<b>{t('CUR')}</b>}>
+            {cells(s).map((cell) => <M key={cell.l} {...cell} />)}
+          </Columns>}
+          {s.fft && <div className="mt-2 font-mono text-xs"><fft.Cells /></div>}
+        </Panel>
+      </div>
+      <Sidebar api={mathApi} missing={missing} />
+    </div>
+  );
+}
+
+function Toolbar({ save }: { save: () => void }) {
+  const s = useSds(), mode = s.scope.trigMode, running = mode !== 'STOPPED', zoom = s.zoom.factor > 1;
+  const ready = sdsData.traces.some(({ ch }) => s.scope.ch[ch].on);
+  return (
+    <div className="@container/bar flex flex-wrap items-center gap-2">
+      <RunButtons running={running} single={mode === 'SINGLE'} runStop={runStop} onSingle={single} force={force} canForce={running && !s.triggered}
+        auto={autoset} autoTitle={t("The scope's Autoset: it changes the vertical, timebase and trigger settings")} />
+      <StateBadge state={!running ? 'STOP' : s.triggered ? 'TRIG' : mode === 'AUTO' ? 'AUTO' : 'ARM'} />
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+        <ChanMathPick m={s.math} api={mathApi} hint={(op) => t('{op}, worked out in the browser: each channel is its own acquisition, so a stable triggered signal (or Single).', { op })} />
+        <ZoomToggle on={zoom} onChange={(on) => setZoom(on ? 2 : 1, 0.5)} title={t('Magnify the downloaded samples. Drag the window above the plot to pan.')} />
+        <CursorPick value={s.cursors} onChange={(cursors) => s.set({ cursors })} />
+        <FftToggle on={s.fft} onChange={(on) => s.set({ fft: on })} />
+        <HistoryMenu />
+        <SweepPick value={s.sweep === 'NORMAL' ? 'NORM' : 'AUTO'} onChange={(m) => {
+          const sweep = m === 'NORM' ? 'NORMAL' : 'AUTO';
+          s.set({ sweep });
+          if (mode === 'AUTO' || mode === 'NORMAL') setRun(sweep);
+        }} />
+        <ExportMenu id="sds-export">
+          <MenuItem onClick={exportCsv} disabled={!ready}><ItemText Icon={FileSpreadsheet} label="CSV" hint={t('Full screen samples in seconds and volts')} /></MenuItem>
+          <MenuItem onClick={save} disabled={!ready}><ItemText Icon={Image} label="PNG" hint={t('Plot, settings and measurements')} /></MenuItem>
+        </ExportMenu>
+      </div>
+    </div>
+  );
+}
+
+const drag: OnDrag<SdsHandleId | 'math'> = (id, from, dx, dy) => {
+  const { math, scope, set, patch } = get();
+  if (id === 'math') set({ math: { ...math, offsetDiv: offsetDrag(from, dy, DIVS_Y) } });
+  else patch(sdsDragPatch(scope, id, from, dx, dy));
+};
+
+function wheel(dir: 1 | -1, e: WheelEvent) {
+  const over = (e.target as Element).closest<HTMLElement>('[data-handle]')?.dataset.handle ?? null;
+  const { scope, zoom, patch } = get();
+  if (zoom.factor > 1 && !over?.startsWith('ch')) return setZoom(stepIn(ZOOMS, zoom.factor, dir === 1 ? -1 : 1), zoom.center);
+  const change = sdsWheel(scope, over, dir);
+  if (change) patch(change);
+}
+
+function timeText({ scope, zoom }: SdsState) {
+  const f = sdsData.traces[0]?.frame;
+  return [`${fmtTime(scope.tdiv / zoom.factor)}/div`, zoom.factor > 1 && `×${zoom.factor}`,
+    f && fmtRate(1 / f.xinc), f && t('{n} pts', { n: f.volts.length }), scope.trdl && t('delay {t}', { t: fmtTime(scope.trdl) })].filter(Boolean).join(' · ');
+}
+function channelText({ scope }: SdsState, i: number) {
+  const c = scope.ch[i];
+  return [`CH${i + 1} ${fmtVolt(c.vdiv)}/div ${c.coupling} ×${c.attn}`, c.bwLimit && 'BW 20 MHz',
+    c.offset && t('offset {v}', { v: fmtVolt(c.offset) })].filter(Boolean).join(' · ');
+}
+// CLIP, or an arrow when the trace leaves the screen's top or bottom (edgeMark), in the shown window.
+function markOf({ scope, zoom }: SdsState, i: number) {
+  const frame = sdsData.traces.find((x) => x.ch === i)?.frame;
+  return frame ? edgeMark(frame, vertical(scope.ch[i]), viewWindow(scope, zoom)) : '';
+}
+// As the VirtualBench's and Tektronix's labels: CLIP a red badge, an arrow in amber, each with why.
+function EdgeMark({ mark }: { mark: string }) {
+  if (mark === 'clip') return <b className="ml-1.5 rounded bg-danger px-1 text-on-danger" title={t('The ADC clipped: levels read wrong. Raise volts/div or move the trace.')}>CLIP</b>;
+  return mark && <b className="ml-1.5 text-amber" title={t('Off screen: raise volts/div or move the trace.')}>{mark}</b>;
+}
+
+function saveImage(canvas: HTMLCanvasElement) {
+  const s = get(), c = colors(), spectrum = s.fft && fft.canvas.current;
+  savePlotPng(spectrum ? [canvas, spectrum] : [canvas], (add) => {
+    add([s.info?.model ?? 'SDS', timeText(s), triggerText(s.scope.trig)], ' · ', c.muted);
+    s.scope.ch.forEach((ch, i) => {
+      if (!ch.on) return;
+      const m = sdsData.meas.get(i), mark = markOf(s, i);
+      add([channelText(s, i), ...(mark ? [mark === 'clip' ? 'CLIP' : mark] : []), ...(m ? [fmtHz(m.freq), `Vpp ${fmtVolt(m.vpp)}`] : [])], '   ', c.ch[i]);
+    });
+    sdsData.refs.forEach((f, i) => { if (f) add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], '', c.ch[i]); });
+    if (s.back) add([t('history −{n}', { n: s.back })], '', c.accent);
+    if (sdsData.math) add([chanMathLabel(s.math, s.mathR)], ' ', c.math);
+    add(cells(s).map(({ l, v }) => `${l} ${v}`), '   ', c.accent);
+    if (spectrum) {
+      const model = fft.model(), parts = fftPngParts(model, fft.notes(model));
+      add(parts.caption, ' · ', c.fft);
+      add(parts.cells, '   ', c.fft);
+      add(parts.notes, ' ', c.amber);
+    }
+  }, `siglent-sds-${Date.now()}.png`);
+}
+
+function Overview() {
+  const canvas = useRef<HTMLCanvasElement>(null), delta = useRef(0);
+  useWheelSteps(canvas, wheel);
+  useChangedDraw(() => {
+    const c = canvas.current, s = get();
+    return c && { key: [s, c.clientWidth, useDev.getState().theme], draw: () => {
+      const { g, W, H, dpr } = fitCanvas(c), { factor, center } = s.zoom;
+      const { t0, span } = viewWindow(s.scope, { factor: 1, center: 0.5 });
+      for (const { ch, frame } of sdsData.traces) {
+        const v = s.scope.ch[ch];
+        if (v.on) drawTrace(g, W, H, frame, (x) => H * (0.5 - (x + v.offset) / (v.vdiv * DIVS_Y)), colors().ch[ch], 'live', t0, span, s.interp, dpr);
+      }
+      barWindow(g, W, H, trigAt(s.scope) * W, (center - 0.5 / factor) * W, (center + 0.5 / factor) * W, dpr);
+    } };
+  }, []);
+  const move = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const box = e.currentTarget.getBoundingClientRect(), x = clamp((e.clientX - box.left) / box.width, 0, 1);
+    const { factor, center } = get().zoom;
+    if (e.type === 'pointerdown') {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      delta.current = Math.abs(x - center) <= 0.5 / factor ? center - x : 0;
+    }
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) setZoom(factor, x + delta.current);
+  };
+  return <canvas ref={canvas} className="block h-10 w-full cursor-pointer touch-none rounded-lg border border-border bg-plot"
+    title={t('The whole record: drag the lit window, click to move it, wheel to zoom')} onPointerDown={move} onPointerMove={move} />;
+}

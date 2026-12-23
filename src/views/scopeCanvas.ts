@@ -133,10 +133,10 @@ function recordGaps(g: CanvasRenderingContext2D, W: number, H: number, w: Record
 }
 
 // Also the VirtualBench scope's (src/vb/views/vbCanvas.ts).
-export function drawGrid(g: CanvasRenderingContext2D, W: number, H: number, dpr: number) {
-  const dx = W / 10, dy = H / 8;
+export function drawGrid(g: CanvasRenderingContext2D, W: number, H: number, dpr: number, divisions = 10) {
+  const dx = W / divisions, dy = H / 8, ticks = divisions * 5;
   g.beginPath();
-  for (let i = 1; i < 10; i++) { g.moveTo(i * dx, 0); g.lineTo(i * dx, H); }
+  for (let i = 1; i < divisions; i++) { g.moveTo(i * dx, 0); g.lineTo(i * dx, H); }
   for (let i = 1; i < 8; i++) { g.moveTo(0, i * dy); g.lineTo(W, i * dy); }
   strokeGrid(g, dpr);
   // Centre cross and its ticks: one path, one stroke.
@@ -144,7 +144,7 @@ export function drawGrid(g: CanvasRenderingContext2D, W: number, H: number, dpr:
   g.beginPath();
   g.moveTo(W / 2, 0); g.lineTo(W / 2, H);
   g.moveTo(0, H / 2); g.lineTo(W, H / 2);
-  for (let i = 0; i <= 50; i++) { g.moveTo((i * W) / 50, H / 2 - 3 * dpr); g.lineTo((i * W) / 50, H / 2 + 3 * dpr); }
+  for (let i = 0; i <= ticks; i++) { g.moveTo((i * W) / ticks, H / 2 - 3 * dpr); g.lineTo((i * W) / ticks, H / 2 + 3 * dpr); }
   for (let i = 0; i <= 40; i++) { g.moveTo(W / 2 - 3 * dpr, (i * H) / 40); g.lineTo(W / 2 + 3 * dpr, (i * H) / 40); }
   g.stroke();
 }
@@ -212,10 +212,10 @@ export const clampY = (y: number, H: number) => clamp(y, -2, H + 2);
 // The VirtualBench's and Tektronix scope's marks: each channel's 0 V tag on the left (Y: volts → canvas y), the
 // trigger level on its source (`level`, null elsewhere: a dashed line tagged T), the trigger point's triangle on top
 // when trigX (canvas x) is on screen.
-export function channelMarks(g: CanvasRenderingContext2D, W: number, H: number, chans: { i: number; Y: (v: number) => number; level: number | null }[], trigX: number, dpr: number) {
+export function channelMarks(g: CanvasRenderingContext2D, W: number, H: number, chans: { i: number; left?: number; Y: (v: number) => number; level: number | null }[], trigX: number, dpr: number) {
   const c = colors();
-  for (const { i, Y, level } of chans) {
-    marker(g, 0, clampY(Y(0), H), c.ch[i], String(i + 1), 'right', dpr);
+  for (const { i, Y, level, left = 0 } of chans) {
+    marker(g, left * dpr, clampY(Y(0), H), c.ch[i], String(i + 1), 'right', dpr);
     if (level === null) continue;
     const y = clampY(Y(level), H);
     g.strokeStyle = c.ch[i] + c.trigAlpha;

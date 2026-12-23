@@ -33,6 +33,6 @@ export function DragHandles<Id extends string>({ grabs, onDrag }: { grabs: Grab<
   return grabs.map((g) => (
     <div key={g.id} data-handle={g.id} aria-hidden style={{ ...g.style, width: GRAB, height: GRAB }}
       onPointerDown={(e) => press(g, e)} onPointerMove={(e) => move(g, e)}
-      className={clsx('absolute z-10 touch-none select-none', g.axis === 'x' ? 'cursor-ew-resize' : 'cursor-ns-resize')} />
+      className={clsx('pointer-events-auto absolute z-10 touch-none select-none', g.axis === 'x' ? 'cursor-ew-resize' : 'cursor-ns-resize')} />
   ));
 }

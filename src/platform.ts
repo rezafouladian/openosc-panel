@@ -9,6 +9,6 @@ export function hostOs(): HostOs {
   return 'other';
 }
 
-// The udev rules for both instruments (linux/70-openosc-panel.rules), and the command that installs them.
+// The udev rules for the USB instruments (linux/70-openosc-panel.rules), and the command that installs them.
 const UDEV_RULES = 'https://raw.githubusercontent.com/rezafouladian/openosc-panel/main/linux/70-openosc-panel.rules';
 export const UDEV_INSTALL = `sudo wget -O /etc/udev/rules.d/70-openosc-panel.rules ${UDEV_RULES} && sudo udevadm control --reload-rules`;

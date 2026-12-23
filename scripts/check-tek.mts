@@ -4,6 +4,7 @@
 import { assert, near, passed } from './assert.mts';
 import { until } from './fake-device.mts';
 import { FakeTek, FakeUsbTek, serveFakeTek } from './tek-fake.mts';
+import { fakeWebUsb, noWebUsb } from './fake-usbtmc.mts';
 import { localBridge } from './fake-net.mts';
 import { logicAt, logicBit } from '../src/lanes.ts';
 import { AFG_FUNCS, afgCommands, afgFn, afgOf, bandwidths, dvmCommands, dvmOf, dvmReadingOf, dvmReadQuery, isMeasEvent, DIG_SRC, digLogic, digOf, trigSrcOf, MATH_KEY, chOf, columns, curveFrame, preamble, preambleFits, recordWindow, scpiCut, screenWindow, settingCommands, stepIn, takenWith, TDIVS, units, vdivs, viewWindow, zoomOf, zoomRange, zoomScales, type TekAfg, type TekScope } from '../src/tek/model.ts';
@@ -876,25 +877,14 @@ globalThis.WebSocket = class extends Plain {
   const fake = new FakeTek();
   fake.curveMs = 5;
   const dev = new FakeUsbTek(fake);
-  const listeners = new Set<(e: { device: unknown }) => void>();
-  let granted: FakeUsbTek[] = [], picks = 0;
-  Object.defineProperty(globalThis.navigator, 'usb', { configurable: true, value: {
-    getDevices: async () => granted,
-    requestDevice: async (o: { filters: { vendorId: number; classCode?: number }[] }) => {
-      picks++;
-      assert.deepEqual(o.filters, [{ vendorId: 0x0699, classCode: 0xfe, subclassCode: 3 }], 'the chooser lists Tektronix USBTMC devices');
-      granted = [dev];
-      return dev;
-    },
-    addEventListener: (_t: string, fn: (e: { device: unknown }) => void) => listeners.add(fn),
-    removeEventListener: (_t: string, fn: (e: { device: unknown }) => void) => listeners.delete(fn),
-  } });
+  const usb = fakeWebUsb([], dev);
 
   // A reply a session left unread: the device clear at connection drops it, so *IDN? gets its own.
   dev.outBuf = Buffer.from('0\n');
   await connect({ via: 'usb' });
   assert.equal(tek().link, 'connected', tek().error ?? '');
-  assert.equal(picks, 1, 'the chooser the first time');
+  assert.equal(usb.picks, 1, 'the chooser the first time');
+  assert.deepEqual(usb.filters, [{ vendorId: 0x0699, classCode: 0xfe, subclassCode: 3 }], 'the chooser lists Tektronix USBTMC devices');
   assert.equal(dev.clears, 1, 'a device clear at connection');
   assert.equal(tek().info?.via, 'usb');
   assert.equal(tek().info?.model, 'MDO3104');
@@ -925,7 +915,7 @@ globalThis.WebSocket = class extends Plain {
   await until(() => !dev.opened, 'the device is closed');
   await connect({ via: 'usb' });
   assert.equal(tek().link, 'connected');
-  assert.equal(picks, 1, 'no chooser for a scope granted before');
+  assert.equal(usb.picks, 1, 'no chooser for a scope granted before');
 
   // No answer (the scope never sends one): the link drops, the device is closed, and a new session clears it.
   fake.curveMs = 6000;
@@ -943,10 +933,10 @@ globalThis.WebSocket = class extends Plain {
   await until(() => tek().frameSeq >= 2, 'captures after the clear');
 
   // Unplugged: the link says so.
-  for (const fn of listeners) fn({ device: dev });
+  usb.unplug(dev);
   assert.equal(tek().link, 'disconnected');
   assert.match(tek().error ?? '', /unplugged/);
-  assert.equal(listeners.size, 0, 'the link stops listening');
+  assert.equal(usb.listeners.size, 0, 'the link stops listening');
 
   // Stuck with nothing to drain it (a part that never ends): the clear gives up with a reason, no endless wait.
   dev.tail = Buffer.alloc(0);
@@ -958,7 +948,7 @@ globalThis.WebSocket = class extends Plain {
   assert.match(tek().error ?? '', /USB interface does not answer/);
   assert.ok(performance.now() - t0 < 3000, 'within a few seconds');
   dev.shutdown();
-  Object.defineProperty(globalThis.navigator, 'usb', { configurable: true, value: undefined });
+  noWebUsb();
 }
 
 function near5(got: number | undefined, want: number) { return got !== undefined && Math.abs(got - want) < Math.abs(want) * 1e-6; }

@@ -3,7 +3,7 @@
 // auto range on the side. Laid out as the other meters (src/vb/views/VbDmm.tsx).
 import { clsx } from 'clsx';
 import { Download, RotateCcw } from 'lucide-react';
-import { useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import uPlot from 'uplot';
 import { fmtStable } from '../../format';
 import { downloadCsv } from '../../io/core';
@@ -11,7 +11,7 @@ import { N_, t } from '../../i18n';
 import { axis, legendIn, legendValue, Plot } from '../../Plot';
 import { decimate } from '../../recording';
 import { heldIdx, spanAtLeast, windowExtent } from '../../stats';
-import { METER_STEPS, MeterDistribution, MeterStats, MeterTrend } from '../../views/dmmTrend';
+import { METER_STEPS, MeterDistribution, MeterStats, MeterTrend, MeterBigValue } from '../../views/dmmTrend';
 import { useDev } from '../../store';
 import { colors } from '../../theme';
 import { Btn, CH_COLOR, Panel, Seg, SIDE, SPLIT, Stat, Toggle, useNow } from '../../ui';
@@ -66,23 +66,7 @@ function Readout() {
 }
 
 function BigValue({ r, unit, live }: { r: TekDvmReading | null; unit: string; live: boolean }) {
-  const prev = useRef<number | undefined>(undefined);
-  let text = '—', shown = unit;
-  if (r?.v != null) {
-    const f = fmtStable(r.v, unit, unit === 'Hz' ? 5 : DIGITS, prev.current);
-    prev.current = f.exp;
-    const i = f.text.lastIndexOf(' ');
-    [text, shown] = [f.text.slice(0, i), f.text.slice(i + 1)];
-  }
-  return (
-    <div className="@container flex items-end justify-center gap-4 py-6">
-      <span className={clsx('font-mono text-[length:clamp(3rem,14cqw,7rem)] leading-none font-bold tabular-nums', live ? 'text-accent' : 'text-muted')}
-        style={live ? { textShadow: '0 0 28px color-mix(in srgb, var(--color-accent) var(--glow-text), transparent)' } : undefined}>
-        {text}
-      </span>
-      <span className="mb-2 font-mono text-3xl font-semibold text-muted">{shown}</span>
-    </div>
-  );
+  return <MeterBigValue value={r?.v ?? null} over={false} unit={unit} live={live} digits={unit === 'Hz' ? 5 : DIGITS} />;
 }
 
 // Why the reading is missing or doubtful: auto range still moving the V/div, the scope's qualifier, or no value yet.

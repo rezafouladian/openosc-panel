@@ -20,13 +20,14 @@ const field = 'w-full rounded-md border border-border bg-canvas px-2.5 py-1.5 fo
 
 // `storeKey`: the localStorage key of the fields; `ours`: whether the page's own bridge relays to this family (its
 // /vb/hello); `onConnect` is given the bridge to use (the page's own when it relays). `protocols`: network protocols to
-// pick from (the first by default), each with its note in place of `text.netNote`.
-export function LinkCard({ storeKey, ours, usbOk, busy, text, protocols, onConnect }: {
-  storeKey: string; ours: (hello: { bridge?: string; vb?: boolean; tek?: number }) => boolean; usbOk: boolean; busy: boolean; text: LinkText;
-  protocols?: Protocol[]; onConnect: (c: LinkChoice) => void;
+// pick from (the first by default), each with its note in place of `text.netNote`. `netOnly`: the instrument is
+// reached over the network only (no USB), so no Network / USB choice is shown.
+export function LinkCard({ storeKey, ours, usbOk, busy, text, protocols, netOnly, onConnect }: {
+  storeKey: string; ours: (hello: { bridge?: string; vb?: boolean; tek?: number; sdm?: number; sds?: number }) => boolean; usbOk: boolean; busy: boolean; text: LinkText;
+  protocols?: Protocol[]; netOnly?: boolean; onConnect: (c: LinkChoice) => void;
 }) {
   const [saved, setSaved] = useState(() => remembered<LinkChoice>(storeKey, (s) => ({
-    via: s.via === 'usb' ? 'usb' : 'net', host: s.host ?? '', bridge: s.bridge ?? DEFAULT_BRIDGE,
+    via: s.via === 'usb' && !netOnly ? 'usb' : 'net', host: s.host ?? '', bridge: s.bridge ?? DEFAULT_BRIDGE,
     proto: protocols?.some((p) => p.id === s.proto) ? s.proto : protocols?.[0].id,
   })));
   const own = useOwnBridge(ours);
@@ -41,12 +42,14 @@ export function LinkCard({ storeKey, ours, usbOk, busy, text, protocols, onConne
     <>
       <h1 className="text-xl font-semibold">{text.title}</h1>
       <p className="mt-1 text-sm text-muted">{text.intro}</p>
-      <Seg
-        className="mt-4"
-        value={saved.via}
-        onChange={(via) => update({ via })}
-        options={[{ id: 'net', label: label(<Network size={13} />, t('Network')), disabled: busy }, { id: 'usb', label: label(<Usb size={13} />, 'USB'), disabled: busy }]}
-      />
+      {!netOnly && (
+        <Seg
+          className="mt-4"
+          value={saved.via}
+          onChange={(via) => update({ via })}
+          options={[{ id: 'net', label: label(<Network size={13} />, t('Network')), disabled: busy }, { id: 'usb', label: label(<Usb size={13} />, 'USB'), disabled: busy }]}
+        />
+      )}
       {saved.via === 'net'
         ? <NetFields saved={saved} update={update} own={own} text={text} protocols={protocols} busy={busy} onEnter={() => ready && !busy && go()} />
         : <UsbNotes ok={usbOk} text={text} />}
