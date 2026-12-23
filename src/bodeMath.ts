@@ -101,10 +101,14 @@ export function zResonance(zs: ZPt[]): { f: number; z: number } | null {
   }
   return null;
 }
+type BodeRef = 'passband' | 'peak' | 'notch' | 'start' | 'stop';
 type At = { f: number; v: number } | null; // a crossing: its frequency and the value it reports
 export type BodeResults = {
   centre: { f: number; db: number; notch: boolean } | null;
-  ref: 'passband' | 'peak'; // what f1/f2 are 3 dB under (a notch: each side's highest gain)
+  // What f1 and f2 are 3 dB under ('notch': that side's highest gain). 'start' / 'stop': none, the reference gain is
+  // that end of the sweep and it isn't flat, so the passband lies beyond it (a low-pass swept from its corner up,
+  // a notch swept from inside its skirts).
+  ref: [BodeRef, BodeRef];
   f1: number | null; f2: number | null; bw: number | null; gm: At; pm: At;
   slope: number | null; // dB/decade over the last decade swept (the whole sweep when shorter)
 };
@@ -116,6 +120,21 @@ const NOTCH_DB = 6;
 // then f1/f2 are its resonance's half-power width, the number that matters there.
 const FLAT_DB_DEC = 3, FLAT_SPAN_DEC = 0.3, PASSBAND_DB = 20;
 export const wrap180 = (d: number) => d - 360 * Math.ceil((d - 180) / 360); // (-180, 180]
+
+// `pts` minus a reference (both sorted by f, the ref's phase continuous): the ref interpolated in log f at each point,
+// points outside its range dropped. Each phase difference is wrapped: the two curves were unwrapped from their own
+// first points, so they can sit a whole 360° apart. Make the result continuous afterwards.
+export function normalise(pts: BodePt[], ref: { f: number; v: number; ph: number }[]): BodePt[] {
+  const out: BodePt[] = [], last = ref.length - 1;
+  let j = 0;
+  for (const p of pts) {
+    if (!ref.length || p.f < ref[0].f || p.f > ref[last].f) continue;
+    while (j < last - 1 && ref[j + 1].f < p.f) j++;
+    const a = ref[j], b = ref[Math.min(j + 1, last)], k = b.f === a.f ? 0 : Math.log(p.f / a.f) / Math.log(b.f / a.f);
+    out.push({ f: p.f, db: p.db - (a.v + (b.v - a.v) * k), ph: wrap180(p.ph - (a.ph + (b.ph - a.ph) * k)) });
+  }
+  return out;
+}
 // Where `level` lies between a and b (0 at a, 1 at b); a flat pair crosses nothing.
 const between = (a: number, b: number, level: number) => (a === b || (level < a && level < b) || (level > a && level > b) ? null : (level - a) / (b - a));
 const logF = (p: BodePt, q: BodePt, t: number) => p.f * (q.f / p.f) ** t; // log-f interpolation
@@ -162,7 +181,9 @@ function passbandEnd(pts: BodePt[], dir: 1 | -1, peak: number): number | null {
   let j = e + dir;
   while (j >= 0 && j < pts.length && span(j) < FLAT_SPAN_DEC) j += dir;
   if (j < 0 || j >= pts.length) return null; // the sweep is shorter than the span: can't tell
-  const flat = Math.abs(pts[j].db - pts[e].db) / span(j) < FLAT_DB_DEC;
+  // Every point of the span, not only its far one: across a notch both skirts can read the same gain.
+  let flat = true;
+  for (let k = e + dir; k !== j + dir; k += dir) flat &&= Math.abs(pts[k].db - pts[e].db) < FLAT_DB_DEC * span(j);
   return flat && pts[e].db >= peak - PASSBAND_DB ? pts[e].db : null;
 }
 
@@ -176,20 +197,37 @@ function rolloff(pts: BodePt[]): number | null {
   return b.db - (p.db + t * (q.db - p.db));
 }
 
+// The end of the sweep the passband lies beyond: the highest gain is at that end, which isn't a passband.
+const beyondEnd = (pts: BodePt[], high: number) => (high === 0 ? 'start' : high === pts.length - 1 ? 'stop' : null);
+
+// A notch's f1/f2, each 3 dB under its side's highest gain. A side whose highest gain is the sweep's end, and that
+// end not flat, has no passband to be under.
+function notchBounds(pts: BodePt[], c: number, highs: number[], ends: (number | null)[]): Pick<BodeResults, 'ref' | 'f1' | 'f2' | 'bw'> {
+  const r1: BodeRef = pts[0].db >= highs[0] && ends[0] === null ? 'start' : 'notch';
+  const r2: BodeRef = pts[pts.length - 1].db >= highs[1] && ends[1] === null ? 'stop' : 'notch';
+  const f1 = r1 === 'notch' ? bound(pts, c, -1, highs[0] - 3, true) : null;
+  const f2 = r2 === 'notch' ? bound(pts, c, 1, highs[1] - 3, true) : null;
+  return { ref: [r1, r2], f1, f2, bw: f1 !== null && f2 !== null ? f2 - f1 : null };
+}
+
 export function bodeResults(pts: BodePt[]): BodeResults {
   const { gm, pm } = margins(pts), slope = rolloff(pts);
-  if (!pts.length) return { centre: null, ref: 'peak', f1: null, f2: null, bw: null, gm, pm, slope };
+  if (!pts.length) return { centre: null, ref: ['peak', 'peak'], f1: null, f2: null, bw: null, gm, pm, slope };
   let high = 0, low = 0;
   pts.forEach((p, i) => { if (p.db > pts[high].db) high = i; if (p.db < pts[low].db) low = i; });
   const below = extreme(pts, low, -1, true), above = extreme(pts, low, 1, true);
   const rise = Math.min(below, above) - pts[low].db;
   const drop = pts[high].db - Math.max(extreme(pts, high, -1, false), extreme(pts, high, 1, false));
   const notch = rise >= NOTCH_DB && rise > drop, c = notch ? low : high;
-  const ends = [passbandEnd(pts, 1, pts[high].db), passbandEnd(pts, -1, pts[high].db)].filter((v) => v !== null);
-  const level = (ends.length ? Math.max(...ends) : pts[high].db) - 3;
-  const f1 = bound(pts, c, -1, notch ? below - 3 : level, notch);
-  const f2 = bound(pts, c, 1, notch ? above - 3 : level, notch);
-  const ref = ends.length && !notch ? 'passband' : 'peak';
-  return { centre: { f: pts[c].f, db: pts[c].db, notch }, ref, f1, f2, bw: f1 !== null && f2 !== null ? f2 - f1 : null, gm, pm, slope };
+  const ends = [passbandEnd(pts, 1, pts[high].db), passbandEnd(pts, -1, pts[high].db)];
+  if (notch) return { centre: { f: pts[c].f, db: pts[c].db, notch }, ...notchBounds(pts, c, [below, above], ends), gm, pm, slope };
+  const flat = ends.filter((v) => v !== null);
+  const beyond = flat.length ? null : beyondEnd(pts, high);
+  if (beyond) return { centre: { f: pts[high].f, db: pts[high].db, notch }, ref: [beyond, beyond], f1: null, f2: null, bw: null, gm, pm, slope };
+  const level = (flat.length ? Math.max(...flat) : pts[high].db) - 3;
+  const f1 = bound(pts, c, -1, level, false);
+  const f2 = bound(pts, c, 1, level, false);
+  const ref = flat.length ? 'passband' : 'peak';
+  return { centre: { f: pts[c].f, db: pts[c].db, notch }, ref: [ref, ref], f1, f2, bw: f1 !== null && f2 !== null ? f2 - f1 : null, gm, pm, slope };
 }
 

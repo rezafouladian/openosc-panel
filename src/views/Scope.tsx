@@ -1,15 +1,16 @@
 import { clsx } from 'clsx';
-import { AudioWaveform, ChevronDown, Eraser, Info, Download, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
+import { AudioWaveform, ChevronDown, Eraser, Info, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Sparkles, Waves, Zap, ZoomIn } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fwHas, REDUCTIONS, type Reduction, genHalvesScope, HALVED_NOTE, interleaveBlockers, isRolling, MODELS, ONE_INPUT, oneInput, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
-import { approxFreq } from '../meas';
-import { timeWindow, type Refs } from '../frame';
+import { REDUCTIONS, type Reduction, HALVED_NOTE, interleaveBlockers, isRolling, vdiv } from '../device';
+import { ch2Off, cmdOff, genHalved, interleaveNote, interleaveOff, memDepths, probeChoices, samplesShown, scopeChannels, stepAt, useDevice, vdivSteps } from './screens';
+import { approxFreq, type MeasKey } from '../meas';
+import { mathUnit, timeWindow, type Refs } from '../frame';
 import { fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
 import { N_, t } from '../i18n';
-import { mathShown, patchCh, useDev, type Channel, type CursorMode, type State } from '../store';
+import { mathSet, mathShown, patchCh, useDev, type Channel, type CursorMode, type State } from '../store';
 import { colors } from '../theme';
-import { Btn, CH_COLOR, Columns, ItemText, M, Menu, MenuItem, Panel, Row, Seg, Select, Slider, Stepper, Toggle, SIDE, SPLIT, useChangedDraw, useToast } from '../ui';
+import { Btn, CH_COLOR, Columns, M, Menu, MenuItem, Panel, Row, Seg, Select, Slider, Stepper, Toggle, SIDE, SPLIT, useChangedDraw, useToast } from '../ui';
 import { CaptureButtons, ChannelSwitch, Coupling, Fold, HorizontalFold, KEYS_HELP, TriggerFold, useFold, useScopeKeys } from './ScopeCapture';
 import { fftPngText, SpectrumPanel, SpectrumReadout } from './ScopeFft';
 import { trigText } from './ScopeTrigger';
@@ -21,9 +22,10 @@ import { ScopeOverview } from './ScopeOverview';
 import { PersistChip, persistPngText, PersistSection } from './ScopePersist';
 import { useShown, useXyGuard, useXyPointer, XyBelow, XyControls, xyLabels, xyReadout, type XyPointer } from './ScopeXy';
 import { draw } from './scopeCanvas';
-import { CsvInput, MenuRows, refRows } from './refMenu';
+import { MenuRows, refRows } from './refMenu';
+import { CsvInput, ExportMenu, ItemText, type ExportItem } from './exports';
+import { savePng, type PngRow } from './png';
 import { HistorySteps } from './HistorySteps';
-import { savePlotPng, type PngText } from './plotPng';
 import { CursorPick, InterpPick, interpLabel } from './Pickers';
 import { cursorDrag, CURSOR_CLASS, hasT, hasV, SIDEWAYS, type Cur } from './cursors';
 
@@ -32,7 +34,7 @@ export function Scope() {
   // Not the whole scopeStatus: it is a new object every status poll (500 ms), and this is the whole view.
   const stat = useDev((st) => st.scopeStatus.stat);
   const srate = useDev((st) => st.scopeStatus.srate);
-  const halved = genHalvesScope(useDev((st) => st.model), useDev((st) => st.gen));
+  const halved = genHalved(useDevice(), useDev((st) => st.gen));
   const patch = useDev((st) => st.patch);
   const { xy, cursors: shownCursors, fft: showFft } = useShown();
   const { toast, say, hold } = useToast();
@@ -50,7 +52,7 @@ export function Scope() {
   const auto = async () => { hold(t('Auto setup… (frame reads paused)')); say(await io.scopeAuto(), 4000); };
   const closePicker = useCallback(() => setPicking(false), []);
   const save = async (fmt: ExportFmt) => {
-    if (fmt === 'png') return savePng(canvas.current!, showFft ? fftCanvas.current : null, cur.current, shownCursors);
+    if (fmt === 'png') return savePng(showFft && fftCanvas.current ? [canvas.current!, fftCanvas.current] : [canvas.current!], pngRows(showFft, cur.current, shownCursors), colors().plot, `scope-${Date.now()}.png`);
     hold(t('Fetching full record…'));
     await io.exportScope(fmt);
     hold(null);
@@ -68,8 +70,7 @@ export function Scope() {
         <div className="@container/bar">
           <div className="flex flex-wrap items-center gap-2 @max-[46rem]/bar:gap-1">
             <CaptureButtons>
-              <Btn onClick={() => void io.scopeForce()} disabled={stat !== 'WAIT'} title={t('Force a trigger (TFORce)')}><Zap size={13} /> <span className="@max-6xl/bar:sr-only">{t('Force')}</span></Btn>
-              <Btn onClick={() => void auto()} title={t('Auto setup')}><Sparkles size={13} /> <span className="@max-6xl/bar:sr-only">{t('Auto')}</span></Btn>
+              <ForceAuto waiting={stat === 'WAIT'} auto={auto} />
             </CaptureButtons>
             <PlotTools onExport={(fmt) => void save(fmt)} refs={refs} onRefs={() => setRefs(io.scopeData.refs)} say={say} />
           </div>
@@ -119,15 +120,16 @@ function zoomText(st: State): string | null {
   const k = io.screenWindow(r.samples, r.interval, r.origin0, st.scope).len / z.len;
   return `${fmtTime((z.len * r.interval) / 10)}/div · zoom ×${k >= 10 ? Math.round(k) : +k.toPrecision(2)}`;
 }
-const tdivText = (st: State) => zoomText(st) ?? `${fmtTime(TIMEBASES[st.scope.tb])}/div`;
+const tdivText = (st: State) => zoomText(st) ?? `${fmtTime(st.scope.tb)}/div`;
 
 function PlotHeader({ s, srate, halved }: { s: State['scope']; srate: number; halved: boolean }) {
   const tdiv = useDev(tdivText), zoomed = useDev((st) => io.heldZoom(st) !== null), back = useDev((st) => st.scopeHistory);
+  const rollTb = useDevice().scope.rollTb;
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between px-3 py-1.5 font-mono text-[11px] text-muted">
       <span>
         <span className={clsx(zoomed && 'text-accent')}>{tdiv}</span> · {fmtSps(srate)}{halved && <span className="text-amber" title={t(HALVED_NOTE)}> {t('(GEN: max /2)')}</span>} · {t('{n}K pts', { n: (s.mdepth / 1024).toFixed(0) })}
-        {!back && !isRolling(s) && s.mdepth / srate > 1 && <CaptureAge />}
+        {!back && !isRolling(s, rollTb) && s.mdepth / srate > 1 && <CaptureAge />}
         {back > 0 && <span className="text-accent"> · {t('history −{n}', { n: back })}</span>}
       </span>
       <span>T {trigText(s.trig)}</span>
@@ -150,15 +152,15 @@ function reductionTag(s: State['scope'], ch: number) {
 function ChannelLabels({ s, xy, refs }: { s: State['scope']; xy: boolean; refs: Refs }) {
   useFrameTick(); // the Auto tags follow the frames
   const m = useDev((st) => st.math), shown = useDev(mathShown), math = shown ? m : null;
-  const r = useDev((st) => st.mathR), axes = useDev((st) => st.xyAxes);
-  const labels = xy ? xyLabels({ scope: s, xyAxes: axes, math: m, mathR: r }, shown) : null;
+  const r = useDev((st) => st.mathR), mathIn = useDev((st) => st.mathIn), mathPts = useDev((st) => st.mathPts), mathAc = useDev((st) => st.mathAc), axes = useDev((st) => st.xyAxes);
+  const ms = { math: m, mathR: r, mathIn, mathPts, mathAc }, labels = xy ? xyLabels({ scope: s, xyAxes: axes, ...ms }, shown) : null;
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex gap-4 px-3 py-1.5 font-mono text-[11px]">
       {labels?.map((l) => <span key={l.ch} style={{ color: l.ch === 'math' ? MATH_COLOR : CH_COLOR[l.ch] }}>{l.text}</span>)}
       {!xy && s.ch.map((c, i) => c.on && (
         <span key={i} style={{ color: CH_COLOR[i] }}>CH{i + 1} {fmtVolt(vdiv(c))}/div {c.coup} ×{c.probe}{reductionTag(s, i)}</span>
       ))}
-      {!xy && math && <span style={{ color: MATH_COLOR }}>{mathLabel(math, r)}</span>}
+      {!xy && math && <span style={{ color: MATH_COLOR }}>{mathLabel(ms)}</span>}
       {!xy && refs.map((r, i) => r && <span key={`r${i}`} className="opacity-60" style={{ color: CH_COLOR[i] }} title={t("Reference on CH{n}'s scale", { n: i + 1 })}>R{i + 1}</span>)}
       {!xy && <PersistChip />}
     </div>
@@ -181,7 +183,7 @@ function PlotTools({ onExport, refs, onRefs, say }: { onExport: (fmt: ExportFmt)
         <HistoryMenu refs={refs} onChange={onRefs} say={say} />
       </>}
       <span role="img" aria-label={t(KEYS_HELP)} title={t(KEYS_HELP)} className="text-muted pointer-coarse:hidden"><Keyboard size={15} /></span>
-      <ExportMenu onExport={onExport} />
+      <ScopeExport onExport={onExport} />
     </div>
   );
 }
@@ -223,32 +225,25 @@ function HistoryButtons() {
 }
 
 type ExportFmt = 'csv' | 'png' | 'sr';
-const EXPORTS: { fmt: ExportFmt; Icon: LucideIcon; label: string; hint: string }[] = [
+const EXPORTS: ExportItem<ExportFmt>[] = [
   { fmt: 'csv', Icon: FileSpreadsheet, label: 'CSV', hint: N_('Full record, for a spreadsheet') },
   { fmt: 'png', Icon: ImageDown, label: 'PNG', hint: N_('Plot image, as shown') },
   { fmt: 'sr', Icon: AudioWaveform, label: N_('PulseView (.sr)'), hint: N_('Full record, for PulseView or sigrok-cli') },
 ];
 
-
-function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
+function ScopeExport({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
   const onHistory = useDev(io.onHistory);
-  return (
-    <Menu id="scope-export" title={t('Save the full record or the plot')} className="w-64 text-xs"
-      trigger={<><Download size={13} /> <span className="@max-6xl/bar:sr-only">{t('Export')}</span> <ChevronDown size={12} className="@max-6xl/bar:hidden" /></>}>
-      {EXPORTS.map(({ fmt, Icon, label, hint }) => (
-        <MenuItem key={fmt} onClick={() => onExport(fmt)}>
-          <ItemText Icon={Icon} label={label} hint={onHistory && fmt !== 'png' ? t('The held record in full, not the history frame shown') : t(hint)} />
-        </MenuItem>
-      ))}
-    </Menu>
-  );
+  const items = EXPORTS.map((e) => ({
+    ...e, label: t(e.label), hint: onHistory && e.fmt !== 'png' ? t('The held record in full, not the history frame shown') : t(e.hint),
+  }));
+  return <ExportMenu id="scope-export" title={t('Save the full record or the plot')} items={items} onExport={onExport} />;
 }
 
 // History, the meter's name for the group: persistence above the reference waveforms R1/R2 (io.scopeData.refs: the
 // trace on screen held, or this app's CSV export loaded back).
 function HistoryMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void; say: (m: string) => void }) {
   const ch = useDev((st) => st.scope.ch);
-  const chans = oneInput(useDev((st) => st.model)) ? [0 as const] : [0, 1] as const;
+  const dev = useDevice(), chans = scopeChannels(dev);
   const file = useRef<HTMLInputElement>(null);
   const pick = (act: () => string | null | void) => {
     const msg = act();
@@ -258,7 +253,7 @@ function HistoryMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void
   const load = async (f: File) => {
     const r = io.loadRefCsv(await f.text());
     onChange();
-    say('error' in r ? `${f.name}: ${r.error}` : r.skipped ? t('{name} loaded (CH2 skipped: {why})', { name: f.name, why: t(ONE_INPUT) }) : t('{name} loaded', { name: f.name }));
+    say('error' in r ? `${f.name}: ${r.error}` : r.skipped ? t('{name} loaded (CH2 skipped: {why})', { name: f.name, why: ch2Off(dev) ?? '' }) : t('{name} loaded', { name: f.name }));
   };
   const rows = refRows({
     chans, on: (i) => ch[i].on, held: (i) => !!refs[i], csvHint: t('A CSV exported here: {list}', { list: chans.map((i) => `CH${i + 1} → R${i + 1}`).join(', ') }),
@@ -297,16 +292,27 @@ function InterleaveState({ requested, state }: { requested: State['scope']['inte
   return <p className="text-[11px] text-amber">{why.length ? t('Not in force: {why}', { why: why.join(', ') }) : t('Not in force')}</p>;
 }
 
+// Off with the reason where the device doesn't list TFORce / AUToscale.
+function ForceAuto({ waiting, auto }: { waiting: boolean; auto: () => Promise<void> }) {
+  const dev = useDevice(), forceOff = cmdOff(dev, 'TFORce'), autoOff = cmdOff(dev, 'AUToscale');
+  return (
+    <>
+      <Btn onClick={() => void io.scopeForce()} disabled={!waiting || !!forceOff} title={forceOff ?? t('Force a trigger (TFORce)')}><Zap size={13} /> <span className="@max-6xl/bar:sr-only">{t('Force')}</span></Btn>
+      <Btn onClick={() => void auto()} disabled={!!autoOff} title={autoOff ?? t('Auto setup')}><Sparkles size={13} /> <span className="@max-6xl/bar:sr-only">{t('Auto')}</span></Btn>
+    </>
+  );
+}
+
 function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: Partial<Channel>) => void }) {
-  const color = CH_COLOR[i], probes = useDev((s) => probesFor(s.idn?.fw));
+  const dev = useDevice(), color = CH_COLOR[i], probes = probeChoices(dev), steps = vdivSteps(dev);
   return (
     <div className={clsx('space-y-3', !c.on && 'pointer-events-none opacity-40')}>
-      <Stepper label={t("Volts/div")} value={VDIV_MV.indexOf(c.vdivMv)} count={VDIV_MV.length} display={fmtVolt(vdiv(c))} color={color} onChange={(k) => onChange({ vdivMv: VDIV_MV[k] })} />
+      <Stepper label={t("Volts/div")} value={stepAt(steps, c.vdivMv)} count={steps.length} display={fmtVolt(vdiv(c))} color={color} onChange={(k) => onChange({ vdivMv: steps[k] })} />
       {/* Screen position; the meter takes ±4 div of analog offset around its own view shift (shiftDiv). */}
       <Slider label={c.shiftDiv ? t('Position (meter view {shift})', { shift: `${c.shiftDiv > 0 ? '+' : ''}${c.shiftDiv.toFixed(2)}` }) : t('Position')} value={c.offsetDiv}
         {...offsetRange(c)} step={OFFSET_STEP} reset={c.shiftDiv} show={`${c.offsetDiv.toFixed(2)} div`} color={color} onChange={(offsetDiv) => onChange({ offsetDiv })} />
       <Row label={t("Probe")}>
-        <Select label={t('CH{n} probe', { n: i + 1 })} value={c.probe} options={probes.map((p) => ({ id: p, label: `×${p}` }))} onChange={(probe) => onChange({ probe })} />
+        <Select label={t('CH{n} probe', { n: i + 1 })} off={cmdOff(dev, 'CHAN1:PROB')} value={c.probe} options={probes.map((p) => ({ id: p, label: `×${p}` }))} onChange={(probe) => onChange({ probe })} />
       </Row>
     </div>
   );
@@ -342,20 +348,21 @@ function Sidebar({ s, set, say }: {
 
 function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State['scope']>) => void }) {
   const status = useDev((st) => st.scopeStatus);
-  const model = useDev((st) => st.model);
-  const halved = genHalvesScope(model, useDev((st) => st.gen));
-  const { depths: memory, interleave } = MODELS[model];
-  const depths = memory.map((d) => (s.ch[0].on && s.ch[1].on ? d / 2 : d));
-  const why = interleave ? undefined : t(ONE_INPUT); // INTL=NONE
+  const dev = useDevice();
+  const halved = genHalved(dev, useDev((st) => st.gen));
+  const depths = memDepths(dev, s.ch);
+  const why = interleaveOff(dev), interleave = !why;
   return (
     <div className="space-y-3">
       <Row label={t('Points / channel')}>
-        <Select label={t('Memory depth')} value={depths.reduce((b, d) => (Math.abs(d - s.mdepth) < Math.abs(b - s.mdepth) ? d : b))} options={depths.map((d) => ({ id: d, label: `${d / 1024}K` }))} onChange={(mdepth) => set({ mdepth })} />
+        {depths.length
+          ? <Select label={t('Memory depth')} value={depths.reduce((b, d) => (Math.abs(d - s.mdepth) < Math.abs(b - s.mdepth) ? d : b))} options={depths.map((d) => ({ id: d, label: `${d / 1024}K` }))} onChange={(mdepth) => set({ mdepth })} />
+          : <span className="font-mono" title={cmdOff(dev, 'ACQ:MDEP')}>{`${+(s.mdepth / 1024).toFixed(1)}K`}</span>}
       </Row>
       <Row label={t('Sample rate')}><span className="font-mono">{fmtSps(status.srate)}</span></Row>
       {halved && <p className="flex gap-1.5 text-[11px] text-amber"><Info size={13} className="shrink-0" /> {t(HALVED_NOTE)}</p>}
-      <Toggle label={t("Roll mode (slow timebases)")} on={s.roll} onChange={(roll) => set({ roll })} />
-      {fwHas(useDev((st) => st.idn?.fw), 'mean') && <Samples value={s.reduction} set={set} />}
+      <Toggle label={t("Roll mode (slow timebases)")} on={s.roll} onChange={(roll) => set({ roll })} disabled={!!cmdOff(dev, 'ACQ:ROLL')} />
+      {samplesShown(dev) && <Samples value={s.reduction} set={set} />}
       <Interpolation />
       <Row label={t("CH1 interleave")}>
         <Seg
@@ -363,10 +370,8 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
           options={[{ id: 'OFF', label: t('Off'), disabled: !interleave, title: why }, { id: 'ON', label: t('On'), disabled: !interleave || s.ch[1].on, title: why }, { id: 'AUTO', label: t('Auto'), disabled: !interleave, title: why }]}
         />
       </Row>
-      {interleave ? <>
-        <InterleaveState requested={s.interleave} state={status.interleave} />
-        <p className="text-[11px] text-muted">{model === 'ZT703S' ? t('On: CH1 at 200 MSa/s with CH2 off (experimental on the ZT703S). Auto: CH1 alone at 10 or 25 ns/div.') : t('On: CH1 at 200 MSa/s with CH2 off. Auto: CH1 alone at 10 or 25 ns/div.')}</p>
-      </> : <p className="text-[11px] text-muted">{t('{why}: no interleave.', { why: t(ONE_INPUT) })}</p>}
+      {interleave && <InterleaveState requested={s.interleave} state={status.interleave} />}
+      <p className="text-[11px] text-muted">{interleaveNote(dev)}</p>
     </div>
   );
 }
@@ -388,8 +393,8 @@ function Interpolation() {
 }
 
 // The cursor readouts (panel and PNG): ΔT and 1/ΔT, ΔV per channel on.
-function cursorCells(mode: CursorMode, c: Cur, s: State['scope'], zoom: State['zoom']) {
-  const dt = Math.abs((c.b - c.a) * timeWindow(s, io.scopeData.frames[0], zoom).span);
+function cursorCells(mode: CursorMode, c: Cur, s: State['scope'], zoom: State['zoom'], rollTb: number) {
+  const dt = Math.abs((c.b - c.a) * timeWindow(s, io.scopeData.frames[0], zoom, rollTb).span);
   const cells: { key: string; l: string; v: number; unit: string }[] = [];
   if (hasT(mode)) cells.push({ key: 'dt', l: 'ΔT', v: dt, unit: 's' }, { key: '1dt', l: '1/ΔT', v: dt ? 1 / dt : NaN, unit: 'Hz' });
   if (hasV(mode)) s.ch.forEach((ch, i) => ch.on && cells.push({ key: `dv${i}`, l: `ΔV CH${i + 1}`, v: Math.abs(c.yb - c.ya) * 8 * vdiv(ch), unit: 'V' }));
@@ -405,6 +410,7 @@ function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDr
   const [, setDragTick] = useState(0);
   useEffect(() => { onDrag.current = () => setDragTick((n) => n + 1); }, [onDrag]);
   const exps = useRef(new Map<string, number>()); // sticky SI prefix per readout (fmtStable)
+  const rollTb = useDevice().scope.rollTb;
   const fmt = (key: string, v: number, unit: string, digits: number) => {
     const r = fmtStable(v, unit, digits, exps.current.get(key));
     exps.current.set(key, r.exp);
@@ -421,7 +427,7 @@ function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDr
         {fft && <SpectrumReadout />}
         {cursors !== 'OFF' && (
           <Columns className="border-t border-border pt-1.5 text-accent" head={<span className="font-bold" title={t("drag the lines on the plot")}>{t('CUR')}</span>}>
-            {cursorCells(cursors, cur.current, s, zoom).map((m) => <M key={m.key} l={m.l} v={fmt(m.key, m.v, m.unit, 4)} />)}
+            {cursorCells(cursors, cur.current, s, zoom, rollTb).map((m) => <M key={m.key} l={m.l} v={fmt(m.key, m.v, m.unit, 4)} />)}
           </Columns>
         )}
       </div>
@@ -465,7 +471,7 @@ function useWheelZoom(ref: React.RefObject<HTMLCanvasElement | null>) {
 // only when something drawn changed: a new frame array, the settings, the cursors, the canvas size.
 // Zoomed: hidden and kept (its grid is of the normal screen). Roll (entered by a sweep change, which doesn't clear
 // it): nothing added, so nothing shown.
-const persistShown = (st: State) => st.persist !== 0 && !io.heldZoom(st) && !isRolling(st.scope);
+const persistShown = (st: State) => st.persist !== 0 && !io.heldZoom(st) && !isRolling(st.scope, st.caps.scope.rollTb);
 
 function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.RefObject<Cur>, xyAt: React.RefObject<XyPointer>, xyLine: React.RefObject<HTMLParagraphElement | null>) {
   useChangedDraw(() => {
@@ -473,10 +479,12 @@ function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.
     const math = mathShown(st), zoom = io.heldZoom(st);
     const persist = persistShown(st) ? io.scopeData.persist : null;
     const hist = io.scopeData.hist;
+    const p = st.scopeMark, ch = p ? (+p[0] as 0 | 1 | 2) : 0, meas = p && io.shownMeas()[ch];
+    const mark = p && meas ? { ch, key: p.slice(2) as MeasKey, meas, marks: io.shownMarks()[ch] } : null;
     return {
-      key: [io.scopeData.frames, hist, io.scopeData.refs, io.scopeData.math, math, st.math, st.mathR, st.scope, zoom, st.cursors, st.xy, st.xyStyle, st.xyAxes, xyAt.current, st.scopeInterp, st.theme, persist, io.scopeData.persist.version, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio],
+      key: [io.scopeData.frames, hist, p, io.scopeData.meas, io.scopeData.refs, io.scopeData.math, math, st.math, st.mathR, st.mathIn, st.mathPts, st.mathAc, st.scope, zoom, st.cursors, st.xy, st.xyStyle, st.xyAxes, xyAt.current, st.scopeInterp, st.theme, persist, io.scopeData.persist.version, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio],
       draw: () => {
-        draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: hist ? hist.math : io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? { style: st.xyStyle, axes: st.xyAxes, math: math ? st.math : null, r: st.mathR, pointer: xyAt.current } : null, zoom, st.scopeInterp, io.scopeData.record?.samples ?? 0, persist, hist?.frames ?? null);
+        draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: hist ? hist.math : io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? { style: st.xyStyle, axes: st.xyAxes, math: math ? { ...mathSet(st), scale: st.math.scale, offsetDiv: st.math.offsetDiv, unit: mathUnit(st.math.op, st.math.perR) } : null, pointer: xyAt.current } : null, zoom, st.scopeInterp, io.scopeData.record?.samples ?? 0, persist, hist?.frames ?? null, st.caps.scope.rollTb, mark, !!st.caps.commands);
         if (xyLine.current) xyLine.current.textContent = xyReadout();
       },
     };
@@ -488,15 +496,12 @@ function fmtSps(r: number) {
   return r >= 1e6 ? `${+(r / 1e6).toPrecision(3)} MSa/s` : r >= 1e3 ? `${+(r / 1e3).toPrecision(3)} kSa/s` : `${+r.toPrecision(3)} Sa/s`;
 }
 
-// The plot as on screen (FFT too when shown) on the plot's background, with the settings, basic
-// readouts per channel and the notes for readings known to be off written below.
-function savePng(trace: HTMLCanvasElement, spectrum: HTMLCanvasElement | null, cur: Cur, cursors: CursorMode) {
-  savePlotPng(spectrum ? [trace, spectrum] : [trace], (add) => pngLines(add, spectrum !== null, cur, cursors), `scope-${Date.now()}.png`);
-}
-
-function pngLines(add: PngText, withFft: boolean, cur: Cur, cursors: CursorMode) {
+// The plot as on screen (FFT too when shown), with the settings, basic readouts per channel and the notes for
+// readings known to be off written below.
+function pngRows(withFft: boolean, cur: Cur, cursors: CursorMode) {
   const { scope: s, scopeStatus, xy } = useDev.getState();
-  const notes: string[] = [];
+  const rows: PngRow[] = [], notes: string[] = [];
+  const add = (parts: string[], sep: string, color: string) => { rows.push({ parts, sep, color }); };
   add([
     tdivText(useDev.getState()), fmtSps(scopeStatus.srate), t('{n}K pts', { n: (s.mdepth / 1024).toFixed(0) }),
     t('trigger {trig}', { trig: trigText(s.trig) }),
@@ -512,13 +517,13 @@ function pngLines(add: PngText, withFft: boolean, cur: Cur, cursors: CursorMode)
     }
     add(parts, '   ', colors().ch[i]);
   });
-  const mathText = xy ? xyText.find((l) => l.ch === 'math')?.text : mathShown(st) && mathLabel(st.math, st.mathR);
+  const mathText = xy ? xyText.find((l) => l.ch === 'math')?.text : mathShown(st) && mathLabel(st);
   if (mathText) add([mathText], ' ', colors().math);
   if (!xy) io.scopeData.refs.forEach((r, i) => r && add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], ' ', colors().ch[i]));
   if (st.scopeHistory) add([t('history −{back} / {n}: an earlier frame the panel fetched, readouts from its points', { back: st.scopeHistory, n: io.scopeData.history.length })], ' ', colors().accent);
   const persist = !xy && persistShown(st) ? persistPngText() : null;
   if (persist) add([persist], ' ', colors().muted);
-  const cells = cursorCells(cursors, cur, s, io.heldZoom(st));
+  const cells = cursorCells(cursors, cur, s, io.heldZoom(st), st.caps.scope.rollTb);
   if (cells.length) add(['CUR', ...cells.map((m) => `${m.l} ${fmtStable(m.v, m.unit, 4).text}`)], '   ', colors().accent);
   if (withFft) {
     const fft = fftPngText();
@@ -527,4 +532,5 @@ function pngLines(add: PngText, withFft: boolean, cur: Cur, cursors: CursorMode)
     notes.push(...fft.notes);
   }
   for (const note of notes) add(note.split(' '), ' ', colors().amber);
+  return rows;
 }

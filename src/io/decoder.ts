@@ -1,9 +1,10 @@
 // The meter's protocol decoder: its result and events (all firmware with DEC:*), and from FW.v022 its setup
 // (`dec` slice: protocol and settings, DEC:PROT / DEC:UART:BAUD …). Read only while the Decoder workspace is
 // shown (scopeLoop → readDecoder); leaving it switches the decoder off (leaveDecoder), nothing else runs elsewhere.
-import { fwHas } from '../device';
 import { DEC_FIELDS, decArg, decFields, decProtocol, decReadFields, decValue, type DecEvent, type DecKey, type Decoder, type DecRes, type DecSetup, type DecTable } from '../decoder';
-import { ctl, downloadCsv, get, link, localAt, now, on, remote, set } from './core';
+import { t } from '../i18n';
+import { headOf } from '../link';
+import { ctl, downloadCsv, fail, get, link, localAt, now, on, remote, set } from './core';
 
 const POLL_MS = 500, CFG_MS = 5000, DATA_MS = 5000; // a long capture's CSV is hundreds of KB
 const SETTLE_MS = 1500; // after an edit: the meter's answers may predate it
@@ -11,30 +12,39 @@ const text = new TextDecoder();
 const due = { poll: 0, cfg: 0 };
 let hash = '';
 
-const decSetup = () => fwHas(get().idn?.fw, 'v022');
+const decSetup = () => !!get().caps.decoder?.setup;
+const crsfBaud = () => !!get().caps.decoder?.crsfBaud;
 
 // The edit order the meter needs: the protocol first (it switches the decoder on or off), then the
 // settings in force for it. Nothing for settings of another protocol.
-export function decDiff(a: DecSetup, b: DecSetup): string[] {
+export function decDiff(a: DecSetup, b: DecSetup, crsf = false): string[] {
   const out = a.prot !== b.prot ? [`DEC:PROT ${b.prot}`] : [];
-  for (const k of decFields(b.prot, b)) if (a[k] !== b[k]) out.push(`${DEC_PATH(k)} ${decArg(k, b[k])}`);
+  for (const k of decFields(b.prot, b, crsf)) if (a[k] !== b[k]) out.push(`${DEC_PATH(k)} ${decArg(k, b[k])}`);
   return out;
 }
 const DEC_PATH = (k: DecKey) => DEC_FIELDS[k].path;
 
 // One batch, one toast on a refusal. Then the meter's values: at once after a refusal (the field goes back
 // to what the meter kept), else at the next poll after the edit settles (a protocol's own settings).
+// A clicked protocol the meter still doesn't run after the refusal is one its firmware lacks (-224): named, not
+// remembered, so the next click asks again. Judged on the read-back: a refused setting in the batch keeps its toast.
 export async function flushDec(a: DecSetup, b: DecSetup) {
-  const c = decDiff(a, b);
+  const c = decDiff(a, b, crsfBaud());
   if (!c.length) return;
-  const err = await ctl(c);
-  if (err) await readDecCfg(true).catch(() => {}); // a stall: the next readback brings it
-  else due.cfg = now() + SETTLE_MS;
+  const clicked = a.prot !== b.prot && b.prot !== 'OFF' ? b.prot : null;
+  const err = await ctl(c, undefined, !!clicked);
+  if (!err) { due.cfg = now() + SETTLE_MS; return; }
+  await readDecCfg(true).catch(() => {}); // a stall: the next readback brings it
+  if (!clicked) return;
+  const lacks = get().dec.prot !== clicked;
+  fail(lacks
+    ? t("This meter's firmware doesn't decode {protocol}: update OpenOSC", { protocol: decProtocol(clicked)?.label ?? clicked })
+    : t('{cmds} → {err}', { cmds: c.map(headOf).join('; '), err }));
 }
 
 async function readDecCfg(force = false) {
   const [prot] = await link.texts(['DEC:PROT?']);
-  const p = decProtocol(prot.trim().toUpperCase());
+  const p = decProtocol(prot.trim().toUpperCase(), crsfBaud());
   const keys = p ? decReadFields(p) : [];
   const replies = keys.length ? await link.texts(keys.map((k) => `${DEC_PATH(k)}?`)) : [];
   const vals: Partial<DecSetup> = { prot: p?.id ?? 'OFF' };

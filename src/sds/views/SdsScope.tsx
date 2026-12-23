@@ -6,7 +6,8 @@ import { clamp, fmtHz, fmtTime, fmtVolt, stepIn } from '../../format';
 import { t } from '../../i18n';
 import { useDev } from '../../store';
 import { colors } from '../../theme';
-import { CH_COLOR, Columns, fitCanvas, ItemText, M, MenuItem, Panel, SPLIT, useChangedDraw } from '../../ui';
+import { CH_COLOR, Columns, fitCanvas, M, MenuItem, Panel, SPLIT, useChangedDraw } from '../../ui';
+import { ItemText } from '../../views/exports';
 import { chanSpectrum } from '../../views/ChanFft';
 import { chanMathApi, chanMathLabel, chanMathMissing, ChanMathPick } from '../../views/ChanMath';
 import { drawChannels } from '../../views/channelCanvas';
@@ -21,7 +22,7 @@ import { savePlotPng } from '../../views/plotPng';
 import { barWindow, drawTrace } from '../../views/scopeCanvas';
 import { fftPngParts } from '../../views/ScopeFft';
 import { MATH_COLOR } from '../../views/ScopeMath';
-import { ExportMenu, FftToggle, RunButtons, StateBadge, SweepPick, useRunKeys, ZoomToggle } from '../../views/ScopeRun';
+import { ScopeExportMenu, FftToggle, RunButtons, StateBadge, SweepPick, useRunKeys, ZoomToggle } from '../../views/ScopeRun';
 import { useWheelSteps } from '../../views/wheelSteps';
 import { autoset, exportCsv, force, resetStats, sdsData, setRun } from '../io';
 import { DIVS_X, DIVS_Y, type SdsChannel, type SdsScope } from '../model';
@@ -119,10 +120,10 @@ function Toolbar({ save }: { save: () => void }) {
           s.set({ sweep });
           if (mode === 'AUTO' || mode === 'NORMAL') setRun(sweep);
         }} />
-        <ExportMenu id="sds-export">
+        <ScopeExportMenu id="sds-export">
           <MenuItem onClick={exportCsv} disabled={!ready}><ItemText Icon={FileSpreadsheet} label="CSV" hint={t('Full screen samples in seconds and volts')} /></MenuItem>
           <MenuItem onClick={save} disabled={!ready}><ItemText Icon={Image} label="PNG" hint={t('Plot, settings and measurements')} /></MenuItem>
-        </ExportMenu>
+        </ScopeExportMenu>
       </div>
     </div>
   );

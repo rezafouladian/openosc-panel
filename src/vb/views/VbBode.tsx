@@ -1,12 +1,14 @@
 // The VirtualBench Bode page: the shared view (views/BodeKit.tsx) over io/bode.ts's sweep, with the input and output
 // channels picked from the scope's, and their coupling.
+import { Download } from 'lucide-react';
 import { useMemo } from 'react';
 import { bodeResults } from '../../bodeMath';
 import { download } from '../../download';
 import { fmtHz, fmtVolt } from '../../format';
 import { t } from '../../i18n';
-import { Row, Seg, Select } from '../../ui';
-import { bodeCsv, BodeLayout, continuous, Results, sweepSpec, SweepWiring, type BodeCtl } from '../../views/BodeKit';
+import { Btn, Row, Seg, Select } from '../../ui';
+import { BodeLayout, continuous, sweepSpec, SweepWiring, type BodeCtl } from '../../views/BodeKit';
+import { sweepCells, sweepCsv } from '../../views/bodeText';
 import * as vb from '../io';
 import { GEN_SINE_MAX, vbBodeEta } from '../model';
 import { useVb, type VbBode as Sweep } from '../store';
@@ -33,9 +35,11 @@ export function VbBode() {
     t('Accuracy and timing not yet measured on a live VirtualBench.'),
   ];
   return (
-    <BodeLayout ctl={ctl} spec={spec} results={(planned) => <Results pts={pts} res={res} planned={planned} />} limits={limits}
+    <BodeLayout ctl={ctl} spec={spec} cells={(planned) => sweepCells(res, pts.length, planned)} limits={limits}
       wiring={<SweepWiring gen="FGEN" inp={name(b.inp)} out={name(b.out)} />} field={<Channels b={b} />}
-      onExport={() => download(`virtualbench-bode-${Date.now()}.csv`, new Blob([bodeCsv(pts)], { type: 'text/csv' }))} />
+      actions={() => (
+        <Btn className="w-full" disabled={!pts.length || b.running} onClick={() => download(`virtualbench-bode-${Date.now()}.csv`, new Blob([sweepCsv(pts)], { type: 'text/csv' }))}><Download size={13} /> {t('Export CSV')}</Btn>
+      )} />
   );
 }
 

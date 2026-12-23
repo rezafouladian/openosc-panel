@@ -6,12 +6,13 @@
 // `win` and `scale` say where a device frame sits in its record (samples first…end − 1, `interval`
 // seconds apart) and how its bytes became volts: enough to read the same window again. The screen spans
 // `len` samples from `start` (fractional on a sparse screen, see screenWindow).
-import { isRolling, TIMEBASES, type Reduction } from './device';
+import { isRolling, type Reduction } from './device';
 
 export type RecordWindow = { first: number; end: number; interval: number; start: number; len: number };
 type Scale = { yinc: number; zero: number; yref: number }; // volts = (byte − yref − zero) · yinc
 export type Frame = {
   ch: 0 | 1; seq: number; xinc: number; xorig: number; volts: Float32Array; lo?: Float32Array; hi?: Float32Array; mean?: boolean;
+  off?: Uint8Array; // MATH ratio: 1 where off scale (OFF_SCALE), left out of the readouts
   win?: RecordWindow; scale?: Scale;
   screen?: number; clipped?: boolean; // full-rate FFT data: samples across the screen; any on an ADC rail
 };
@@ -43,17 +44,17 @@ type TimeView = Parameters<typeof isRolling>[0] & { trig: { pos: number } };
 
 // A rolling record has no trigger. A stopped one under Roll settings (Auto, Stop after a Single) keeps its
 // trigger and is placed by it, as on the device (bench 0.30.0).
-export const rolls = (s: TimeView, f: Frame) => isRolling(s) && !triggered(f);
+export const rolls = (s: TimeView, f: Frame, rollTb: number) => isRolling(s, rollTb) && !triggered(f);
 
 // The time span across the plot: the frame's own window. Roll (Auto, ≥ 200 ms/div) fills from the
 // right: a record still shorter than the screen ends at its right edge, at the real timebase, as on the device.
 // No frame: time 0 (the trigger) at the trigger point, where a frame would put it (references still show).
 // Zoomed: the zoom's window, so a step redraws the frames held at once, until its own read arrives.
-export function timeWindow(s: TimeView, f0: Frame | undefined, zoom: { start: number; len: number } | null) {
-  const screen = 10 * TIMEBASES[s.tb];
+export function timeWindow(s: TimeView, f0: Frame | undefined, zoom: { start: number; len: number } | null, rollTb: number) {
+  const screen = 10 * s.tb;
   if (!f0) return { t0: -(s.trig.pos / 100) * screen, span: screen };
   const fspan = f0.xinc * f0.volts.length, w = f0.win;
-  if (rolls(s, f0) && fspan < screen) return { t0: f0.xorig + fspan - screen, span: screen };
+  if (rolls(s, f0, rollTb) && fspan < screen) return { t0: f0.xorig + fspan - screen, span: screen };
   const v = zoom ?? w;
   return w && v ? { t0: f0.xorig + (v.start - w.first) * w.interval, span: v.len * w.interval } : { t0: f0.xorig, span: fspan };
 }
@@ -143,42 +144,144 @@ export function xyPair(frames: Frame[]): [Frame, Frame] | null {
 export type XySrc = 'CH1' | 'CH2' | 'MATH';
 export type XyAxisData = { v: Float32Array; scale: number; offsetDiv: number };
 export function xySource(pair: [Frame, Frame], src: XySrc, ch: readonly { scale: number; offsetDiv: number }[],
-  math: { op: MathOp; scale: number; offsetDiv: number; r: number } | null): XyAxisData | null {
+  math: (MathSet & { scale: number; offsetDiv: number }) | null): XyAxisData | null {
   if (src !== 'MATH') { const i = src === 'CH1' ? 0 : 1; return { v: pair[i].volts, ...ch[i] }; }
-  return math && { v: xyMath(pair, math.op, math.r), scale: math.scale, offsetDiv: math.offsetDiv };
+  const v = math && xyMath(pair, math);
+  return v && { v, scale: math!.scale, offsetDiv: math!.offsetDiv };
 }
 // One slot: every redraw of a held pair (and a MATH-vs-MATH plot's second axis) reuses it.
-let xyMathOf: { a: Frame; b: Frame; op: MathOp; r: number; v: Float32Array } | null = null;
-function xyMath([a, b]: [Frame, Frame], op: MathOp, r: number) {
-  const c = xyMathOf;
-  if (c?.a !== a || c.b !== b || c.op !== op || c.r !== r) xyMathOf = { a, b, op, r, v: mathFrame(a, b, op, r).volts };
+let xyMathOf: { a: Frame; b: Frame; key: string; v: Float32Array | null } | null = null;
+function xyMath([a, b]: [Frame, Frame], m: MathSet) {
+  const c = xyMathOf, key = `${m.op} ${m.r} ${m.input} ${m.pts} ${m.ac} ${m.recDt}`;
+  if (c?.a !== a || c.b !== b || c.key !== key) xyMathOf = { a, b, key, v: xyValues(mathFrame([a, b], m)) };
   return xyMathOf!.v;
 }
 
-// MATH (the meter's ui/scope/source.cpp combines per sample too): CH1 op CH2 on the pair's own time axis.
-// Samples only (xyPair): the min of a sum is not the sum of the mins. `ch` stays CH1's: unused by draw and measure.
-export type MathOp = 'ADD' | 'SUB' | 'MUL';
-const COMBINE: Record<MathOp, (x: number, y: number) => number> = { ADD: (x, y) => x + y, SUB: (x, y) => x - y, MUL: (x, y) => x * y };
-// r: ÷ R (Ω), so CH1−CH2 over a series resistor reads its current (A), CH1×CH2 ÷ R power (W).
-export function mathFrame(a: Frame, b: Frame, op: MathOp, r = 1): Frame {
-  const f = COMBINE[op], volts = new Float32Array(a.volts.length);
-  for (let i = 0; i < volts.length; i++) volts[i] = f(a.volts[i], b.volts[i]) / r;
-  return { ch: a.ch, seq: a.seq, xinc: a.xinc, xorig: a.xorig, win: a.win, volts };
+// X-Y has no edge to clamp to: an off-scale ratio sample is NaN, drawn nowhere and out of the hover mean.
+const xyValues = (f: Frame | null) => (f?.off ? f.volts.map((x, i) => (f.off![i] ? NaN : x)) : f?.volts ?? null);
+
+// MATH, as the meter's (docs/SCOPE_MATH.md, ui/scope/source.cpp), from samples only: the min of a sum is not the
+// sum of the mins. Two-channel operations take CH1 and CH2 of one acquisition (xyPair), the others `input` alone.
+// `ch` stays the source's: unused by draw and measure.
+export type MathOp = 'ADD' | 'SUB' | 'MUL' | 'DIV' | 'INT' | 'DIFF' | 'AVG';
+export const PAIR_OPS: readonly MathOp[] = ['ADD', 'SUB', 'MUL', 'DIV'];
+export const ONE_OPS: readonly MathOp[] = ['INT', 'DIFF', 'AVG'];
+export const isPairOp = (op: MathOp | 'OFF') => op === 'OFF' || PAIR_OPS.includes(op);
+export const perROp = (op: MathOp | 'OFF') => op === 'ADD' || op === 'SUB' || op === 'MUL';
+// r: ÷ R (Ω, 1 when off; + − × only), so CH1−CH2 over a series resistor reads its current (A), CH1×CH2 ÷ R power (W).
+// pts: the moving average's span in record samples. ac: MATH coupling AC (the meter's remove DC): the result less its
+// mean over the screen read (off-scale ratio samples left out and left as they are).
+// recDt: the record's sample spacing for frames without `win` (contract devices).
+export type MathSet = { op: MathOp; r: number; input: 0 | 1; pts: number; ac: boolean; recDt: number };
+export const MATH_PTS = [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024];
+// An off-scale ratio sample: finite (canvas drops a non-finite lineTo, Sinc/Spline turn it to NaN), flagged in `off`.
+export const OFF_SCALE = 1e30;
+const COMBINE: Record<'ADD' | 'SUB' | 'MUL', (x: number, y: number) => number> = { ADD: (x, y) => x + y, SUB: (x, y) => x - y, MUL: (x, y) => x * y };
+
+export function mathFrame(frames: Frame[], m: MathSet): Frame | null {
+  const f = rawMath(frames, m, m.recDt);
+  if (f && m.ac) removeMean(f);
+  return f;
 }
 
-// MATH of two of a scope's channels (VirtualBench, Tektronix: a and b, 0–3), view-only; scale and offsetDiv: where it
-// is drawn. chMath: of the traces shown (`r`: the ÷ R), null when off or a source has no trace; a clip in either
-// source is MATH's.
-export type ChMath = { op: 'OFF' | MathOp; a: number; b: number; scale: number; offsetDiv: number; perR: boolean };
+function removeMean({ volts: v, off }: Frame) {
+  let s = 0, n = 0;
+  for (let i = 0; i < v.length; i++) if (!off?.[i]) { s += v[i]; n++; }
+  const mean = n ? s / n : 0;
+  for (let i = 0; i < v.length; i++) if (!off?.[i]) v[i] -= mean;
+}
+
+function rawMath(frames: Frame[], m: MathSet, recDt: number): Frame | null {
+  if (PAIR_OPS.includes(m.op)) {
+    const p = xyPair(frames);
+    return p && (m.op === 'DIV' ? ratio(p[0], p[1]) : combine(p[0], p[1], m.op as keyof typeof COMBINE, m.r));
+  }
+  const f = frames.find((x) => x.ch === m.input);
+  if (!f || f.lo) return null;
+  const volts = m.op === 'INT' ? integral(f) : m.op === 'DIFF' ? derivative(f) : movingAverage(f, m.pts, recDt);
+  return { ch: f.ch, seq: f.seq, xinc: f.xinc, xorig: f.xorig, win: f.win, volts };
+}
+
+const withVolts = (a: Frame, volts: Float32Array, off?: Uint8Array): Frame => ({ ch: a.ch, seq: a.seq, xinc: a.xinc, xorig: a.xorig, win: a.win, volts, off });
+
+function combine(a: Frame, b: Frame, op: keyof typeof COMBINE, r: number) {
+  const f = COMBINE[op], volts = new Float32Array(a.volts.length);
+  for (let i = 0; i < volts.length; i++) volts[i] = f(a.volts[i], b.volts[i]) / r;
+  return withVolts(a, volts);
+}
+
+// Off scale where |CH2| is under half a CH2 code and CH1 isn't 0 (the meter's rule); 0 ÷ 0 = 0. Without CH2's
+// scale (contract devices) only an exact 0 counts.
+function ratio(a: Frame, b: Frame) {
+  const half = (b.scale?.yinc ?? 0) / 2, n = a.volts.length, volts = new Float32Array(n);
+  let off: Uint8Array | undefined;
+  for (let i = 0; i < n; i++) {
+    const x = a.volts[i], y = b.volts[i];
+    if (y !== 0 && Math.abs(y) >= half) volts[i] = x / y;
+    else if (x !== 0) { (off ??= new Uint8Array(n))[i] = 1; volts[i] = (y < 0 ? -Math.sign(x) : Math.sign(x)) * OFF_SCALE; }
+  }
+  return withVolts(a, volts, off);
+}
+
+// Frame samples per record sample (a read takes every stride-th).
+const perRecord = (f: Frame) => (f.win ? f.win.interval / f.xinc : NaN);
+
+// V·s, 0 at the sample nearest the screen's left edge (the held zoom's: the meter's pan moves the start too).
+function integral(f: Frame) {
+  const v = f.volts, n = v.length, out = new Float32Array(n), dt = f.xinc;
+  const s0 = n ? Math.min(n - 1, Math.max(0, Math.round(f.win ? (f.win.start - f.win.first) * perRecord(f) : 0))) : 0;
+  let acc = 0;
+  for (let i = s0 + 1; i < n; i++) out[i] = acc += ((v[i - 1] + v[i]) / 2) * dt;
+  acc = 0;
+  for (let i = s0 - 1; i >= 0; i--) out[i] = acc -= ((v[i] + v[i + 1]) / 2) * dt;
+  return out;
+}
+
+// V/s across one of the meter's 300 columns, centred (±half a column, as source.cpp), one-sided at the ends.
+function derivative(f: Frame) {
+  const v = f.volts, n = v.length, out = new Float32Array(n);
+  const screen = f.win ? f.win.len * perRecord(f) : n, k = Math.max(1, Math.round(screen / 600));
+  for (let i = 0; i < n; i++) {
+    const lo = Math.max(0, i - k), hi = Math.min(n - 1, i + k);
+    out[i] = hi > lo ? (v[hi] - v[lo]) / ((hi - lo) * f.xinc) : 0;
+  }
+  return out;
+}
+
+// The moving average's span in read samples: under 1.5 the read is too sparse and the input passes through.
+const avgSpan = (f: Frame, pts: number, recDt: number) => (pts * (f.win?.interval ?? recDt)) / f.xinc;
+export const avgThin = (f: Frame, pts: number, recDt = NaN) => !(avgSpan(f, pts, recDt) >= 1.5);
+// Centred (an even span sits half a sample early, as the meter's); past the ends the nearest sample repeats.
+function movingAverage(f: Frame, pts: number, recDt: number) {
+  const v = f.volts, n = v.length;
+  if (avgThin(f, pts, recDt) || !n) return v.slice();
+  const W = Math.round(avgSpan(f, pts, recDt)), half = Math.floor(W / 2), out = new Float32Array(n), at = (i: number) => v[Math.min(n - 1, Math.max(0, i))];
+  let sum = 0;
+  for (let j = -half; j < W - half; j++) sum += at(j);
+  for (let i = 0; i < n; i++) {
+    out[i] = sum / W;
+    sum += at(i + 1 + W - half - 1) - at(i - half);
+  }
+  return out;
+}
+
+// MATH scale a division: 1-2-5 over 1 p…1 G (V·s at fast timebases, V/s on fast edges). Never sent.
+export const MATH_SCALES = [...Array.from({ length: 21 }, (_, k) => k - 12).flatMap((e) => [1, 2, 5].map((m) => +(m * 10 ** e).toPrecision(1))), 1e9];
+// [unit, unit ÷ R]
+const UNITS: Record<MathOp | 'OFF', [string, string]> = {
+  OFF: ['V', 'V'], ADD: ['V', 'A'], SUB: ['V', 'A'], MUL: ['V²', 'W'], DIV: ['', ''], INT: ['V·s', 'V·s'], DIFF: ['V/s', 'V/s'], AVG: ['V', 'V'],
+};
+export const mathUnit = (op: MathOp | 'OFF', perR: boolean) => UNITS[op][perR ? 1 : 0];
+
+// MATH of two of a scope's channels (VirtualBench, Tektronix, Siglent: a and b, 0–3), view-only; scale and offsetDiv:
+// where it is drawn. chMath: of the traces shown (`r`: the ÷ R), null when off or a source has no trace; a clip in
+// either source is MATH's.
+export type ChMath = { op: 'OFF' | keyof typeof COMBINE; a: number; b: number; scale: number; offsetDiv: number; perR: boolean };
 export function chMath(traces: readonly { ch: number; frame: Frame }[], m: ChMath, r: number): Frame | null {
   const a = traces.find((x) => x.ch === m.a)?.frame, b = traces.find((x) => x.ch === m.b)?.frame;
   if (m.op === 'OFF' || !a || !b || a.volts.length !== b.volts.length) return null;
-  return { ...mathFrame(a, b, m.op, m.perR ? r : 1), clipped: !!(a.clipped || b.clipped) };
+  return { ...combine(a, b, m.op, m.perR ? r : 1), clipped: !!(a.clipped || b.clipped) };
 }
-
-// MATH scale a division: 1-2-5 over 1 µ…1 k (µ for ÷ R: 1 V ÷ 1 MΩ = 1 µA). Never sent, so not the firmware's VDIV_MV list.
-export const MATH_SCALES = [...[-6, -5, -4, -3, -2, -1, 0, 1, 2].flatMap((e) => [1, 2, 5].map((m) => +(m * 10 ** e).toPrecision(1))), 1000];
-export const mathUnit = (op: MathOp | 'OFF', perR: boolean) => (op === 'MUL' ? (perR ? 'W' : 'V²') : perR ? 'A' : 'V');
 export const mathScaleNear = (x: number) =>
   MATH_SCALES.reduce((best, s) => (Math.abs(Math.log(s / x)) < Math.abs(Math.log(best / x)) ? s : best));
 

@@ -19,6 +19,13 @@ const noFonts: Plugin = {
   load: (id) => (id === NO_FONTS ? '' : null),
 };
 
+// Each lucide icon element carries a random `key` (~1.1 KB gzipped in all) that React only reads in dev warnings.
+const lucideKeys: Plugin = {
+  name: 'lucide-keys',
+  apply: 'build',
+  transform: (code, id) => (id.includes('/lucide-react/dist/esm/icons/') ? code.replace(/,\s*key: "\w+"/g, '') : null),
+};
+
 // Languages (src/i18n/lang/<id>.json): the web build publishes each as lang/<id>.json, which the app and the module's
 // page fetch (src/i18n/loader.ts); the single file has them all inside instead (loader-inline.ts, reached only when MODE is 'single').
 type Fs = { readdirSync(dir: URL): string[]; readFileSync(file: URL): Uint8Array };
@@ -81,7 +88,7 @@ export default defineConfig(async ({ mode, command }) => {
     base: './',
     server: command === 'serve' ? { proxy: await moduleProxy(mode) } : {},
     define: { __PANEL_REMOTE__: mode === 'bundle' },
-    plugins: [react(), tailwindcss(), oneFile && single, mode === 'bundle' && noFonts, mode === 'bundle' && noVb, !oneFile && languageFiles, vbBridge],
+    plugins: [react(), tailwindcss(), lucideKeys, oneFile && single, mode === 'bundle' && noFonts, mode === 'bundle' && noVb, !oneFile && languageFiles, vbBridge],
     build: oneFile ? { outDir: `dist/${mode}`, copyPublicDir: false } : {},
   };
 });

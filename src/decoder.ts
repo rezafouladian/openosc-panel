@@ -1,7 +1,7 @@
 // The meter's protocol decoder without SCPI traffic: its setup fields and protocols (DEC:*, from FW.v022), the
 // result and event types io/decoder.ts reads into the store, and how the events table shows and filters them.
 import { N_, t } from './i18n';
-import { fwHas, ONE_INPUT, oneInput, type Model } from './device';
+import type { Caps } from './caps';
 
 // The meter's decoder (io/decoder.ts readDecoder): `on` its DEC:STAT?, `res` its DEC:RES? (null: no result),
 // `table` the events of the last revision downloaded, `offAtMeter` the meter switched it off while shown.
@@ -13,7 +13,8 @@ export type DecTable = { revision: number; events: DecEvent[]; csv: string }; //
 export type Decoder = { on: boolean; res: DecRes | null; table: DecTable | null; offAtMeter: boolean };
 
 // ---- The meter's protocol decoder setup (DEC:*, from FW.v022). Source: OpenOSC src/scpi/decode_settings.cpp
-// (same nodes 0.22.12 … 0.23.18) and docs/SCPI_DESKTOP.md → Protocol decoder setup. Keywords are the short
+// (checked on main after 0.24.3) and docs/SCPI_DESKTOP.md → Protocol decoder setup. Each setting node came with
+// its protocol, except DEC:CRSF:BAUD (FW.crsfBaud). Keywords are the short
 // forms the DEC:…? queries answer with; a refused value changes nothing at the meter.
 type Opt = { id: string; label: string };
 export type DecField = { label: string; path: string } & (
@@ -60,6 +61,13 @@ export const DEC_FIELDS = {
   hyst: { label: N_('Hysteresis band'), path: 'DEC:HYST', ...VOLT(100, 0.2, 0) },
   sbusPol: { label: 'Polarity', path: 'DEC:SBUS:POL', kind: 'choice', options: IDLE, def: 'INV' },
   dshotMode: { label: N_('Mode'), path: 'DEC:DSHOT:MODE', kind: 'choice', options: [{ id: 'NORM', label: N_('Unidirectional') }, { id: 'BID', label: N_('Bidirectional') }], def: 'NORM' },
+  crsfBaud: { label: N_('Baud'), path: 'DEC:CRSF:BAUD', kind: 'int', min: 50_000, max: 6_000_000, def: 420_000 }, // the meter keeps it to 100
+  dcfPol: { label: 'Polarity', path: 'DEC:DCF77:POL', kind: 'choice', options: [{ id: 'NORM', label: N_('Idle high (active-low pulses)') }, { id: 'INV', label: N_('Idle low (active-high pulses)') }], def: 'NORM' },
+  dcfMode: { label: N_('Signal'), path: 'DEC:DCF77:MODE', kind: 'choice', options: [{ id: 'BASE', label: N_('Baseband pulses') }, { id: 'AM', label: N_('77.5 kHz AM carrier') }], def: 'BASE' },
+  sdiPol: { label: 'Polarity', path: 'DEC:SDI12:POL', kind: 'choice', options: IDLE, def: 'INV' },
+  smbPec: { label: 'PEC', path: 'DEC:SMB:PEC', kind: 'choice', options: [{ id: 'OFF', label: N_('Off') }, { id: 'ON', label: N_('On') }, { id: 'AUTO', label: 'Auto' }], def: 'AUTO' },
+  swdTurn: { label: N_('Turnaround clocks'), path: 'DEC:SWD:TURN', kind: 'choice', options: opts('1', '2', '3', '4'), def: '1' },
+  swdData: { label: N_('Data phase after WAIT/FAULT'), path: 'DEC:SWD:DATA', kind: 'choice', options: [{ id: 'OFF', label: N_('Off') }, { id: 'ON', label: N_('On') }], def: 'OFF' },
 } as const satisfies Record<string, DecField>;
 export type DecKey = keyof typeof DEC_FIELDS;
 type DecValues = Record<DecKey, string | number>; // a choice's keyword, else the value in V, s, % or baud
@@ -68,46 +76,69 @@ export const DEC_DEFAULTS = Object.fromEntries(Object.entries(DEC_FIELDS).map(([
 
 // `lines`: the single-ended inputs it decodes, whose thresholds (DEC:THR:CHANn) apply: its source, both
 // channels, or a source that may be differential (CH1 − CH2 uses the protocol's own threshold). RS-232 has its own.
-// `newer`: a label from a later firmware level on (IR gained RC-5/RC-6).
-type DecProtocol = { id: string; label: string; fw: 'v022' | 'v023' | 'rcDec'; newer?: ['rcDec', string]; lines: 'src' | 'both' | 'rs485' | 'can' | 'none'; fields: readonly DecKey[]; labels?: Partial<Record<DecKey, string>> };
+// `rcLabel`: the label where the device decodes RC-5/RC-6 too (`irRc`).
+type DecProtocol = { id: string; group: DecGroup; label: string; rcLabel?: string; lines: 'src' | 'both' | 'rs485' | 'can' | 'none'; fields: readonly DecKey[]; labels?: Partial<Record<DecKey, string>> };
+// Groups shown as rows, so a user finds a protocol by its field instead of reading every button.
+export const DEC_GROUPS = [
+  { id: 'common', label: N_('Serial and buses') },
+  { id: 'field', label: N_('Automotive and industrial') },
+  { id: 'rc', label: N_('Drones and RC') },
+  { id: 'chip', label: N_('Chips and debug') },
+  { id: 'other', label: N_('LEDs, IR and time signals') },
+] as const;
+type DecGroup = (typeof DEC_GROUPS)[number]['id'];
 const SERIAL: DecKey[] = ['baud', 'bits', 'par', 'stop', 'order'];
 const RS485: DecKey[] = ['rs485Src', 'rs485Pol', 'rs485Thr'];
 // ponytail: LIN's per-ID frame length (DEC:LIN:LENG, 64 IDs, default unknown) is left to the meter's menu.
 export const DEC_PROTOCOLS: readonly DecProtocol[] = [
-  { id: 'UART', label: 'UART', fw: 'v022', lines: 'src', fields: ['src', ...SERIAL, 'pol'] },
-  { id: 'I2C', label: 'I²C', fw: 'v022', lines: 'both', fields: ['i2cSda'] },
-  { id: 'SPI', label: 'SPI', fw: 'v022', lines: 'both', fields: ['spiSclk', 'spiMode', 'spiBits', 'spiOrder', 'spiWord', 'spiPause', 'spiPoint'] },
-  { id: 'LIN', label: 'LIN', fw: 'v022', lines: 'src', fields: ['src', 'linBaud', 'linChk'] },
-  { id: 'CAN', label: N_('CAN / CAN FD'), fw: 'v022', lines: 'can', fields: ['canSrc', 'canRate', 'canSamp', 'fdRate', 'fdSamp', 'canThr'] }, // CANFD is an alias: never sent
-  { id: 'RS232', label: 'RS-232', fw: 'v022', lines: 'none', fields: ['src', ...SERIAL, 'rs232Thr'] },
-  { id: 'RS485', label: 'RS-485 / 422', fw: 'v022', lines: 'rs485', fields: [...RS485, ...SERIAL] },
-  { id: 'DMX512', label: 'DMX512', fw: 'v022', lines: 'rs485', fields: RS485 },
-  { id: 'ONEWIRE', label: '1-Wire', fw: 'v023', lines: 'src', fields: ['src'] },
-  { id: 'MODBUS', label: N_('Modbus RTU'), fw: 'v023', lines: 'rs485', fields: [...RS485, 'baud', 'par', 'stop'] },
-  { id: 'WS2812', label: 'WS2812', fw: 'v023', lines: 'src', fields: ['src'] },
-  { id: 'IR', label: N_('IR (NEC)'), fw: 'v023', newer: ['rcDec', 'IR (NEC, RC-5, RC-6)'], lines: 'src', fields: ['src'] },
-  { id: 'MDIO', label: 'MDIO', fw: 'v023', lines: 'both', fields: ['src'], labels: { src: 'MDC' } },
-  // Framing fixed by the firmware: MAVLink 8N1 at UART's baud, CRSF 420 kbaud 8N1, SBUS 100 kbaud 8E2; DShot finds its rate.
-  { id: 'MAVLINK', label: 'MAVLink', fw: 'rcDec', lines: 'src', fields: ['src', 'baud', 'pol'] },
-  { id: 'SBUS', label: 'SBUS', fw: 'rcDec', lines: 'src', fields: ['src', 'sbusPol'] },
-  { id: 'CRSF', label: 'CRSF', fw: 'rcDec', lines: 'src', fields: ['src', 'pol'] },
-  { id: 'DSHOT', label: 'DShot', fw: 'rcDec', lines: 'src', fields: ['src', 'dshotMode'] },
+  { id: 'UART', group: 'common', label: 'UART', lines: 'src', fields: ['src', ...SERIAL, 'pol'] },
+  { id: 'I2C', group: 'common', label: 'I²C', lines: 'both', fields: ['i2cSda'] },
+  { id: 'SPI', group: 'common', label: 'SPI', lines: 'both', fields: ['spiSclk', 'spiMode', 'spiBits', 'spiOrder', 'spiWord', 'spiPause', 'spiPoint'] },
+  { id: 'LIN', group: 'field', label: 'LIN', lines: 'src', fields: ['src', 'linBaud', 'linChk'] },
+  { id: 'CAN', group: 'field', label: N_('CAN / CAN FD'), lines: 'can', fields: ['canSrc', 'canRate', 'canSamp', 'fdRate', 'fdSamp', 'canThr'] }, // CANFD is an alias: never sent
+  { id: 'RS232', group: 'common', label: 'RS-232', lines: 'none', fields: ['src', ...SERIAL, 'rs232Thr'] },
+  { id: 'RS485', group: 'common', label: 'RS-485 / 422', lines: 'rs485', fields: [...RS485, ...SERIAL] },
+  { id: 'DMX512', group: 'field', label: 'DMX512', lines: 'rs485', fields: RS485 },
+  { id: 'ONEWIRE', group: 'common', label: '1-Wire', lines: 'src', fields: ['src'] },
+  { id: 'MODBUS', group: 'field', label: N_('Modbus RTU'), lines: 'rs485', fields: [...RS485, 'baud', 'par', 'stop'] },
+  { id: 'WS2812', group: 'other', label: 'WS2812', lines: 'src', fields: ['src'] },
+  { id: 'IR', group: 'other', label: N_('IR (NEC)'), rcLabel: 'IR (NEC, RC-5, RC-6)', lines: 'src', fields: ['src'] },
+  { id: 'MDIO', group: 'chip', label: 'MDIO', lines: 'both', fields: ['src'], labels: { src: 'MDC' } },
+  // Framing fixed by the firmware: MAVLink 8N1 at UART's baud, CRSF 8N1 at its own baud (420 kbaud before
+  // FW.crsfBaud), SBUS 100 kbaud 8E2; DShot finds its rate.
+  { id: 'MAVLINK', group: 'rc', label: 'MAVLink', lines: 'src', fields: ['src', 'baud', 'pol'] },
+  { id: 'SBUS', group: 'rc', label: 'SBUS', lines: 'src', fields: ['src', 'sbusPol'] },
+  { id: 'CRSF', group: 'rc', label: 'CRSF', lines: 'src', fields: ['src', 'crsfBaud', 'pol'] },
+  { id: 'DSHOT', group: 'rc', label: 'DShot', lines: 'src', fields: ['src', 'dshotMode'] },
+  { id: 'DCF77', group: 'other', label: 'DCF77', lines: 'src', fields: ['src', 'dcfPol', 'dcfMode'] },
+  { id: 'SDI12', group: 'field', label: 'SDI-12', lines: 'src', fields: ['src', 'sdiPol'] },
+  { id: 'SMBUS', group: 'chip', label: 'SMBus', lines: 'both', fields: ['i2cSda', 'smbPec'] },
+  { id: 'SWD', group: 'chip', label: 'SWD', lines: 'both', fields: ['src', 'swdTurn', 'swdData'], labels: { src: 'SWCLK' } },
+  { id: 'CJTAG', group: 'chip', label: 'cJTAG', lines: 'both', fields: ['src'], labels: { src: 'TCKC' } },
+  { id: 'I3C', group: 'chip', label: 'I³C', lines: 'both', fields: ['i2cSda'] },
 ];
-export const decProtocols = (fw: string | undefined) =>
-  DEC_PROTOCOLS.filter((p) => fwHas(fw, p.fw)).map((p) => (p.newer && fwHas(fw, p.newer[0]) ? { ...p, label: p.newer[1] } : p));
-// One input (ZT702S): protocols on both lines and sources other than CH1 are refused (-221).
-export const decOptions = (f: DecField & { kind: 'choice' }, model: Model): (Opt & { disabled?: boolean; title?: string })[] =>
-  oneInput(model) && /:(SOUR|SDA|SCLK)$/.test(f.path)
-    ? f.options.map((o) => (o.id === 'CHAN1' ? o : { ...o, disabled: true, title: ONE_INPUT }))
+// Every protocol on every firmware with setup: one the meter lacks is refused (-224) and named then
+// (io/decoder.ts flushDec). Its settings arrived with it, so a protocol the meter takes answers them all.
+export const decProtocols = (d: NonNullable<Caps['decoder']>) =>
+  d.setup ? DEC_PROTOCOLS.map((p) => (p.rcLabel && d.irRc ? { ...p, label: p.rcLabel } : p)) : [];
+// One input (`oneInput`: the reason): protocols on both lines and sources other than CH1 are refused (-221).
+export const decOptions = (f: DecField & { kind: 'choice' }, oneInput: string | undefined): (Opt & { disabled?: boolean; title?: string })[] =>
+  oneInput && /:(SOUR|SDA|SCLK)$/.test(f.path)
+    ? f.options.map((o) => (o.id === 'CHAN1' ? o : { ...o, disabled: true, title: oneInput }))
     : [...f.options];
-export const decProtocol = (id: string) => DEC_PROTOCOLS.find((p) => p.id === id);
+// `crsfBaud`: the meter has DEC:CRSF:BAUD; without it the field is never shown, sent or queried (an unknown
+// query gets no reply: a timeout and a resync on every settings read).
+export function decProtocol(id: string, crsfBaud = false): DecProtocol | undefined {
+  const p = DEC_PROTOCOLS.find((x) => x.id === id);
+  return p && !crsfBaud && p.fields.includes('crsfBaud') ? { ...p, fields: p.fields.filter((k) => k !== 'crsfBaud') } : p;
+}
 
 export const decReadFields = (p: DecProtocol): DecKey[] => [...p.fields, 'thr1', 'thr2', 'hystMode', 'hyst'];
 
 // The settings in force for this protocol and these values, in form order (a field another one switches
 // off, such as SPI's pause in point mode, is left out).
-export function decFields(prot: string, v: DecValues): DecKey[] {
-  const p = decProtocol(prot);
+export function decFields(prot: string, v: DecValues, crsfBaud = false): DecKey[] {
+  const p = decProtocol(prot, crsfBaud);
   if (!p) return [];
   const chan = (src: string | number) => (src === 'CHAN1' ? ['thr1' as const] : src === 'CHAN2' ? ['thr2' as const] : []);
   const lines = { src: chan(v.src), both: ['thr1', 'thr2'] as const, rs485: chan(v.rs485Src), can: chan(v.canSrc), none: [] }[p.lines];

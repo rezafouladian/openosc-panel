@@ -1,7 +1,7 @@
 // The Bode view's parts that know no instrument: the sweep settings panel, the gain/phase chart with its A/B
-// cursors, the result tiles, the wiring sketch and the CSV. An instrument's view (the ZOYI's Bode.tsx) gives them
+// cursors and references, the result tiles, the wiring sketch. An instrument's view (the ZOYI's Bode.tsx) gives them
 // its sweep state and actions through `BodeCtl`; the maths is bodeMath.ts, the plan bodeSweepPlan (device.ts).
-import { Download, Loader2, Play, Square } from 'lucide-react';
+import { Loader2, Play, Square } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import uPlot from 'uplot';
@@ -14,12 +14,14 @@ import { axis, bindPair, drawMarks, legendIn, legendValue, Plot, type Mark } fro
 import { useDev, type Theme } from '../store';
 import { colors } from '../theme';
 import { Btn, Panel, Refusal, Row, Seg, Select, SIDE, SiField, SPLIT, Stat, useNow } from '../ui';
+import { drawRefs, RefChips, widenScales, type RefLine } from './BodeRefs';
+import type { Cell } from './bodeText';
 
 // What the chart shows: y scales, axes and series (built when the theme or cursors change), the data (x first), the
 // dotted marks (f0/f1/f2, a resonance) and a cursor's readout text. Sweep's is sweepSpec, Impedance's in
-// BodeImpedance.tsx.
+// BodeImpedance.tsx. vScale: the value's y scale (the references' too); tag: what else the title says.
 export type ChartSpec = {
-  id: string; title: string; scales: uPlot.Scales; axes: () => uPlot.Axis[]; series: () => uPlot.Series[];
+  id: string; title: string; tag?: string; vScale: string; scales: uPlot.Scales; axes: () => uPlot.Axis[]; series: () => uPlot.Series[];
   data: uPlot.AlignedData; marks: { f: number | null | undefined; label: string }[];
   point: (i: number) => string; delta?: (a: number, b: number) => string;
   hover?: string; // set: with cursors off, a line under the chart reads `point` of the hovered point, else this
@@ -38,16 +40,25 @@ export type BodeCtl = {
   cursors: boolean; setCursors: (on: boolean) => void;
 };
 
-// The layout every Bode workspace shares: chart, results, the sweep settings, limits and wiring. `results`: given
-// the planned point count. `limits`: translated lines (the instrument's sine ceiling first). `field`: a workspace's
-// own setting under the sweep's (Impedance's R). `footer`: a note under the panels.
-export function BodeLayout({ ctl, spec, results, limits, wiring, field, footer, onExport }: {
-  ctl: BodeCtl; spec: ChartSpec; results: (planned: number) => ReactNode; limits: string[]; wiring: ReactNode;
-  field?: ReactNode; footer?: string; onExport: () => void;
+// The chart as it is on screen: its plot (null: none) and the cursors' points, for a workspace's PNG.
+export type ChartNow = { plot: RefObject<uPlot | null>; cur: RefObject<Cur> };
+const NO_REFS: RefLine[] = [];
+
+// The layout every Bode workspace shares: chart, results, the sweep settings, limits and wiring. `cells`: the result
+// tiles, given the planned point count: `ran`'s (the plan the result was swept with), else the one set now. `lines`:
+// the references drawn. `limits`: translated lines (the instrument's sine ceiling first). `field`: a workspace's own
+// setting under the sweep's (Impedance's R); `below`: its lines under the tiles. `actions`: under Run (exports,
+// references). `footer`: a note under the panels.
+export function BodeLayout({ ctl, spec, cells: cellsOf, ran, lines = NO_REFS, limits, wiring, field, below, footer, actions }: {
+  ctl: BodeCtl; spec: ChartSpec; cells: (planned: number) => Cell[]; ran?: number; lines?: RefLine[]; limits: string[]; wiring: ReactNode;
+  field?: ReactNode; below?: ReactNode; footer?: string; actions: (chart: ChartNow, cells: Cell[]) => ReactNode;
 }) {
   const { sweep: b, set, sineMax } = ctl;
   const { start, stop, custom, ppd, count } = b;
   const plan = useMemo(() => bodeSweepPlan({ start, stop, custom, ppd, count }, sineMax), [start, stop, custom, ppd, count, sineMax]);
+  const plot = useRef<uPlot | null>(null); // set by ResponseChart while its chart exists
+  const cur = useRef<Cur>({ a: 0, b: Math.max(0, spec.data[0].length - 1), drag: null }); // A first, B last
+  const cells = cellsOf(ran ?? plan.length);
 
   const startOpts = BODE_STARTS.map((f) => ({ id: f, label: fmtHz(f, true) }));
   const stopOpts = stopList(sineMax);
@@ -77,8 +88,11 @@ export function BodeLayout({ ctl, spec, results, limits, wiring, field, footer, 
   return (
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_320px]`}>
       <div className="min-w-0 space-y-4">
-        <ResponseChart spec={spec} ctl={ctl} />
-        {results(plan.length)}
+        <ResponseChart spec={spec} ctl={ctl} lines={lines} plot={plot} cur={cur} />
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {cells.map((c) => <Stat key={c.label} label={c.label} value={c.value} tone={c.tone} />)}
+        </div>
+        {below}
       </div>
 
       <aside className={`space-y-4 ${SIDE}`}>
@@ -106,7 +120,7 @@ export function BodeLayout({ ctl, spec, results, limits, wiring, field, footer, 
             </fieldset>
             <Row label={t('Est. time')}><span className="font-mono">~{etaText(ctl.eta(plan))}</span></Row>
             <RunButton ctl={ctl} blocked={rangeError !== null} />
-            <Btn className="w-full" disabled={!spec.data[0].length || b.running} onClick={onExport}><Download size={13} /> {t('Export CSV')}</Btn>
+            {actions({ plot, cur }, cells)}
           </div>
         </Panel>
 
@@ -173,19 +187,19 @@ function restoreZoom(u: uPlot, z: Zoom | null, theme: Theme) {
 
 // The gain/phase chart. uPlot's live legend sits in the panel header: the hovered point's values.
 // f0/f1/f2 tags and the A/B lines are painted by uPlot's draw hook; A/B are dragged on uPlot's overlay.
-function ResponseChart({ spec, ctl }: { spec: ChartSpec; ctl: BodeCtl }) {
+function ResponseChart({ spec, ctl, lines, plot, cur }: { spec: ChartSpec; ctl: BodeCtl; lines: RefLine[] } & ChartNow) {
   const legend = useRef<HTMLDivElement>(null);
   const { cursors, setCursors, sweep } = ctl;
   const theme = useDev((s) => s.theme); // the app's theme, whichever instrument
-  const plot = useRef<uPlot | null>(null);
   const zoom = useRef<Zoom | null>(null);
   const n = spec.data[0].length;
   const marks = useRef(spec.marks); // read by the draw hook, so new results need no plot rebuild
-  const cur = useRef<Cur>({ a: 0, b: Math.max(0, n - 1), drag: null }); // A first, B last
   const onMove = useRef(() => {}); // the readout re-renders on a drag (set by CursorReadout)
   const hover = useRef<HTMLDivElement>(null), latest = useRef(spec); // hover text: written by uPlot, no React render
   useEffect(() => { latest.current = spec; }, [spec]);
   useEffect(() => { marks.current = spec.marks; plot.current?.redraw(false); }, [spec.marks]);
+  const refs = useRef(lines); // read by the draw hook and the y ranges: new refs rescale without a plot rebuild
+  useEffect(() => { refs.current = lines; const u = plot.current; if (u) u.setData(u.data); }, [lines]);
   const toggle = (on: boolean) => {
     cur.current = { a: 0, b: Math.max(0, n - 1), drag: null };
     setCursors(on);
@@ -196,26 +210,27 @@ function ResponseChart({ spec, ctl }: { spec: ChartSpec; ctl: BodeCtl }) {
     cursor: { y: false, drag: { x: !cursors } }, // with cursors on, a drag moves a line instead of zooming
     hooks: {
       ready: [(u) => { plot.current = u; restoreZoom(u, zoom.current, theme); if (cursors) bindIdx(u, cur.current, () => onMove.current()); }],
-      draw: [(u) => drawMarks(u, [...marks.current.map((m) => ({ x: m.f, label: m.label })), ...cursorMarks(u, cursors ? cur.current : null)])],
+      draw: [(u) => drawRefs(u, refs.current, spec.vScale), (u) => drawMarks(u, [...marks.current.map((m) => ({ x: m.f, label: m.label })), ...cursorMarks(u, cursors ? cur.current : null)])],
       setCursor: [(u) => {
         const s = latest.current, i = u.cursor.idx;
         if (hover.current) hover.current.textContent = i == null ? (s.hover ?? '') : s.point(i);
       }],
       destroy: [(u) => { zoom.current = { theme, min: u.scales.x.min, max: u.scales.x.max }; plot.current = null; }],
     },
-    scales: { x: { time: false, distr: 3, log: 10 }, ...spec.scales },
+    scales: widenScales({ x: { time: false, distr: 3, log: 10 }, ...spec.scales }, spec.vScale, refs),
     axes: [{ ...axis(), values: (_u, t) => t.map((v) => (v == null ? '' : fmtHz(v, true))) }, ...spec.axes()],
     series: [{ label: 'f', value: legendValue(fmtHz) }, ...spec.series()],
   }), [cursors, theme, spec.id, labels]); // a spec's axes and series depend on the theme and their labels only
   const right = (
     <div className="flex flex-wrap items-center justify-end gap-3">
+      <RefChips lines={lines} />
       <div ref={legend} className="head-legend font-mono text-xs" />
       <Seg size="xs" value={cursors ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: t('No cursors') }, { id: 'ON', label: t('Cursors A B') }]} onChange={(v) => toggle(v === 'ON')} />
     </div>
   );
   const slow = sweep.running && sweep.at !== null && bodeSlow(sweep.at) ? sweep.at : null;
   return (
-    <Panel title={t(spec.title)} right={right}>
+    <Panel title={spec.tag ? `${t(spec.title)} · ${spec.tag}` : t(spec.title)} right={right}>
       <Plot opts={opts} data={spec.data} className={clsx('h-[clamp(300px,52vh,620px)]', cursors && 'cursor-ew-resize')} />
       {cursors && <CursorReadout spec={spec} cur={cur} onMove={onMove} />}
       {!cursors && spec.hover && <div ref={hover} className="mt-2 font-mono text-xs tabular-nums text-muted">{spec.hover}</div>}
@@ -241,25 +256,6 @@ function SlowPoint({ f, eta }: { f: number; eta: number }) {
   );
 }
 
-// The meter's result set, f1/f2 labelled with what they are 3 dB under, then roll-off and progress.
-// '—': not crossed.
-export function Results({ pts, res, planned }: { pts: BodePt[]; res: BodeResults; planned: number }) {
-  const notch = res.centre?.notch, under = notch ? t('notch −3 dB') : res.ref === 'passband' ? t('−3 dB vs passband') : t('−3 dB vs peak');
-  const atHz = (v: string, f: number) => `${v} @ ${fmtHz(f, true)}`;
-  return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-      <Stat label={notch ? t('Notch (f0)') : t('Peak (f0)')} value={res.centre ? atHz(`${res.centre.db.toFixed(2)} dB`, res.centre.f) : '—'} tone="text-ch1" />
-      <Stat label={t('f1 ({under})', { under })} value={hzOrDash(res.f1)} />
-      <Stat label={t('f2 ({under})', { under })} value={hzOrDash(res.f2)} />
-      <Stat label={notch ? t('Notch width') : t('Bandwidth')} value={hzOrDash(res.bw)} />
-      <Stat label={t('Gain margin')} value={res.gm ? atHz(`${res.gm.v.toFixed(1)} dB`, res.gm.f) : '—'} />
-      <Stat label={t('Phase margin')} value={res.pm ? atHz(`${res.pm.v.toFixed(1)}°`, res.pm.f) : '—'} tone="text-ch2" />
-      <Stat label={t('Roll-off (last decade)')} value={res.slope !== null ? `${res.slope.toFixed(1)} dB/dec` : '—'} />
-      <Stat label={t('Points')} value={`${pts.length} / ${planned}`} />
-    </div>
-  );
-}
-
 const cursorMarks = (u: uPlot, cur: Cur | null): Mark[] => {
   const f = u.data[0], n = f.length;
   return cur && n ? [{ x: f[at(cur.a, n)], label: 'A', solid: true }, { x: f[at(cur.b, n)], label: 'B', solid: true }] : [];
@@ -269,21 +265,24 @@ const cursorMarks = (u: uPlot, cur: Cur | null): Mark[] => {
 function CursorReadout({ spec, cur, onMove }: { spec: ChartSpec; cur: RefObject<Cur>; onMove: RefObject<() => void> }) {
   const [, tick] = useReducer((n: number) => n + 1, 0);
   useEffect(() => { onMove.current = tick; }, [onMove]);
-  const n = spec.data[0].length;
-  if (!n) return null;
-  const a = at(cur.current.a, n), b = at(cur.current.b, n);
+  if (!spec.data[0].length) return null;
   return (
     <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 font-mono text-xs tabular-nums">
-      <span><b className="text-accent">A</b> {spec.point(a)}</span>
-      <span><b className="text-accent">B</b> {spec.point(b)}</span>
-      {spec.delta && <span><b className="text-muted">Δ B−A</b> {spec.delta(a, b)}</span>}
+      {cursorParts(spec, cur.current).map(([k, v]) => <span key={k}><b className={k === 'A' || k === 'B' ? 'text-accent' : 'text-muted'}>{k}</b> {v}</span>)}
     </div>
   );
 }
 
+// A, B and, where the spec has one, B − A: the readout under the chart and the PNG's cursor row. Needs a point.
+export function cursorParts(spec: ChartSpec, cur: Cur): [string, string][] {
+  const n = spec.data[0].length, a = at(cur.a, n), b = at(cur.b, n);
+  const parts: [string, string][] = [['A', spec.point(a)], ['B', spec.point(b)]];
+  if (spec.delta) parts.push(['Δ B−A', spec.delta(a, b)]);
+  return parts;
+}
+
 const sign = (v: number) => (v < 0 ? '-' : '+');
 const signed = (v: number) => `${sign(v)}${Math.abs(v).toFixed(1)}`;
-const hzOrDash = (f: number | null) => (f === null ? '—' : fmtHz(f, true));
 
 // The phase half of both Bode charts (scale 'ph', right axis, dashed CH2 colour); spread into a spec.
 export const PHASE = {
@@ -294,8 +293,8 @@ export const PHASE = {
 
 // Gain and phase; f0/f1/f2 marked; the B − A difference is the meter's BodeDelta (phase difference wrapped).
 // `gain`: the gain series' label, translated (the ZOYI's "Gain CH2/CH1").
-export const sweepSpec = (pts: BodePt[], res: BodeResults, gain: string): ChartSpec => ({
-  id: 'sweep', title: N_('Frequency response'),
+export const sweepSpec = (pts: BodePt[], res: BodeResults, gain: string, tag = ''): ChartSpec => ({
+  id: 'sweep', title: N_('Frequency response'), tag, vScale: 'db',
   scales: { db: { range: (_u, mn, mx) => spanAtLeast(mn, mx, 6) }, ...PHASE.scales },
   axes: () => [{ ...axis(), scale: 'db', size: 64, values: (_u, t) => t.map((v) => (v == null ? '' : `${v} dB`)) }, PHASE.axis()],
   series: () => [
@@ -325,6 +324,3 @@ export function continuous(points: BodePt[]): BodePt[] {
   const ph = unwrapPhase(sorted.map((p) => p.ph));
   return sorted.map((p, i) => ({ ...p, ph: ph[i] }));
 }
-
-// The sweep's CSV: frequency, gain, phase (continuous).
-export const bodeCsv = (pts: BodePt[]) => `freq_hz,gain_db,phase_deg\n${pts.map((p) => `${p.f},${p.db.toFixed(3)},${p.ph.toFixed(2)}`).join('\n')}\n`;

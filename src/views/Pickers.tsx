@@ -1,6 +1,7 @@
 // Pickers shared by the ZOYI, VirtualBench and Tektronix panels: the header's language and theme menus, the scopes'
 // interpolation and cursors.
 import { Check, Crosshair, Languages, Palette } from 'lucide-react';
+import type { ReactNode } from 'react';
 import type { Interp } from '../frame';
 import { language, LANGUAGES, N_, setLanguage, t } from '../i18n';
 import { THEMES, useDev } from '../store';
@@ -9,7 +10,8 @@ import type { CursorMode } from '../store';
 import { Menu, MenuItem, Row, Seg, SegOrSelect } from '../ui';
 import { CURSOR_OPTS } from './cursors';
 
-export function ThemePicker() {
+// children: more choices of looks under the themes (the ZOYI's readout font).
+export function ThemePicker({ children }: { children?: ReactNode }) {
   const choice = useDev((s) => s.themeChoice);
   const items = [{ id: 'system', label: t('System'), kind: t('auto') } as const, ...THEMES.map((theme) => ({ ...theme, label: t(theme.label), kind: t(theme.kind) }))];
   return (
@@ -22,6 +24,7 @@ export function ThemePicker() {
           <Check size={14} className={item.id === choice ? 'text-accent' : 'invisible'} />
         </MenuItem>
       ))}
+      {children}
     </Menu>
   );
 }

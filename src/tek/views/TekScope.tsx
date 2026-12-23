@@ -9,10 +9,11 @@ import { useShallow } from 'zustand/react/shallow';
 import { fmtTime, fmtVolt, parseSI } from '../../format';
 import { t } from '../../i18n';
 import { useDev } from '../../store';
-import { CH_COLOR, Columns, ItemText, M, MenuItem, Panel, Row, Seg, Select, SIDE, SiField, Slider, SPLIT, Stepper, Toggle, useChangedDraw } from '../../ui';
+import { CH_COLOR, Columns, M, MenuItem, Panel, Row, Seg, Select, SIDE, SiField, Slider, SPLIT, Stepper, Toggle, useChangedDraw } from '../../ui';
+import { ItemText } from '../../views/exports';
 import { CURSOR_CLASS, hasT, useCursorPointer } from '../../views/cursors';
 import { CursorPick } from '../../views/Pickers';
-import { ExportMenu, FftToggle, RunButtons, StateBadge, SweepPick, useFolds, useRunKeys, ZoomToggle } from '../../views/ScopeRun';
+import { ScopeExportMenu, FftToggle, RunButtons, StateBadge, SweepPick, useFolds, useRunKeys, ZoomToggle } from '../../views/ScopeRun';
 import { Fold } from '../../views/ScopeCapture';
 import { autoset, exportCsv, force, resetStats, scopeData, setRun } from '../io';
 import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
@@ -101,9 +102,9 @@ function Toolbar() {
 
 function TekExport() {
   return (
-    <ExportMenu id="tek-scope-export">
+    <ScopeExportMenu id="tek-scope-export">
       <MenuItem onClick={exportCsv}><ItemText Icon={FileSpreadsheet} label="CSV" hint={t('The traces and lines shown, as CSV')} /></MenuItem>
-    </ExportMenu>
+    </ScopeExportMenu>
   );
 }
 

@@ -59,7 +59,7 @@ export function SweepPick({ value, onChange }: { value: 'AUTO' | 'NORM'; onChang
     options={[{ id: 'AUTO', label: t('Auto'), title: t('Draws without a trigger too') }, { id: 'NORM', label: t('Normal'), title: t('Draws on a trigger only') }]} />;
 }
 
-export function ExportMenu({ id, children }: { id: string; children: ReactNode }) {
+export function ScopeExportMenu({ id, children }: { id: string; children: ReactNode }) {
   return <Menu id={id} title={t('Export')} className="w-64 text-xs" trigger={<><Download size={13} /> {t('Export')} <ChevronDown size={12} /></>}>{children}</Menu>;
 }
 

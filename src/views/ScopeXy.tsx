@@ -1,7 +1,8 @@
 import { Activity } from 'lucide-react';
 import { useEffect, useRef, type PointerEvent, type RefObject } from 'react';
-import { fwHas, ONE_INPUT, oneInput, vdiv, XY_TB_MAX, type Model } from '../device';
-import { ADC_PER_DIV, mathUnit, meanNear, xyAxis, xyPair, xyRatio, xySource, type Frame, type MathOp, type XyAxisData, type XySrc } from '../frame';
+import { vdiv } from '../device';
+import { timebaseSteps, useDevice, xyOff } from './screens';
+import { ADC_PER_DIV, meanNear, perROp, xyAxis, xyPair, xyRatio, xySource, type Frame, type MathSet, type XyAxisData, type XySrc } from '../frame';
 import { fmtStable, fmtVolt } from '../format';
 import { mathBlocker, mathShown, useDev, type CursorMode, type State, type XyStyle } from '../store';
 import { colors } from '../theme';
@@ -15,11 +16,6 @@ const STYLES: { id: XyStyle; label: string; title: string }[] = [
   { id: 'lines', label: N_('Lines'), title: N_('Consecutive samples joined') },
 ];
 
-const blocker = (s: State['scope'], fw: string | undefined, model: Model) =>
-  oneInput(model) ? t(ONE_INPUT)
-    : !fwHas(fw, 'desktop') ? t('X-Y needs firmware 0.21.9 or newer (both channels from one acquisition)')
-    : !(s.ch[0].on && s.ch[1].on) ? t('X-Y needs CH1 and CH2 on') : null;
-
 // The trace style: dots or lines (the VirtualBench's X-Y too).
 export function XyStylePick({ value, onChange }: { value: XyStyle; onChange: (s: XyStyle) => void }) {
   return <Seg size="xs" value={value} options={STYLES.map((o) => ({ ...o, label: t(o.label), title: t(o.title) }))} onChange={onChange} />;
@@ -31,10 +27,10 @@ export function XyControls() {
   const s = useDev((st) => st.scope);
   const xy = useDev((st) => st.xy);
   const style = useDev((st) => st.xyStyle);
-  const why = blocker(s, useDev((st) => st.idn?.fw), useDev((st) => st.model));
+  const dev = useDevice(), why = xyOff(dev, s.ch);
   const choose = (on: boolean) => {
     const { set, patch } = useDev.getState();
-    if (on) patch('scope', { sweep: 'AUTO', tb: Math.min(s.tb, XY_TB_MAX) });
+    if (on) patch('scope', { sweep: 'AUTO', tb: Math.min(s.tb, timebaseSteps(dev, true).at(-1)!) });
     set({ xy: on });
   };
   return (
@@ -47,7 +43,7 @@ export function XyControls() {
         <AxisPicker axis="x" />
         <AxisPicker axis="y" />
         <XyStylePick value={style} onChange={(xyStyle) => useDev.getState().set({ xyStyle })} />
-        <Btn onClick={() => void io.curveTrace()} title={t(TRACE_HINT)}><Activity size={13} /> <span className="@max-6xl/bar:sr-only">{t('Curve trace')}</span></Btn>
+        {dev.gen && <Btn onClick={() => void io.curveTrace()} title={t(TRACE_HINT)}><Activity size={13} /> <span className="@max-6xl/bar:sr-only">{t('Curve trace')}</span></Btn>}
       </>}
     </>
   );
@@ -87,9 +83,10 @@ export function XyBelow({ line }: { line: RefObject<HTMLParagraphElement | null>
 
 // While an axis is MATH ÷ R: the curve tracer's wiring and what limits it.
 function CurveTraceNote() {
-  const on = useDev((st) => st.math.perR && mathShown(st) && (st.xyAxes.x === 'MATH' || st.xyAxes.y === 'MATH'));
+  const on = useDev((st) => st.math.perR && perROp(st.math.op) && mathShown(st) && (st.xyAxes.x === 'MATH' || st.xyAxes.y === 'MATH'));
+  const gen = useDevice().gen;
   const out = useDev((st) => st.gen.out); // as last read (Curve trace reads it); the meter's keys can change it unseen
-  if (!on) return null;
+  if (!on || !gen) return null; // the curve tracer's wiring and generator notes
   return (
     <div className="space-y-0.5 text-[11px] text-muted">
       {!out && (
@@ -99,7 +96,7 @@ function CurveTraceNote() {
         </p>
       )}
       <p>{t("Wiring: generator → CH1 → R → CH2 → part → ground. X = CH2 (the part's voltage), Y = (CH1 − CH2) ÷ R (its current).")}</p>
-      <p>{t("The bare generator sweeps one direction only (ZT703S about 0–2.6 V, ZT706S 0 to its amplitude); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.")}</p>
+      <p>{t("The bare generator sweeps one direction only ({range}); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.", { range: gen.dacTopV ? t('about 0–{v} V', { v: gen.dacTopV }) : t('0 to its amplitude') })}</p>
       <p>{t("CH1, CH2 and the generator share one ground. Keep CH1 and CH2 on the same V/div; check the scope input rating and set the probe ratio for large voltages. CH1/CH2 offset and gain mismatch read as current that isn't there: run the meter's Scope Zero and DC Gain calibration for both channels at the V/div in use. Read V ÷ I toward the top of the sweep.")}</p>
     </div>
   );
@@ -143,11 +140,11 @@ export function useXyGuard() {
 // "X " / "Y " for a source on that axis (both: "XY "), else "".
 const tagOf = (src: XySrc, a: State['xyAxes']) => (a.x === src ? 'X' : '') + (a.y === src ? 'Y' : '');
 // The scale labels in X-Y: each channel with its axis tag, and MATH while it is on an axis.
-export function xyLabels(st: Pick<State, 'scope' | 'xyAxes' | 'math' | 'mathR'>, math: boolean): { text: string; ch: 0 | 1 | 'math' }[] {
+export function xyLabels(st: Pick<State, 'scope' | 'xyAxes' | 'math' | 'mathR' | 'mathIn' | 'mathPts' | 'mathAc'>, math: boolean): { text: string; ch: 0 | 1 | 'math' }[] {
   const out: { text: string; ch: 0 | 1 | 'math' }[] = st.scope.ch.flatMap((c, i) => c.on
     ? [{ text: `${tagOf(i ? 'CH2' : 'CH1', st.xyAxes)} CH${i + 1} ${fmtVolt(vdiv(c))}/div ${c.coup} ×${c.probe}`.trim(), ch: i as 0 | 1 }] : []);
   const t = tagOf('MATH', st.xyAxes);
-  return math && t ? [...out, { text: `${t} ${mathLabel(st.math, st.mathR, 'MATH')}`, ch: 'math' }] : out;
+  return math && t ? [...out, { text: `${t} ${mathLabel(st, 'MATH')}`, ch: 'math' }] : out;
 }
 
 // The last pair drawn: a frame that fails xyPair keeps the previous picture; a new loop (no frames) drops it.
@@ -155,7 +152,8 @@ let held: [Frame, Frame] | null = null;
 
 // What drawXy needs beyond the scope settings; math: null while MATH isn't shown. pointer: the hover or the last tap,
 // as fractions of the canvas, null when none.
-export type XyView = { style: XyStyle; axes: State['xyAxes']; math: State['math'] | null; r: number; pointer: { x: number; y: number } | null };
+type XyMath = MathSet & { scale: number; offsetDiv: number; unit: string };
+export type XyView = { style: XyStyle; axes: State['xyAxes']; math: XyMath | null; pointer: { x: number; y: number } | null };
 
 const HIT_PX = 12; // how near (CSS px) the pointer must be to a point for the readout
 // The readout under the plot: the point nearest the pointer, written by the draw (no React state per frame).
@@ -163,7 +161,7 @@ let readout = '';
 export const xyReadout = () => readout;
 const HINT = 'Hover or tap the curve for its value there (a sample and its neighbours, averaged).';
 
-const unitOf = (src: XySrc, m: State['math'] | null) => (src === 'MATH' && m ? mathUnit(m.op, m.perR) : 'V');
+const unitOf = (src: XySrc, m: XyMath | null) => (src === 'MATH' && m ? m.unit : 'V');
 const valText = (v: number, unit: string) => (unit === 'V²' ? `${+v.toPrecision(4)} V²` : fmtStable(v, unit, 4).text);
 
 function pointText(vx: number, vy: number, n: number, ux: string, uy: string, floor: number) {
@@ -192,9 +190,8 @@ export function drawXy(g: CanvasRenderingContext2D, W: number, H: number, s: Sta
   held = xyPair(frames) ?? held;
   readout = HINT;
   if (!held) return false;
-  const ch = s.ch.map((c) => ({ scale: vdiv(c), offsetDiv: c.offsetDiv })), r = view.math?.perR ? view.r : 1;
-  const m = view.math && view.math.op !== 'OFF' ? { op: view.math.op as MathOp, scale: view.math.scale, offsetDiv: view.math.offsetDiv, r } : null;
-  const X = xySource(held, view.axes.x, ch, m), Y = xySource(held, view.axes.y, ch, m);
+  const ch = s.ch.map((c) => ({ scale: vdiv(c), offsetDiv: c.offsetDiv })), r = view.math?.r ?? 1;
+  const X = xySource(held, view.axes.x, ch, view.math), Y = xySource(held, view.axes.y, ch, view.math);
   if (!X || !Y) return false;
   plotXy(g, W, H, X, Y, { style: view.style, pointer: view.pointer, ux: unitOf(view.axes.x, view.math), uy: unitOf(view.axes.y, view.math), floor: Math.max(ch[0].scale, ch[1].scale) / ADC_PER_DIV / r, color: colors().ch[0] }, dpr);
   return true;

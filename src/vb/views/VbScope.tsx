@@ -7,7 +7,8 @@ import { fmtTime, fmtVolt } from '../../format';
 import type { Meas } from '../../meas';
 import { t } from '../../i18n';
 import { useDev, type CursorMode } from '../../store';
-import { Btn, CH_COLOR, Columns, ItemText, M, MenuItem, Panel, Refusal, Row, Seg, Select, SIDE, SPLIT, Slider, Stepper, useChangedDraw } from '../../ui';
+import { Btn, CH_COLOR, Columns, M, MenuItem, Panel, Refusal, Row, Seg, Select, SIDE, SPLIT, Slider, Stepper, useChangedDraw } from '../../ui';
+import { ItemText } from '../../views/exports';
 import { useCursorPointer, CURSOR_CLASS, hasT, SIDEWAYS } from '../../views/cursors';
 import { Fold } from '../../views/ScopeCapture';
 import * as vb from '../io';
@@ -22,7 +23,7 @@ import { drawVb, drawVbXy } from './vbCanvas';
 import { VbFftCells, VbSpectrum } from './VbFft';
 import { HistorySteps } from '../../views/HistorySteps';
 import { CursorPick, InterpPick, interpLabel } from '../../views/Pickers';
-import { ExportMenu, FftToggle, RunButtons, StateBadge, SweepPick, useFolds, useRunKeys, ZoomToggle } from '../../views/ScopeRun';
+import { ScopeExportMenu, FftToggle, RunButtons, StateBadge, SweepPick, useFolds, useRunKeys, ZoomToggle } from '../../views/ScopeRun';
 import { mathMissing, VbMathFold, VbMathPick, vbMathLabel } from './VbMath';
 import { VbXyControls, xyTag } from './VbXy';
 import { VbMeasPicker, VbMeasRows, VbMeasureButton } from './VbMeas';
@@ -186,10 +187,10 @@ function Toolbar() {
 // The capture as CSV (every sample of the channels and lines) or the plot as PNG, as the ZOYI's Export menu.
 function VbExport() {
   return (
-    <ExportMenu id="vb-scope-export">
+    <ScopeExportMenu id="vb-scope-export">
       <MenuItem onClick={vb.exportScopeCsv}><ItemText Icon={FileSpreadsheet} label="CSV" hint={t('The whole capture: every sample of the channels and lines on')} /></MenuItem>
       <MenuItem onClick={saveVbPng}><ItemText Icon={ImageDown} label="PNG" hint={t('Plot image, as shown, with the settings and readouts')} /></MenuItem>
-    </ExportMenu>
+    </ScopeExportMenu>
   );
 }
 

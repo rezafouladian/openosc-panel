@@ -4,7 +4,8 @@
 // SpectrumBody, FftCells, FftViewControls.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import uPlot from 'uplot';
-import { LINK_LABEL, ONE_INPUT, oneInput, vdiv } from '../device';
+import { LINK_LABEL, vdiv } from '../device';
+import { ch2Off, useDevice } from './screens';
 import { clamp, fmtHz, fmtStable, fmtTime, fmtVolt } from '../format';
 import { extent, type Frame } from '../frame';
 import { FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, harmonics, MIN_FFT_SAMPLES, peakNear, spectrumOf, THD_FLOOR_PCT, THD_MAX_H, THD_MIN_PP_CODES, type FftNote, type FftWindow, type Spectrum, type Thd } from '../fft';
@@ -17,7 +18,8 @@ import { axis, bindPair, drawMarks, Plot, type Pair } from '../Plot';
 
 const SNAP_PX = 6; // a placed marker takes the highest point this close to the pointer
 const WINDOW_LABEL: Record<FftWindow, string> = { RECT: 'Rect', HANN: 'Hann', HAMM: 'Hamming', BLACK: 'Blackman' };
-const SCALES: { id: FftScale; label: string }[] = [{ id: 'DBV', label: 'dBV' }, { id: 'DBFS', label: 'dBFS' }, { id: 'LIN', label: N_('Linear') }];
+const SCALES: { id: FftScale; label: string }[] = [{ id: 'DBV', label: 'dBV' }, { id: 'DBU', label: 'dBu' }, { id: 'DBFS', label: 'dBFS' }, { id: 'LIN', label: N_('Linear') }];
+const DBU_REF = Math.sqrt(0.6); // 0 dBu: 1 mW into 600 Ω
 
 // Per level scale: a bin's peak volts → the shown value, the plot's range and its gridlines.
 // fs: full scale in volts (±4 div).
@@ -29,6 +31,7 @@ const db = (ratio: number) => 20 * Math.log10(ratio + 1e-12);
 const dbText = (unit: string, digits = 1) => (v: number) => `${v.toFixed(digits)} ${unit}`;
 const LEVEL: Record<FftScale, Level> = {
   DBV: { name: N_('dBV rms'), lines: 5, range: () => [20, -80], tick: dbText('dBV', 0), value: (a) => db(a / Math.SQRT2), text: dbText('dBV'), delta: dbText('dB') },
+  DBU: { name: N_('dBu rms'), lines: 5, range: () => [20, -80], tick: dbText('dBu', 0), value: (a) => db(a / Math.SQRT2 / DBU_REF), text: dbText('dBu'), delta: dbText('dB') },
   DBFS: { name: N_('dBFS (0 = ±4 div)'), lines: 5, range: () => [0, -100], tick: dbText('dBFS', 0), value: (a, fs) => db(a / fs), text: dbText('dBFS'), delta: dbText('dB') },
   LIN: { name: N_('V peak'), lines: 4, range: (fs) => [fs, 0], tick: fmtVolt, value: (a) => a, text: fmtVolt, delta: fmtVolt },
 };
@@ -56,7 +59,7 @@ const HELP: [head: string, text: string][] = [
   [N_('Levels'), N_('can differ a few percent between channels; ≈ marks a rough value.')],
   [N_('Weak peaks'), N_('far below the strongest may be the scope\'s own (8-bit ADC).')],
   [N_('Window:'), N_('Hann suits most signals; DC is removed.')],
-  ['THD', `is the RMS of harmonics 2–${THD_MAX_H} over the fundamental, fitted to the samples (2 periods are enough). Under ${THD_FLOOR_PCT} % it is the scope's own (8-bit ADC, measured on a ZT703S), and so may be a single harmonic under ~0.3 %.`],
+  ['THD', `is the RMS of harmonics 2–${THD_MAX_H} over the fundamental, fitted to the samples (2 periods are enough). Under ${THD_FLOOR_PCT} % it is the scope's own (8-bit ADC), and so may be a single harmonic under ~0.3 %.`],
 ];
 
 // Marker frequencies in Hz, NaN until first shown. Replaced, never mutated: a new object = a move.
@@ -296,9 +299,9 @@ function Controls({ shown }: { shown: 0 | 1 }) {
     fftMarkers: useDev((st) => st.fftMarkers), fftHarm: useDev((st) => st.fftHarm),
   };
   const ch = useDev((st) => st.scope.ch);
-  const one = oneInput(useDev((st) => st.model));
+  const ch2 = ch2Off(useDevice());
   const setView = useDev((st) => st.set);
-  const source = <Seg size="xs" value={shown} options={([0, 1] as const).map((i) => ({ id: i, label: `CH${i + 1}`, disabled: !ch[i].on, title: i && one ? t(ONE_INPUT) : undefined }))} onChange={(fftSrc) => setView({ fftSrc })} />;
+  const source = <Seg size="xs" value={shown} options={([0, 1] as const).map((i) => ({ id: i, label: `CH${i + 1}`, disabled: !ch[i].on, title: i ? ch2 : undefined }))} onChange={(fftSrc) => setView({ fftSrc })} />;
   return <FftViewControls source={source} v={v} set={setView} />;
 }
 

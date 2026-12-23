@@ -1,7 +1,7 @@
 // The Multimeter's Test workspace: resistance, diode and capacitance parts judged against a reference and
 // tolerance, one row per part. Ported from multimeter_live (lib/passfail.ts, the stable run and latch of
 // lib/capture.ts), re-derived for OpenOSC's SI readings: capacitance is farads throughout.
-import { dmmLabel, dmmLimits, dmmScale, type DmmFunc } from './device';
+import { dmmLabel, dmmLimits, dmmRangeMax, dmmScale, type DmmFunc } from './device';
 import { measuredAs, nativeTc, shownFunc } from './dmmlog';
 import { fmtStable, parseSI } from './format';
 import { useDev, type State } from './store';
@@ -162,7 +162,7 @@ export function testReading(id: DmmFunc, v: number | null, range: number) {
     return setPhase('none');
   }
   const row = v === null ? null : rowFor(func, v, s.test.refs[func], refMax(func, s.ranges));
-  const lsd = dmmScale(func, s.ranges[range > 0 ? range - 1 : s.dmm.range]).lsd;
+  const lsd = dmmScale(func, dmmRangeMax(func, s.ranges, range > 0 ? range - 1 : s.dmm.range, v), false, !s.ranges.length).lsd;
   const step = track(tracked, func, v, lsd, row !== null);
   tracked = step.t;
   setPhase(v === null || noPart(func, v) ? 'none' : step.stable ? 'stable' : 'settling');

@@ -1,6 +1,6 @@
 {
   "name": "openosc-panel",
-  "version": "0.50.0",
+  "version": "0.56.0",
   "description": "Browser control panel for ZOYI ZT703S / ZT706S on OpenOSC firmware over Web Serial: oscilloscope, signal generator, Bode plotter and multimeter.",
   "private": true,
   "license": "MIT",
@@ -62,7 +62,11 @@
     "vb:fake": "node --import ./scripts/ts-resolve.mjs scripts/vb-fake.mts",
     "sdm:fake": "node --import ./scripts/ts-resolve.mjs scripts/sdm-fake.mts",
     "sds:fake": "node --import ./scripts/ts-resolve.mjs scripts/sds-fake.mts",
-    "tek:fake": "node --import ./scripts/ts-resolve.mjs scripts/tek-fake.mts"
+    "tek:fake": "node --import ./scripts/ts-resolve.mjs scripts/tek-fake.mts",
+    "check:screens": "node --import ./scripts/ts-resolve.mjs scripts/check-screens.mts",
+    "check:trace": "node --import ./scripts/ts-resolve.mjs scripts/check-trace.mts",
+    "check:caps": "node --import ./scripts/ts-resolve.mjs scripts/check-caps.mts",
+    "check:contract": "node --import ./scripts/ts-resolve.mjs scripts/check-contract.mts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
@@ -75,12 +79,14 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@gfx/zopfli": "^1.0.15",
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^6.3.0",
     "fallow": "3.51.0",
     "tailwindcss": "^4.3.5",
+    "terser": "^5.51.4",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vite-plugin-singlefile": "^2.3.4"

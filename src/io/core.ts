@@ -2,6 +2,7 @@
 // without echo, and loop control. Instrument modules build on this; index.ts wires them up.
 import type { Profile } from '../device';
 import { t } from '../i18n';
+import { NOTES, tone, type Alert } from '../tone';
 import { headOf, Link, type Line } from '../link';
 import { set, useDev, type State } from '../store';
 
@@ -34,11 +35,14 @@ export function fail(msg: string) {
 // The default wait: wireless links stall 2–6 s at times (module), where 3 s failed edits the meter had applied.
 // A caller's own timeout stands (Disconnect's quick decoder off).
 const isGen = (c: Line) => /^(SOUR|OUTP)/i.test(headOf(c)) && !headOf(c).includes('?');
-const ctlMs = () => (link.kind === 'usb' ? 3000 : 6000);
+// The link's speed: Wi-Fi and Bluetooth are slow, USB is not, and neither is a typed WebSocket address on this computer to
+// another firmware (COMMANDS.md "Link speed"). OpenOSC keeps the Wi-Fi limits on any address: its module is Wi-Fi.
+export const slowLink = () => link.kind !== 'usb' && !(link.local && !!get().caps.commands);
+const ctlMs = () => (slowLink() ? 6000 : 3000);
 export async function ctl(cmds: Line[], timeout = ctlMs(), quiet = false): Promise<string | null> {
   if (link.closed) return t('not connected');
   if (cmds.some(isGen)) timeout = Math.max(timeout, 8000);
-  const opc = get().model === 'ZT706S';
+  const opc = !!get().caps.gen?.ack;
   try {
     const out = await link.texts(['*CLS', ...cmds.flatMap((c) => (opc && isGen(c) ? [c, '*OPC?'] : [c])), 'SYST:ERR?'], timeout);
     const err = out.at(-1)!;
@@ -48,6 +52,14 @@ export async function ctl(cmds: Line[], timeout = ctlMs(), quiet = false): Promi
     if (!link.closed && !quiet) fail(t('{cmds} failed: {error}', { cmds: cmds.map(headOf).join('; '), error: errText(e) }));
     return errText(e) || t('failed');
   }
+}
+
+// An alert in the browser and on the meter's Wireless Module buzzer. Not awaited, never reported: a meter
+// without the module answers -221, older firmware gets nothing (bve OpenOSC docs/SCPI_DESKTOP.md).
+export function alert(kind: Alert) {
+  tone(kind);
+  if (link.closed || !get().caps.buzzer) return;
+  void ctl([`SYST:WIRE:BUZZ ${NOTES[kind].flat().join(',')}`], undefined, true);
 }
 
 // ---- sync bookkeeping (the store subscription that sends edits lives in index.ts)
@@ -75,9 +87,14 @@ let loopP: Promise<void> = Promise.resolve();
 export const alive = (id: number) => id === loopId && !link.closed;
 export const current = (id: number) => id === loopId;
 
+let runningId = 0;
+export const looping = () => runningId !== 0 && runningId === loopId;
+
 export function runLoop(name: string, body: (id: number) => Promise<void>) {
-  const id = ++loopId;
-  loopP = body(id).catch((e) => { if (!link.closed) fail(t('{name} loop stopped: {error}', { name, error: errText(e) })); });
+  const id = (runningId = ++loopId);
+  loopP = body(id)
+    .catch((e) => { if (!link.closed) fail(t('{name} loop stopped: {error}', { name, error: errText(e) })); })
+    .finally(() => { if (runningId === id) runningId = 0; });
 }
 
 // Ends the running loop and waits for its `finally` (the scope releases its held frame).

@@ -50,7 +50,7 @@ export function PersistPick({ v, set, count, clear, roll = false, hint, about }:
 const zoyiCount = () => io.scopeData.persist.records;
 
 export function PersistSection() {
-  const v = useDev((st) => st.persist), roll = useDev((st) => isRolling(st.scope));
+  const v = useDev((st) => st.persist), roll = useDev((st) => isRolling(st.scope, st.caps.scope.rollTb));
   return <PersistPick v={v} set={(persist) => useDev.getState().set({ persist })} count={zoyiCount} clear={io.clearPersist} roll={roll} hint={HINT()}
     about={(time) => t("{time}, graded as the meter's Density Mono (its default is a flat trail): a trace seen once fades out over this time", { time })} />;
 }

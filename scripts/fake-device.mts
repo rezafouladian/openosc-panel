@@ -4,10 +4,17 @@ import { assert } from './assert.mts';
 import { sleep } from '../src/link.ts';
 import { dmmCsvParts, dmmRec, stopDmmLog } from '../src/dmmlog.ts';
 import { clearDmmData } from '../src/io/dmm.ts';
+import { openoscCaps } from '../src/caps/openosc.ts';
+import type { Model } from '../src/caps/openosc.ts';
 
 export const enc = new TextEncoder();
 const dec = new TextDecoder();
 export const IDN = 'OpenOSC,DS1052,TEST0001,0.21.7';
+// The store fields a connect sets for an OpenOSC meter (idn, board, capability record), for a check that skips connect.
+export const asMeter = (idn: { model: string; serial: string; fw: string }, board: Model = 'ZT703S', cap = '') => {
+  const caps = openoscCaps(board, idn.fw, cap);
+  return { idn, caps };
+};
 export type Answer = string | Uint8Array | { after: number; reply: string } | null;
 
 // Bytes kept one char each (latin1), so a binary block survives until it is cut out; text is UTF-8 again.
@@ -181,10 +188,12 @@ export function tableDevice(setting: Record<string, (arg: string) => void>, wave
 // The meter's decoder (scpi/decode.cpp, decode_settings.cpp): DEC:PROT (CANFD selects CAN; OFF keeps the
 // protocol), DEC:STAT (-221 with none ever chosen), each setting and its ? form (a time is answered in s), the
 // result and its CSV. `refuse[header] = error`: that command changes nothing and SYST:ERR? answers it.
+// `lacks`: protocols this firmware doesn't have: DEC:PROT answers -224 and the meter keeps its protocol.
+// DEC:CRSF:BAUD is kept to the nearest 100, as the meter does.
 // `answer` returns undefined for anything else; SYST:ERR? only after a DEC: setting command.
 export function fakeDecoder(block: (b: Uint8Array) => Uint8Array) {
   const d = {
-    prot: '', on: false, vals: {} as Record<string, string>, refuse: {} as Record<string, string>, err: null as string | null,
+    prot: '', on: false, vals: {} as Record<string, string>, refuse: {} as Record<string, string>, err: null as string | null, lacks: [] as string[],
     hash: 1, rev: 5, fail: false, lag: 0, csv: '# protocol=uart\r\nstart_s,kind,data_hex,data_ascii,flags\r\n0.001,uart_data,48,"H",\r\n',
   };
   const query = (head: string): Answer => {
@@ -203,10 +212,11 @@ export function fakeDecoder(block: (b: Uint8Array) => Uint8Array) {
     else d.err = '-221,"Settings conflict"';
   };
   const setting = (head: string, arg: string) => {
-    d.err = d.refuse[head] ?? '0,"No error"';
-    if (d.refuse[head]) return;
+    d.err = d.refuse[head] ?? (head === 'DEC:PROT' && d.lacks.includes(arg) ? '-224,"Illegal parameter value"' : '0,"No error"');
+    if (!d.err.startsWith('0,')) return;
     if (head === 'DEC:PROT') protocol(arg);
     else if (head === 'DEC:STAT') state(arg === 'ON' || arg === '1');
+    else if (head === 'DEC:CRSF:BAUD') d.vals[head] = String(Math.round(+arg / 100) * 100); // Settings::crsfBaud
     else d.vals[head] = arg.endsWith('NS') ? String(parseFloat(arg) / 1e9) : arg;
     d.hash++;
   };

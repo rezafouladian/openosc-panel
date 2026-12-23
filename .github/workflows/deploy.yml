@@ -1,11 +1,16 @@
 name: Deploy to GitHub Pages
 
-# Publish the static site from a release, never from a plain push to main: Pages always serves a released
-# version. On demand: the latest release again. The github-pages environment must allow `v*` tags.
+# Publish the static site from a release, never from a plain push to main. On demand: the latest release again,
+# or a version tag given as `ref` (a page-only version: no release, so no new bundle or download).
+# The github-pages environment must allow `v*` tags.
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: 'A version tag (v1.2.3) to deploy without a release (empty: the latest release)'
+        required: false
 
 # Read-only by default; only the deploy job gets the Pages/OIDC permissions, so nothing that
 # runs during `npm ci` or the build can mint a deploy token.
@@ -26,10 +31,17 @@ jobs:
       - name: Pick the release tag
         id: tag
         # A fork with no release yet deploys the branch the run was started on.
-        run: echo "tag=${TAG:-$(gh release view --json tagName --jq .tagName --repo "$GITHUB_REPOSITORY" || echo "$GITHUB_REF_NAME")}" >> "$GITHUB_OUTPUT"
+        run: |
+          # A given ref is a version tag only, checked out as refs/tags/…: never a branch that merely starts with v.
+          if [ -n "$REF" ]; then
+            [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "ref must be a version tag like v0.55.2: $REF"; exit 1; }
+            REF="refs/tags/$REF"
+          fi
+          echo "tag=${TAG:-${REF:-$(gh release view --json tagName --jq .tagName --repo "$GITHUB_REPOSITORY" || echo "$GITHUB_REF_NAME")}}" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
+          REF: ${{ inputs.ref }}
 
       - name: Checkout the release tag
         uses: actions/checkout@v7

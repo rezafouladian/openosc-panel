@@ -1,4 +1,4 @@
-// The multimeter's trend panel parts shared by the ZOYI's (views/Dmm.tsx) and the VirtualBench's (vb/views/VbDmm.tsx):
+// The multimeter's trend panel parts shared by the ZOYI's (views/DmmTrend.tsx) and the VirtualBench's (vb/views/VbDmm.tsx):
 // the panel and its Line / Histogram switch, the line's manual Y range, gap ticks and notes, and the distribution view: one bar per display
 // count of the recorded readings (stats.ts histogram), centred on the most common, with the readings beyond ±100 counts
 // collected in amber edge bars.
@@ -182,17 +182,18 @@ export function MeterTrendViews({ rec, count, unit, center, stats, lsd, manual, 
 }
 
 // The trend panel: Trend (line, with its time window, seconds, 0 all) or Distribution; the chart's legend in its header.
-export function TrendPanel({ kind, setKind, win, setWin, legend, children }: {
+export function TrendPanel({ kind, setKind, win, setWin, legend, className, children }: {
   kind: TrendKind; setKind: (k: TrendKind) => void; win: number; setWin: (w: number) => void;
-  legend: React.RefObject<HTMLDivElement | null>; children: React.ReactNode;
+  legend: React.RefObject<HTMLDivElement | null>; className?: string; children: React.ReactNode;
 }) {
   return (
     <Panel
+      className={className}
       title={kind === 'line' ? t('Trend') : t('Distribution')}
       right={
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           {/* One trace: clicking the legend must not hide it. */}
-          <div ref={legend} className="head-legend dmm-legend pointer-events-none font-mono text-xs" />
+          <div ref={legend} data-kind={kind} className="head-legend dmm-legend pointer-events-none font-mono text-xs" />
           <Seg size="xs" value={kind} options={TREND_KINDS.map((k) => ({ ...k, label: t(k.label) }))} onChange={setKind} />
           {kind === 'line' && <Seg size="xs" value={win} options={WINDOWS.map((w) => ({ ...w, label: w.id === 0 ? t(w.label) : w.label }))} onChange={setWin} />}
         </div>
@@ -343,10 +344,10 @@ export const gapTicks = (gaps: RefObject<number[]>) => (u: uPlot) => {
   ctx.restore();
 };
 
-// A note in the middle of an empty chart: what fills it.
-export function ChartNote({ text }: { text: string }) {
+// A note in the middle of an empty chart, or at its top: what fills it.
+export function ChartNote({ text, top }: { text: string; top?: boolean }) {
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center pr-3 pb-6 pl-18">
+    <div className={clsx('pointer-events-none absolute inset-0 z-10 flex justify-center pr-3 pb-6 pl-18', top ? 'items-start pt-2' : 'items-center')}>
       <p className="rounded-md border border-border bg-panel px-3 py-2 text-center text-sm text-muted">{text}</p>
     </div>
   );

@@ -1,10 +1,17 @@
 import { clsx } from 'clsx';
-import { ChevronLeft, ChevronRight, TriangleAlert, X, type LucideIcon } from 'lucide-react';
+import { ChevronLeft, ChevronRight, TriangleAlert, X } from 'lucide-react';
 import { t } from './i18n';
-import { Children, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { Children, Component, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { IMP_R } from './bodeMath';
 import { parseR } from './format';
 import { colors } from './theme';
+
+// A render error below shows `fallback` instead of a blank page; reset renders the children again.
+export class Catch extends Component<{ children: ReactNode; fallback: (error: Error, reset: () => void) => ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  render() { return this.state.error ? this.props.fallback(this.state.error, () => this.setState({ error: null })) : this.props.children; }
+}
 
 // For DOM styles; canvas code takes colors().ch.
 export const CH_COLOR = ['var(--color-ch1)', 'var(--color-ch2)', 'var(--color-ch3)', 'var(--color-ch4)']; // CH3, CH4: the VirtualBench's
@@ -68,12 +75,14 @@ export function useChangedDraw(tick: () => { key: unknown[]; draw: () => void } 
 }
 
 // Wall-clock seconds, re-rendering every second.
-export function useNow() {
+export function useNow(on = true) {
   const [t, setT] = useState(() => Date.now() / 1000);
   useEffect(() => {
+    if (!on) return;
+    setT(Date.now() / 1000);
     const id = setInterval(() => setT(Date.now() / 1000), 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [on]);
   return t;
 }
 
@@ -253,15 +262,17 @@ export function Row({ label, children }: { label: string; children: ReactNode })
   );
 }
 
-export function Select<T extends string | number>({ value, options, onChange, label }: {
-  value: T; options: { id: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void; label: string;
+export function Select<T extends string | number>({ value, options, onChange, label, off }: {
+  value: T; options: { id: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void; label: string; off?: string;
 }) {
   return (
     <select
       aria-label={label}
+      disabled={!!off}
+      title={off}
       value={String(value)}
       onChange={(e) => onChange(options.find((o) => String(o.id) === e.target.value)!.id)}
-      className="rounded-md border border-border bg-canvas px-2 py-1 font-mono text-xs text-fg"
+      className={clsx('rounded-md border border-border bg-canvas px-2 py-1 font-mono text-xs text-fg', off && 'opacity-40')}
     >
       {options.map((o) => <option key={String(o.id)} value={String(o.id)} disabled={o.disabled}>{o.label}</option>)}
     </select>
@@ -306,17 +317,18 @@ export function Stat({ label, value, tone }: { label: string; value: string; ton
 export const typingIn = (e: KeyboardEvent) => (e.target as Element).matches('input:not([type="range"]), textarea, select');
 
 // Double-click sets `reset` (null: off, for values where 0 is unwanted, like generator amplitude).
-export function Slider({ label, value, min, max, step, show, onChange, color, reset = 0 }: {
+// off: why it can't be used here (disabled, the reason as its tooltip).
+export function Slider({ label, value, min, max, step, show, onChange, color, reset = 0, off }: {
   label: string; value: number; min: number; max: number; step: number; show: ReactNode; onChange: (v: number) => void; color?: string;
-  reset?: number | null;
+  reset?: number | null; off?: string;
 }) {
   return (
-    <label className="block text-xs">
+    <label className={clsx('block text-xs', off && 'opacity-40')} title={off}>
       <div className="mb-1 flex justify-between">
         <span className="text-muted">{label}</span>
         <span className="font-mono tabular-nums" style={{ color }}>{show}</span>
       </div>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(+e.target.value)} onDoubleClick={reset === null ? undefined : () => onChange(reset)} className="w-full" style={{ accentColor: color ?? 'var(--color-accent)' }} />
+      <input type="range" disabled={!!off} min={min} max={max} step={step} value={value} onChange={(e) => onChange(+e.target.value)} onDoubleClick={reset === null ? undefined : () => onChange(reset)} className="w-full" style={{ accentColor: color ?? 'var(--color-accent)' }} />
     </label>
   );
 }
@@ -332,11 +344,14 @@ export function ErrorNote({ text, onDismiss }: { text: string; onDismiss: () => 
   );
 }
 
-// A native popover menu under its button: Escape or a click outside closes it. `className`: width and text size.
-export function Menu({ id, trigger, title, className, children }: { id: string; trigger: ReactNode; title: string; className: string; children: ReactNode }) {
+// A native popover menu under its button: Escape or a click outside closes it. `className`: width and text size;
+// `btnClass`: the button's.
+export function Menu({ id, trigger, title, className, btnClass, disabled, children }: {
+  id: string; trigger: ReactNode; title: string; className: string; btnClass?: string; disabled?: boolean; children: ReactNode;
+}) {
   return (
     <>
-      <Btn popoverTarget={id} title={title} style={{ anchorName: `--${id}` }}>{trigger}</Btn>
+      <Btn popoverTarget={id} title={title} style={{ anchorName: `--${id}` }} className={btnClass} disabled={disabled}>{trigger}</Btn>
       <div id={id} popover="auto" style={{ positionAnchor: `--${id}` }}
         className={clsx('inset-auto mt-1 mr-0 rounded-md border border-border bg-panel p-1 font-normal text-fg shadow-xl [position-area:bottom_span-left]', className)}>
         {children}
@@ -346,13 +361,16 @@ export function Menu({ id, trigger, title, className, children }: { id: string; 
 }
 
 // One row of a Menu. A pick closes the menu, unless `keepOpen` (theme and language: to compare).
-export function MenuItem({ onClick, disabled, danger, pressed, keepOpen, lang, children }: {
-  onClick?: () => void; disabled?: boolean; danger?: boolean; pressed?: boolean; keepOpen?: boolean; lang?: string; children: ReactNode;
+// checked: one of a choice (menuitemradio) instead of a toggle (pressed).
+export function MenuItem({ onClick, disabled, danger, pressed, checked, keepOpen, lang, children }: {
+  onClick?: () => void; disabled?: boolean; danger?: boolean; pressed?: boolean; checked?: boolean; keepOpen?: boolean; lang?: string; children: ReactNode;
 }) {
   return (
     <button
       disabled={disabled}
-      aria-pressed={pressed}
+      aria-pressed={checked === undefined ? pressed : undefined}
+      role={checked === undefined ? undefined : 'menuitemradio'}
+      aria-checked={checked}
       lang={lang}
       onClick={(e) => { if (!keepOpen) e.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover(); onClick?.(); }}
       className={clsx('flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent', danger && 'text-danger')}
@@ -385,18 +403,5 @@ export function Modal({ onClose, alert, labelledBy, className, children }: {
     >
       {children}
     </dialog>
-  );
-}
-
-// An icon, a bold label and a hint under it: one row of a menu (the scopes' Export and History).
-export function ItemText({ Icon, label, hint }: { Icon: LucideIcon; label: string; hint?: string }) {
-  return (
-    <>
-      <Icon size={15} className="shrink-0 text-muted" />
-      <span className="flex flex-col">
-        <span className="font-semibold">{label}</span>
-        {hint && <span className="text-[11px] text-muted">{hint}</span>}
-      </span>
-    </>
   );
 }

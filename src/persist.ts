@@ -38,10 +38,10 @@ export function clearPersistence(p: Persistence) {
 
 // One record's frames (one per shown channel), drawn on the screen as `s` places them. `dtMs`: running time since
 // the previous record (the caller pauses it while stopped); `settingMs`: the persistence, Infinity for Infinite.
-export function addRecord(p: Persistence, frames: Frame[], s: State['scope'], interp: Interp, dtMs: number, settingMs: number) {
+export function addRecord(p: Persistence, frames: Frame[], s: State['scope'], interp: Interp, dtMs: number, settingMs: number, rollTb: number) {
   if (!frames.length) return;
   const traces = frames.map((f) => ({ k: f.ch, f: shownAs(f, s.reduction), vd: vdiv(s.ch[f.ch]), offsetDiv: s.ch[f.ch].offsetDiv }));
-  addTraces(p, traces, timeWindow(s, frames[0], null), interp, dtMs, settingMs);
+  addTraces(p, traces, timeWindow(s, frames[0], null, rollTb), interp, dtMs, settingMs);
 }
 
 // One record's trace: its grid k (its channel), its frame, and its place on screen (V/div, position in divisions).

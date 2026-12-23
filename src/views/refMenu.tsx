@@ -1,9 +1,10 @@
 // The reference waveforms' part of a scope menu, for the ZOYI's History menu (Scope.tsx) and the VirtualBench's
-// History menu (vb/views/VbHistory.tsx): freeze CHn as Rn, load a CSV, clear Rn, and the hidden CSV picker.
+// History menu (vb/views/VbHistory.tsx): freeze CHn as Rn, load a CSV, clear Rn.
 import { useRef, type ReactNode } from 'react';
 import { ChevronDown, History, Eraser, FileUp, Snowflake, type LucideIcon } from 'lucide-react';
 import { t } from '../i18n';
-import { ItemText, MenuItem, Menu, useToast } from '../ui';
+import { MenuItem, Menu, useToast } from '../ui';
+import { CsvInput, ItemText } from './exports';
 
 type Row = { Icon: LucideIcon; label: string; hint: string; off: boolean; act: () => void };
 
@@ -25,11 +26,6 @@ export function MenuRows({ rows }: { rows: Row[] }) {
       <ItemText Icon={Icon} label={label} hint={hint} />
     </MenuItem>
   ));
-}
-
-// The file picker a "Load CSV…" row opens: `input` is its ref, onFile gets the file picked.
-export function CsvInput({ input, onFile }: { input: React.RefObject<HTMLInputElement | null>; onFile: (f: File) => void }) {
-  return <input ref={input} type="file" accept=".csv,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onFile(f); }} />;
 }
 
 type HistoryApi = {

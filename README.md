@@ -278,7 +278,7 @@ open the [live app](https://rezafouladian.github.io/openosc-panel/) in the free 
 
 - A **ZOYI ZT703S** with **OpenOSC 0.21.4 or newer** (tested on 0.21.4 to 0.21.19, 0.22 and
   0.23). Older or unrecognised firmware gets a warning before connecting, and features it lacks
-  stay off. The **ZT706S** works too: a ZT706S owner reported it working with the panel. Reports
+  stay off. The **ZT706S** works too (reported by an owner). Reports
   welcome.
 - The one-channel **ZT702S / XE-702S** works with the
   [ZT702S port of OpenOSC](https://github.com/bve/OpenOSC-ZT702S) (0.23.19-702s or newer): one input, a
