@@ -15,7 +15,7 @@ import { DIG_LINES, trigAnswers, trigOf, trigQuery } from '../trig';
 import { RF_ANSWERS, RF_QUERY, RF_TRACES, rfCommands, rfOf, rfShown, rfSlack, type TekRf } from '../rf';
 import { TEK_INITIAL, tekView, useTek, type TekState } from '../store';
 import { NoAnswer, QUERY_MS, TekConn, wsLink } from './conn';
-import { dropCaptures, recordPass, scopeData, type TekTrace } from './captures';
+import { dropCaptures, recordPass, showMixed, wholeTraces, scopeData, type TekTrace } from './captures';
 import { clearDvm, dvmChanged, dvmSaving, readDvm, showDvmEvents, startDvm } from './dvm';
 import { readArb, recallArb, sendArb, setArb, storeArb } from './arb';
 import { bodeKept, sweepWith, tekBodeStop } from './bode';
@@ -116,6 +116,10 @@ const hasFast = () => !!get().info?.rf;
 // ---------------------------------------------------------------- edits → scope
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
 let flushing: Promise<void> | null = null, again = false;
+// The panel's sends counted, and which of them last turned each source (CH1, D0, MATH) off: a status from before it says on.
+let flushes = 0;
+const offs = new Map<string, number>();
+const wentOff = (src: string, w: Watch) => (offs.get(src) ?? 0) > w.flushes;
 let writes = 0; // the panel's setting writes, counted as queued (TekConn sends in call order)
 
 async function flushNow() {
@@ -127,6 +131,8 @@ async function flushNow() {
   const cmds = settingCommands(prev, cur), optCmds = optionCommands();
   if (!cmds.length && !optCmds.length) return;
   if (cmds.some((x) => !isMathCommand(x))) writes++;
+  flushes++;
+  for (const x of cmds) { const off = /^SELect:(\w+) OFF$/.exec(x); if (off) offs.set(off[1], flushes); }
   sent++;
   c.slack = Math.max(c.slack, rfSlack(get().rf)); // until the settings read back say otherwise
   await c.write([...cmds, ...optCmds]);
@@ -330,12 +336,13 @@ const rfButton = (cmd: string) => void conn?.write(cmd).catch((e: unknown) => fa
 // Whether channel k's waveform may be asked for now. The scope never answers CURVe? of a channel that is off (event
 // 2244; VXI-11: a timeout and a device clear), and a pass reads the channels the status gave in turn: one turned off
 // in the panel meanwhile has its SELect OFF queued, so its CURVe? must not follow. The link sends in the order asked,
-// so this check and the query that follows it at once cannot be overtaken. (Turned off on the scope's own front panel
-// mid-pass, a channel still goes unanswered once.)
-const readable = (k: number) => !autosetting && get().scope.ch[k]?.on === true;
+// so this check and the query that follows it at once cannot be overtaken. Off and on again since the status, it is on in the
+// panel and may not be at the scope yet: the next status tells. (Turned off on the scope's own front panel mid-pass, a
+// channel still goes unanswered once.)
+const readable = (k: number, w: Watch) => !autosetting && get().scope.ch[k]?.on === true && !wentOff(`CH${k + 1}`, w);
 // The same for the digital collection: lines on at the scope (the status) and still on in the panel. Its CURVe? with
 // none on was not tried live (a channel's is never answered): it is never asked then.
-const readableLines = (w: Watch) => (autosetting ? [] : w.dig.filter((k) => get().scope.dig.on[k]));
+const readableLines = (w: Watch) => (autosetting ? [] : w.dig.filter((k) => get().scope.dig.on[k] && !wentOff(`D${k}`, w)));
 
 // ---------------------------------------------------------------- capture
 // The preamble per channel and the settings it was read under (channel scale, position, offset; timebase and record
@@ -363,10 +370,10 @@ const curveLimit = (recLen: number) => QUERY_MS + recLen / 2000;
 
 // What the loop knows between passes: the last acquisition count and status key, when the settings were last read,
 // the channels on, and per channel the settings a preamble must be of to be kept (preambleFits).
-// writes: the count when this pass's status query was queued; changed: when the status last showed other settings.
+// writes, flushes: the counts when this pass's status query was queued; changed: when the status last showed other settings.
 // stopped: no capture is under way; math: the scope's MATH scale a division (0: not shown).
 // dig: the lines the scope has on. bytes: a point's. inv: per channel, whether the capture was made inverted.
-type Watch = { acq: string; key: string; polled: number; on: number[]; dig: number[]; recLen: number; bytes: number; at: TakenAt[]; inv: boolean[]; writes: number; changed: number; stopped: boolean; math: number };
+type Watch = { acq: string; key: string; polled: number; on: number[]; dig: number[]; recLen: number; bytes: number; at: TakenAt[]; inv: boolean[]; writes: number; flushes: number; changed: number; stopped: boolean; math: number };
 
 // Whether there is a capture to read: a new acquisition, or settings that changed (the screen must follow them even
 // when stopped). Reads the settings once a second, and at once after the status shows a change.
@@ -376,6 +383,7 @@ async function newCapture(c: TekConn, n: number, lines: number, w: Watch) {
     remote(await readSettings(c));
   }
   w.writes = writes;
+  w.flushes = flushes;
   const own = get().scope.math.on, st = (await c.query(statusQuery(n, lines, own))).map(String);
   const [shown, scale] = own ? st.splice(-2) : ['0'];
   w.math = shown === '1' ? +scale : 0;
@@ -427,8 +435,10 @@ async function elsewhere(c: TekConn, w: Watch) {
   await sleep(50);
 }
 
-// Each channel on. The preamble (WFMOutpre?, ~56 ms on the scope) is read with the data until one names the
-// settings the status gave (the scope's waveform lags a change until its next capture), then kept while they hold.
+// Each channel on. The preamble (WFMOutpre?, ~40 ms on the scope) is read with the data until one names the settings
+// the status gave (the scope's waveform lags a change until its next capture), then kept while they hold. It is asked
+// after the data: CURVe? brings the scope's answer up to date with it. Asked before (as WAVFrm? answers too, whatever the
+// manual says), one read in seven just after a change had the capture before's scaling (live).
 // A capture whose length is not its preamble's is left out: the two came from different captures.
 // Zoomed into a record longer than WHOLE_MAX, only the zoom's part (zoomRange) is read: the scope takes ~55 ms for
 // any part and ~6 MB/s on top (1 M: 130–180 ms, 10 M ~2 s). Its preamble keeps the whole record's XZERO and only the
@@ -441,22 +451,22 @@ let wide = false;
 const source = (k: number, bytes: number) => { const w = wide || bytes > 1; wide = bytes > 1; return `DATa:SOUrce CH${k + 1};:${w ? `DATa:WIDth ${bytes};:` : ''}`; };
 const WHOLE = 'DATa:STARt 1;:DATa:STOP 20000000;:';
 
-// A frame whose samples may not be its preamble's is left out of the pass (the plot keeps the last one: its volts are
-// the same at any position, so it follows a dragged trace): live, frames right after a position drag were drawn
-// 0.3–0.7 division off. Suspect: a setting of the panel's went out between the pass's status query and the CURVe?
-// (a capture under it may land before the CURVe?), or, within SETTLE_MS of a change, a preamble not yet of the
-// settings (the change's capture may land between WFMOutpre? and CURVe?). Asking the preamble again after CURVe? would
-// tell for sure, but costs ~70 ms a channel on the scope. After SETTLE_MS (or two screens' time at slow timebases)
-// without a change, frames show as read.
+// So a capture from before a change is drawn as it was, at its own scaling, and the plot goes on while a trace is dragged. A pass is
+// left out (suspect) only when a setting of the panel's that no preamble tells (the inversion) went out under it, or when the
+// lines' preamble, within SETTLE_MS of a change (or two screens' time at slow timebases), is not yet of the settings (their
+// order not checked on a signal). Channels of two timebases, captures from before and after a change (`mixed`), are drawn, each
+// being right by itself (showMixed), and the pass read again; not in X-Y nor zoomed into a long record, which take them together.
 const SETTLE_MS = 1000;
-let suspect = false;
+let suspect = false, mixed = false;
 const settling = (w: Watch) => performance.now() - w.changed < Math.max(SETTLE_MS, 2 * DIVS_X * (w.at[0]?.tdiv ?? 0) * 1000);
-const unsure = (w: Watch, moved: boolean, fits: boolean) => { if (moved || (!fits && settling(w))) suspect = true; };
+const turnedUnder = (w: Watch) => w.inv.some((inv, k) => !w.stopped && inv !== get().scope.ch[k].inv);
+const oneTimebase = ([first, ...rest]: TekTrace[]) => rest.every(({ frame: f }) =>
+  f.volts.length === first.frame.volts.length && f.xinc === first.frame.xinc && Math.abs(f.xorig - first.frame.xorig) < 1.5 * f.xinc);
 
 // The pass's channels, then its lines; null: left out (suspect).
 async function readPass(c: TekConn, w: Watch, seq: number): Promise<{ traces: TekTrace[]; logic: Logic | null; own: OwnMath | null } | null> {
   const traces = await readTraces(c, w, seq);
-  if (!traces) return null;
+  if (!traces || mixed) { if (traces) showMixed(traces); return null; }
   const own = await readOwn(c, w, seq, traces);
   const logic = await readLogic(c, w);
   return suspect ? null : { traces, logic, own };
@@ -465,7 +475,9 @@ async function readPass(c: TekConn, w: Watch, seq: number): Promise<{ traces: Te
 // The scope's own MATH or FFT: whole, or zoomed into a long record the same part of it as the channels'.
 async function readOwn(c: TekConn, w: Watch, seq: number, traces: TekTrace[]): Promise<OwnMath | null> {
   const s = get().scope, r = scopeData.record;
-  if (!s.math.on || !w.math || autosetting) return null;
+  if (!s.math.on || !w.math || autosetting || wentOff('MATH', w)) return null;
+  // A setting has gone out since the status: the record may be long by now, and its FFT take seconds. The last one until the next pass.
+  if (s.math.fft && writes !== w.writes) { wake = true; return { expr: null, frame: null, spectrum: scopeData.ownFft }; }
   const part = !s.math.fft && r && s.zoom.on && w.recLen > WHOLE_MAX ? zoomRange(s, r, w.recLen) : null;
   const ask = (range: string) => { const all = !range && partial; partial = !!range; wide = true; return range || (all ? WHOLE : ''); };
   const { own, again } = await readMath(c, s.math, {
@@ -508,19 +520,22 @@ async function readLogic(c: TekConn, w: Watch): Promise<Logic | null> {
   if (!(block instanceof Uint8Array) || block.length !== 4 * n) { preDig = null; return null; }
   const fits = digFits(p, w.at[0]);
   preDig = fits ? { key: w.key, p } : null;
-  unsure(w, moved, fits);
+  if (moved || (!fits && settling(w))) suspect = true;
   return digLogic(block, p, lines, part ? part.start - 1 : 0);
 }
 
+const leftOut = (w: Watch) => suspect || (writes !== w.writes && turnedUnder(w));
+
 async function readTraces(c: TekConn, w: Watch, seq: number): Promise<TekTrace[] | null> {
   const s = get().scope, longZoom = s.zoom.on && w.recLen > WHOLE_MAX;
-  suspect = false;
+  suspect = mixed = false;
   if (longZoom && scopeData.record && !overviewDue(w) && pre.some((x) => x?.key.startsWith(`${w.key}|`))) {
     const parts = await readParts(c, w, seq, s, scopeData.record);
-    return suspect ? null : parts;
+    return leftOut(w) || !oneTimebase(parts) ? null : parts;
   }
   const traces = await readWhole(c, w, seq);
-  if (suspect) return null;
+  if (leftOut(w)) return null;
+  if (!oneTimebase(traces)) { mixed = !longZoom && !get().xy; return mixed ? traces : null; }
   keepOverview(traces, w, seq);
   // Zoomed into a long record: the plot keeps its window's part, the same capture's.
   const r = scopeData.record;
@@ -548,38 +563,43 @@ function noCapture(p: Preamble) {
 // Channel k's preamble with its inversion.
 const shownBy = (p: Preamble, k: number, w: Watch) => turned(p, !!w.inv[k], get().scope.ch[k].inv);
 
+// Channel k's preamble kept, unless a setting of the panel's went out since the status said it holds.
+const kept = (k: number, w: Watch) => (pre[k]?.key === `${w.key}|${k}` && writes === w.writes ? pre[k]!.p : null);
+// The samples asked for by `ask`, with their preamble: the one kept, or theirs. A part's preamble names the points it has. Null:
+// none, or their lengths differ (just after a change of the record length; while running the pass is read again).
+async function readPair(c: TekConn, k: number, w: Watch, ask: string, points: number, part?: { start: number; stop: number }) {
+  const cached = kept(k, w), a = await c.query(`${ask}CURVe?${cached ? '' : ';:WFMOutpre?'}`, curveLimit(points * w.bytes));
+  const block = a[0], p = cached ? { ...cached, points: part ? Math.min(part.stop, cached.points) - part.start + 1 : cached.points } : preamble(a.slice(1));
+  if (block instanceof Uint8Array && block.length === p.points * p.bytes) return noCapture(p) ? null : { block, p };
+  suspect ||= get().scope.run !== 'STOP';
+  return null;
+}
+
 async function readWhole(c: TekConn, w: Watch, seq: number) {
   const traces: TekTrace[] = [];
   for (const k of w.on) {
-    if (!readable(k)) continue;
-    const key = `${w.key}|${k}`;
-    const cached = pre[k]?.key === key ? pre[k]!.p : null, moved = writes !== w.writes;
-    const a = await c.query(`${partial ? WHOLE : ''}${source(k, w.bytes)}${cached ? '' : 'WFMOutpre?;:'}CURVe?`, curveLimit(w.recLen * w.bytes));
+    if (!readable(k, w)) continue;
+    const ask = `${partial ? WHOLE : ''}${source(k, w.bytes)}`;
     partial = false;
-    const p = cached ?? preamble(a.slice(0, -1));
-    const block = a.at(-1);
-    if (!(block instanceof Uint8Array) || block.length !== p.points * p.bytes || noCapture(p)) { pre[k] = null; continue; }
-    const fits = preambleFits(p, w.at[k]);
-    pre[k] = fits ? { key, p } : null;
-    unsure(w, moved, fits);
-    traces.push({ ch: k, frame: curveFrame(block, shownBy(p, k, w), seq) });
+    const got = await readPair(c, k, w, ask, w.recLen);
+    if (!got) { pre[k] = null; continue; }
+    pre[k] = preambleFits(got.p, w.at[k]) ? { key: `${w.key}|${k}`, p: got.p } : null;
+    traces.push({ ch: k, frame: curveFrame(got.block, shownBy(got.p, k, w), seq) });
   }
   return traces;
 }
 
 // The zoom's part of each channel on, read alone (the preambles are the whole record's, kept).
 async function readParts(c: TekConn, w: Watch, seq: number, s: TekScope, r: TekRecord) {
-  const { start, stop } = zoomRange(s, r, w.recLen), traces: TekTrace[] = [];
+  const part = zoomRange(s, r, w.recLen), traces: TekTrace[] = [];
   for (const k of w.on) {
-    const p = pre[k]?.key === `${w.key}|${k}` ? pre[k]!.p : null;
-    if (!p || !readable(k)) continue;
-    unsure(w, writes !== w.writes, true);
-    const a = await c.query(`${source(k, p.bytes)}DATa:STARt ${start};:DATa:STOP ${stop};:CURVe?`, curveLimit((stop - start + 1) * p.bytes));
+    if (!readable(k, w)) continue;
+    const ask = `${source(k, w.bytes)}DATa:STARt ${part.start};:DATa:STOP ${part.stop};:`;
     partial = true;
-    const block = a.at(-1), n = Math.min(stop, p.points) - start + 1;
-    if (!(block instanceof Uint8Array) || block.length !== n * p.bytes) continue;
-    const f = curveFrame(block, shownBy({ ...p, points: n }, k, w), seq);
-    traces.push({ ch: k, frame: { ...f, xorig: f.xorig + (start - 1) * p.xincr } });
+    const got = await readPair(c, k, w, ask, part.stop - part.start + 1, part);
+    if (!got) continue;
+    const f = curveFrame(got.block, shownBy(got.p, k, w), seq);
+    traces.push({ ch: k, frame: { ...f, xorig: f.xorig + (part.start - 1) * f.xinc } });
   }
   return traces;
 }
@@ -588,9 +608,16 @@ async function readParts(c: TekConn, w: Watch, seq: number, s: TekScope, r: TekR
 const cut = (f: Frame, { start, stop }: { start: number; stop: number }): Frame =>
   ({ ...f, xorig: f.xorig + (start - 1) * f.xinc, volts: f.volts.subarray(start - 1, stop) });
 
+// A pass left out is read again; one of two timebases was drawn: a frame of its own (1).
+function readAgain(seq: number) {
+  wake = true;
+  if (mixed) set({ frameSeq: seq });
+  return +mixed;
+}
+
 async function captureLoop(c: TekConn, alive: () => boolean) {
   const n = get().info?.channels ?? 4, lines = get().info?.lines ?? 0;
-  const w: Watch = { acq: '', key: '', polled: 0, on: [], dig: [], recLen: 0, bytes: 1, at: [], inv: [], writes: 0, changed: 0, stopped: false, math: 0 };
+  const w: Watch = { acq: '', key: '', polled: 0, on: [], dig: [], recLen: 0, bytes: 1, at: [], inv: [], writes: 0, flushes: 0, changed: 0, stopped: false, math: 0 };
   for (let seq = 1; alive();) {
     let pass: Awaited<ReturnType<typeof nextPass>>;
     const t0 = performance.now();
@@ -606,7 +633,7 @@ async function captureLoop(c: TekConn, alive: () => boolean) {
       continue;
     }
     if (!alive()) return;
-    if (!pass) { wake = true; continue; } // read again (also a stopped scope's capture)
+    if (!pass) { seq += readAgain(seq); continue; } // read again (also a stopped scope's capture)
     recordPass(pass, w.acq, pass.traces.every((t) => pre[t.ch]));
     scopeData.readMs = performance.now() - t0;
     set({ frameSeq: seq++ });
@@ -711,7 +738,7 @@ export function disconnect() {
 // ---------------------------------------------------------------- export
 // The traces and lines shown as CSV (lanes.ts lanesCsv): time, each channel's volts, each line's level (channels and
 // lines read under one capture loop pass come from consecutive acquisitions unless the scope ran Single).
-export const csvParts = () => lanesCsv(scopeData.traces, scopeData.logic, digLabel);
+export const csvParts = () => lanesCsv(wholeTraces(), scopeData.logic, digLabel);
 export function exportDecoded() {
   const parts = decodedCsv(get().buses, scopeData.decoded);
   if (parts) download(`tektronix-decoded-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));

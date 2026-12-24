@@ -450,7 +450,15 @@ export class FakeTek {
   // Peak detect and envelopes: low and high in turn, as pairs.
   private pairs() { return this.held.mode === 'PEAKDETECT' || this.held.mode === 'ENVELOPE'; }
 
+  // Just after a change a preamble is still the capture's of the last CURVe?, which brings it up to date (live: asked before the
+  // data, by WAVFrm? too, one in seven was the capture before's).
+  private told: FakeTek['held'] | null = null;
   private preamble() {
+    const now = this.held;
+    this.held = this.told ?? now;
+    try { return this.preambleOf(); } finally { this.held = now; }
+  }
+  private preambleOf() {
     this.preambles++;
     if (this.data.source === 'DIGITAL') return this.digPreamble();
     if (this.data.source === 'MATH') return this.math.preamble(this.points(), (s, unit, r) => `"Math, unknown coupling, ${eng(s)}${unit}/div, ${eng(this.recSpan() / 10)}s/div, ${r.n} points, Sample mode"`) ?? this.inactive();
@@ -492,6 +500,7 @@ export class FakeTek {
   press: (() => void) | null = null;
   private curve() {
     const out = this.waveform(), press = this.press;
+    this.told = this.held;
     this.press = null;
     press?.();
     return out;

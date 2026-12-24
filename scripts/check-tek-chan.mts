@@ -60,6 +60,21 @@ const link = async () => {
 };
 await link();
 
+// CH2 turned off and on again while CH1 is read: on in the status before and in the panel, and off at the scope, which would
+// leave its CURVe? unanswered (the link lost).
+patchTekChannel(1, { on: true });
+await until(() => scopeData.traces.length === 2, 'CH2 on');
+fake.curveMs = 150;
+for (let k = 0; k < 4; k++) {
+  const seq = tek().frameSeq;
+  fake.press = () => { patchTekChannel(1, { on: false }); setTimeout(() => patchTekChannel(1, { on: true }), 145); };
+  await until(() => tek().frameSeq > seq + 1 && fake.ch[1].on, 'captures go on', 9000);
+}
+assert.deepEqual([fake.events.filter(([e]) => e === 2244).length, tek().link, tek().error], [0, 'connected', null], 'never asked while off');
+fake.curveMs = 2;
+patchTekChannel(1, { on: false });
+await until(() => scopeData.traces.length === 1, 'CH2 off');
+
 // CH1: the 0–2.5 V square. Its lowest and highest volts, and its first rising (or, inverted, falling) edge after −60 µs.
 const span = () => { const v = scopeData.traces.find((x) => x.ch === 0)?.frame.volts; return v ? [Math.min(...v), Math.max(...v)] : [NaN, NaN]; };
 const spans = (lo: number, hi: number) => { const [a, b] = span(); return Math.abs(a - lo) < 0.1 && Math.abs(b - hi) < 0.1; };

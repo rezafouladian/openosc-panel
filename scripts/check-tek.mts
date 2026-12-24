@@ -591,6 +591,14 @@ globalThis.WebSocket = class extends Plain {
 
   // A drag: the position goes out while it goes on (at ~60 ms), not only when it stops.
   {
+    // The trace goes on under it, every frame at its own capture's scaling; one kept is of one timebase.
+    const wrong: string[] = [], from = tek().frameSeq;
+    const unwatch = useTek.subscribe((now, was) => {
+      if (now.frameSeq === was.frameSeq) return;
+      const f = scopeData.traces[0].frame, top = Math.max(...f.volts), base = Math.min(...f.volts), [a, b] = scopeData.history.at(-1)!.traces;
+      if (Math.abs(top - 2.5) > 0.1 || Math.abs(base) > 0.1) wrong.push(`${base} to ${top} V`);
+      if (b && (a.frame.xinc !== b.frame.xinc || a.frame.xorig !== b.frame.xorig)) wrong.push('two timebases kept as one capture');
+    });
     const sent: number[] = [];
     const watchPos = setInterval(() => { if (sent.at(-1) !== fake.ch[0].pos) sent.push(fake.ch[0].pos); }, 10);
     for (let k = 1; k <= 20; k++) {
@@ -603,6 +611,12 @@ globalThis.WebSocket = class extends Plain {
     assert.equal(tek().scope.ch[0].pos, 2, 'and kept after the readback');
     patchTekChannel(0, { pos: 0 });
     await until(() => fake.ch[0].pos === 0, 'back to 0');
+    for (const [k, scale] of [1, 2, 1, 5, 2].entries()) { patchTekChannel(0, { scale }); useTek.getState().patch('scope', { tdiv: k % 2 ? 4e-4 : 1e-3 }); await new Promise((r) => setTimeout(r, 90)); }
+    useTek.getState().patch('scope', { tdiv: 4e-4 });
+    await until(() => fake.horiz.scale === 4e-4 && fake.ch[0].scale === 2, 'V/div and time/div back');
+    unwatch();
+    assert.deepEqual(wrong, [], 'no frame drawn wrong on the way');
+    assert.ok(tek().frameSeq - from >= 8, `and it was not held up: ${tek().frameSeq - from} frames`);
   }
 
   // The scope's zoom into a 1 M record (400 µs/div: −2 to 2 ms at 4 ns): the plot's window read alone, each part's
@@ -687,7 +701,7 @@ globalThis.WebSocket = class extends Plain {
   // statistics and persistence stay; a setting made then reads the scope's own capture again without leaving it.
   {
     const settled = async () => { // the loop quiet: the held record's last pass is in
-      for (let last = -1; last !== tek().frameSeq; await new Promise((r) => setTimeout(r, 300))) last = tek().frameSeq;
+      for (let last = -1; last !== tek().frameSeq; await new Promise((r) => setTimeout(r, 900))) last = tek().frameSeq;
     };
     await until(() => scopeData.history.length >= 5, 'captures kept');
     assert.equal(historyOn(tek()), false, 'not steppable while running');

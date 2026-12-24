@@ -67,8 +67,8 @@ export async function readMath(c: TekConn, m: TekMathSet, now: MathPass, ask: (r
 // The waveform with its preamble and what it cost; null when they are not of the settings (yet).
 async function fetchMath(c: TekConn, fft: boolean, now: MathPass, ask: (range: string) => string) {
   const t0 = performance.now(), { part } = now, n = part ? part.stop - part.start + 1 : now.points;
-  const a = await c.query(`${ask(part ? `DATa:STARt ${part.start};:DATa:STOP ${part.stop};:` : '')}DATa:SOUrce MATH;:DATa:WIDth 2;:${held ? '' : 'WFMOutpre?;:'}CURVe?`, QUERY_MS + n / 20);
-  const p = held ?? preamble(a.slice(0, -1)), block = a.at(-1), end = performance.now(), settled = mathSettled(p, now);
+  const a = await c.query(`${ask(part ? `DATa:STARt ${part.start};:DATa:STOP ${part.stop};:` : '')}DATa:SOUrce MATH;:DATa:WIDth 2;:CURVe?${held ? '' : ';:WFMOutpre?'}`, QUERY_MS + n / 20);
+  const p = held ?? preamble(a.slice(1)), block = a[0], end = performance.now(), settled = mathSettled(p, now);
   held = null;
   // A part's preamble names its own points.
   if (!(block instanceof Uint8Array) || block.length !== 2 * n || !mathFits(p, fft, { ...now, points: n })) return null;

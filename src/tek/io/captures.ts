@@ -67,6 +67,12 @@ export function recordPass(pass: Pick<Capture, 'traces' | 'logic' | 'own'>, acq:
   persistPass();
 }
 
+// Channels of two timebases, just after a change: drawn, each on its own times, and nothing worked out from them (the readouts, MATH and
+// the history stay the last capture's) until the pass read next.
+export const showMixed = (traces: TekTrace[]) => { scopeData.traces = traces; };
+// The traces shown when they are of one capture: what an export takes.
+export const wholeTraces = () => scopeData.history.at(-1 - get().back)?.traces ?? scopeData.traces;
+
 function show(c: Capture) {
   scopeData.traces = c.traces;
   scopeData.logic = c.logic;

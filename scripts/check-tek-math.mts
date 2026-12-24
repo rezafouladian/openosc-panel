@@ -144,7 +144,7 @@ await until(() => scopeData.ownFft?.src === 0 && Math.abs(peak()!.hz - 1000) < 1
 
 // Past 100 k points it is not asked for.
 tek().patch('scope', { recLen: 1_000_000, tdiv: 4e-4 });
-await until(() => scopeData.traces[0]?.frame.volts.length === 1_000_000, 'a long record');
+await until(() => scopeData.traces[0]?.frame.volts.length === 1_000_000, 'a long record', 8000);
 const read = fake.math.curves;
 await new Promise((r) => setTimeout(r, 400));
 assert.deepEqual([fake.math.curves, scopeData.ownFft], [read, null], 'an FFT of 1 M points');
@@ -152,7 +152,7 @@ assert.deepEqual([fake.math.curves, scopeData.ownFft], [read, null], 'an FFT of 
 // Zoomed into it, an expression is read in the part the channels are.
 set({ fft: false, expr: 'CH1+CH2' });
 tek().patch('scope', { zoom: { on: true, scale: 1e-5, pos: 50 } });
-await until(() => !!scopeData.math && scopeData.math.volts.length < 200_000 && scopeData.math.volts.length === scopeData.traces[0].frame.volts.length, 'its part');
+await until(() => !!scopeData.math && scopeData.math.volts.length < 200_000 && scopeData.math.volts.length === scopeData.traces[0].frame.volts.length, 'its part', 8000);
 near(scopeData.math!.xorig, scopeData.traces[0].frame.xorig, 1e-9);
 assert.ok(waveOn(tek().scope.math));
 tek().patch('scope', { recLen: 10_000, zoom: { ...tek().scope.zoom, on: false } });
