@@ -15,6 +15,7 @@ import { framed, framedCut } from '../src/vb/io/pipes.ts';
 import { Inbox } from '../src/inbox.ts';
 import { listening } from './fake-net.mts';
 import { FakeInfo } from './vb-fake-info.mts';
+import { fakePhosphor } from './vb-fake-phos.mts';
 import { DigError, FakeDig } from './vb-fake-dig.mts';
 import { BusError, busLine, busPeriod, FakeBuses, type Rec } from './vb-fake-bus.mts';
 
@@ -44,6 +45,7 @@ const within = (v: number, min: number, max: number, code = -375961) => { if (!(
 
 const READ_HOLD_MS = 250;
 const EVENT_WAIT_MS = 1000;
+const PHOSPHOR_MS = 25; // a phosphor image (live: 25–45 ms)
 const MOVES_CONFIG = /^LCI_MSO_(ConfigureTiming|ConfigureAnalogChannel|Configure\w+Trigger|DeconfigureBus)$/;
 const CHANNEL_NAMES = ['mso/1', 'mso/2', 'mso/3', 'mso/4'];
 
@@ -332,11 +334,35 @@ export class FakeVb {
     if (!this.ch.some((c) => c.on) && !this.dig.on.some(Boolean)) throw new LciError(-375958, '{}'); // nothing to acquire (live VB-8034)
     // A trigger in reach completes after the record time; else Auto fires after the auto-trigger timeout, Normal waits.
     const at = this.findTrigger(), reach = at !== null, auto = (this.autoTimeout || 0.5) * 1000;
+    this.merging = { on: !!a.AcquireMultiple, until: Infinity };
     this.acq = { state: 1, auto: a.AutoTrigger as boolean, done: Date.now() + this.timing.acq * 1000 + (reach ? 5 : auto), reason: reach ? 0 : 2, at: at ?? 0 };
     if (!reach && !this.acq.auto) this.acq.done = Infinity;
   }
   MSO_ForceTrigger() { if (this.acq.state === 1) { this.acq.done = Date.now(); this.acq.reason = 1; } }
-  MSO_Stop() { this.acq.state = 0; }
+  MSO_Stop() { this.acq.state = 0; this.merging.until = Math.min(this.merging.until, Date.now()); }
+  // AcquireMultiple: the device goes on acquiring after its one event, until the next Run or a Stop (live: ~85
+  // waveforms a second), and its phosphor image merges them all.
+  merging = { on: false, until: Infinity };
+  private heldAt = 0;
+  waveforms() { return this.merging.on ? 1 + Math.floor(Math.max(0, Math.min(Date.now(), this.merging.until) - this.heldAt) / 12) : 1; }
+  // The record a zoom read is of (its ConfigID, or −375973) and its channels on.
+  private zoomed(a: Req) {
+    const c = this.held;
+    if (!c) throw new LciError(-375909, '{}');
+    if (a.ConfigID !== c.configId) throw new LciError(-375973, '{}');
+    return { c, on: c.ch.map((ch, i) => [ch, i] as const).filter(([ch]) => ch.on) };
+  }
+  MSO_ZoomReadPhosphor(a: Req) {
+    const { c, on } = this.zoomed(a), code = (i: number, t: number) => {
+      const ch = c.ch[i], v = this.signal(i, c.t0 + t) + (Math.random() - 0.5) * ch.range * 0.01;
+      return Math.max(-128, Math.min(127, Math.round(((v - ch.offset) * 120) / ch.range)));
+    };
+    return {
+      TriggerReason: c.reason, Channels: on.map(([, i]) => i), VerticalRanges: on.map(([ch]) => RANGES.indexOf(ch.range / ch.probe)), VoltageOffsets: on.map(([ch]) => ch.offset),
+      ProbeAttenuations: on.map(([ch]) => ch.probe), DataID: c.dataId,
+      ...fakePhosphor(a, { native: Math.round(3e9 / c.rate), pre: c.pre, acq: c.acq }, on.map(([, i]) => i), this.waveforms(), code, (n) => new LciError(n, '{}')),
+    };
+  }
   MSO_QueryAcquisitionStatus() {
     if (this.acq.state === 1 && Date.now() >= this.acq.done) this.complete();
     return this.acq.state;
@@ -344,6 +370,7 @@ export class FakeVb {
   // The record, as the device holds it from here (for Read and the zoom reads, after a Stop too).
   private complete() {
     this.acq.state = 3;
+    this.heldAt = Date.now();
     const { rate, acq, pre } = this.timing;
     this.held = { t0: this.acq.reason === 0 ? this.acq.at : Math.random(), acq, pre, rate, ch: this.ch.map((c) => ({ ...c })), configId: this.configId, dataId: ++this.dataId, reason: this.acq.reason };
     this.rec = { trig: this.held.t0, acq, pre, laPeriod: 1 / this.laRate(), lines: this.dig.on.flatMap((on, k) => (on ? [k] : [])) };
@@ -369,6 +396,7 @@ export class FakeVb {
       const n = Math.min((a.MainZoomWindowSize as number) / 3e9, this.held.acq) * this.held.rate;
       return Math.round((n * FFT_US_PER_SAMPLE) / 1000);
     }
+    if (method === 'LCI_MSO_ZoomReadPhosphor') return PHOSPHOR_MS;
     if (method !== 'LCI_MSO_Read' || this.acq.state !== 1) return 0;
     return Math.max(0, Math.min(READ_HOLD_MS, this.acq.done - Date.now()));
   }
@@ -398,10 +426,7 @@ export class FakeVb {
   // every N-th sample, PeakDetect each bucket's minimums then its maximums. Worked out from the signal, so a 1 M
   // sample record costs only the samples asked for.
   MSO_ZoomReadScope(a: Req) {
-    const c = this.held;
-    if (!c) throw new LciError(-375909, '{}');
-    if (a.ConfigID !== c.configId) throw new LciError(-375973, '{}');
-    const on = c.ch.map((ch, i) => [ch, i] as const).filter(([ch]) => ch.on), native = Math.round(3e9 / c.rate);
+    const { c, on } = this.zoomed(a), native = Math.round(3e9 / c.rate);
     const part = (period: number, size: number, offset: number, peak: boolean) => {
       const per = Math.max(native, Math.round(period / native) * native), dt = per / 3e9, mid = offset / 3e9, half = size / 6e9;
       const lo = Math.max(-c.pre, mid - half), hi = Math.min(c.acq - c.pre, mid + half);

@@ -68,9 +68,12 @@ export async function completed(wanted: () => boolean, slow: () => void): Promis
   }
 }
 
-// The zoom read of the record the device holds (also after a Stop) with its ConfigID.
-export async function zoomReadScope(args: Record<string, string | number | boolean>): Promise<ZoomScopeRead> {
-  const read = (id: number) => conns.scope!.call<ZoomScopeRead>('LCI_MSO_ZoomReadScope', { InstrumentHandle: handles.scope, ConfigID: id, ...args });
+type Args = Record<string, string | number | boolean>;
+export const zoomReadScope = (args: Args) => zoomCall<ZoomScopeRead>('LCI_MSO_ZoomReadScope', args);
+
+// A zoom read of the record the device holds (also after a Stop) with its ConfigID.
+export async function zoomCall<T>(method: 'LCI_MSO_ZoomReadScope' | 'LCI_MSO_ZoomReadPhosphor', args: Args): Promise<T> {
+  const read = (id: number) => conns.scope!.call<T>(method, { InstrumentHandle: handles.scope, ConfigID: id, ...args });
   const seen = ids.seen;
   for (let k = 0; ids.config >= 0 && k <= AHEAD; k++) {
     try {

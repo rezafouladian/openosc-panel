@@ -30,6 +30,7 @@ import { mathMissing, VbMathFold, VbMathPick, vbMathLabel } from './VbMath';
 import { drawVbXy, VbXyControls } from './VbXy';
 import { VbMeasPicker, VbMeasRows, VbMeasureButton } from './VbMeas';
 import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
+import { VbPhosphorChip } from './VbPhosphor';
 import { HistoryMenu, VbPersistChip, VbRefLabels } from './VbHistory';
 import { useXyPointer, xyReadout, type XyPointer } from '../../views/ScopeXy';
 import { MATH_COLOR } from '../../views/ScopeMath';
@@ -92,14 +93,14 @@ export function VbScope() {
 // The plot drawn only when something it shows changed: Y-T, or X-Y (its readout line too).
 function useDrawLoop(canvas: React.RefObject<HTMLCanvasElement | null>, at: React.RefObject<XyPointer>, line: React.RefObject<HTMLParagraphElement | null>) {
   useChangedDraw(() => {
-    const s = get(), c = canvas.current, { traces, math, refs, persist } = vb.scopeData;
+    const s = get(), c = canvas.current, { traces, math, refs, persist } = vb.scopeData, phos = vb.phosphorOn(s) ? vb.scopeData.phos : null;
     const draw = () => {
       if (!c) return;
-      if (!s.xy) return drawVb(c, s.scope, traces, math, refs, s.persist ? persist : null, s, measMarkOf(vb.scopeData, s.measMark));
+      if (!s.xy) return drawVb(c, s.scope, traces, math, refs, s.persist ? persist : null, s, measMarkOf(vb.scopeData, s.measMark), phos);
       const shown = drawVbXy(c, s, at.current);
       if (line.current) line.current.textContent = shown ? xyReadout() : '';
     };
-    return { key: [s.frameSeq, s.mathSeq, s.measMark, s.refSeq, s.interp, s.persist, persist.version, s.math, s.mathR, s.scope, s.cursors, s.cur, s.zoom, s.xy, s.xyStyle, s.xyAxes, at.current, useDev.getState().theme], draw };
+    return { key: [s.frameSeq, s.mathSeq, s.measMark, s.refSeq, s.interp, s.persist, persist.version, phos, s.math, s.mathR, s.scope, s.cursors, s.cur, s.zoom, s.xy, s.xyStyle, s.xyAxes, at.current, useDev.getState().theme], draw };
   }, [canvas, at, line]);
 }
 
@@ -283,6 +284,7 @@ function ChannelLabels() {
       {ch.map((c, i) => c.on && <span key={i} style={{ color: CH_COLOR[i] }}>{tag(i)}{chText(i, c)}<EdgeMark c={c} m={vb.scopeData.meas.get(i)} /></span>)}
       {math && <span style={{ color: MATH_COLOR }}>{tag(vb.MATH_KEY)}{math}</span>}
       {!xy && <VbRefLabels />}
+      <VbPhosphorChip />
       <VbPersistChip />
       {missing && <span className="text-amber">{missing}</span>}
     </div>

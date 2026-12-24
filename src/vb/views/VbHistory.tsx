@@ -3,11 +3,12 @@ import { ChannelHistory, RefLabels } from '../../views/refMenu';
 import { PersistBadge, PersistPick } from '../../views/ScopePersist';
 import * as vb from '../io';
 import { useVb, type VbState } from '../store';
+import { PhosphorPick } from './VbPhosphor';
 
 export function HistoryMenu() {
   const ch = useVb((s) => s.scope.ch), n = useVb((s) => s.info?.channels ?? 4);
   useVb((s) => s.refSeq);
-  return <ChannelHistory id="vb-scope-history" ch={ch.slice(0, n)} api={vb}><Persistence /></ChannelHistory>;
+  return <ChannelHistory id="vb-scope-history" ch={ch.slice(0, n)} api={vb}><PhosphorPick /><Persistence /></ChannelHistory>;
 }
 
 const count = () => vb.scopeData.persist.records;

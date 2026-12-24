@@ -15,20 +15,22 @@ const supply = (a6: number, a25: number): readonly PsLimit[] => [
 ];
 const PS_SMALL = supply(1, 0.5), PS_LARGE = supply(3, 1);
 // LCI_Product → what the panel needs of the model. sine: the generator's highest sine frequency (Hz).
-type Product = { model: VbModel; channels: number; bandwidth: number; sine: number; ps: readonly PsLimit[] };
+// phosphor: the scope makes phosphor images (phosphor.ts).
+type Product = { model: VbModel; channels: number; bandwidth: number; sine: number; ps: readonly PsLimit[]; phosphor: boolean };
 const PRODUCTS: Record<number, Product> = {
-  30454: { model: 'VB-8012', channels: 2, bandwidth: 100e6, sine: 20e6, ps: PS_SMALL },
-  30686: { model: 'VB-8034', channels: 4, bandwidth: 350e6, sine: 20e6, ps: PS_LARGE },
-  30900: { model: 'VB-8054', channels: 4, bandwidth: 500e6, sine: 40e6, ps: PS_LARGE },
+  30454: { model: 'VB-8012', channels: 2, bandwidth: 100e6, sine: 20e6, ps: PS_SMALL, phosphor: false },
+  30686: { model: 'VB-8034', channels: 4, bandwidth: 350e6, sine: 20e6, ps: PS_LARGE, phosphor: true },
+  30900: { model: 'VB-8054', channels: 4, bandwidth: 500e6, sine: 40e6, ps: PS_LARGE, phosphor: true },
   // Digilent Analog Discovery Pro 5000: the same hardware as the three above, in that order (not tried on one).
-  31417: { model: 'ADP5250', channels: 2, bandwidth: 100e6, sine: 20e6, ps: PS_SMALL },
-  31418: { model: 'ADP5470', channels: 4, bandwidth: 350e6, sine: 20e6, ps: PS_LARGE },
-  31419: { model: 'ADP5490', channels: 4, bandwidth: 500e6, sine: 40e6, ps: PS_LARGE },
+  31417: { model: 'ADP5250', channels: 2, bandwidth: 100e6, sine: 20e6, ps: PS_SMALL, phosphor: false },
+  31418: { model: 'ADP5470', channels: 4, bandwidth: 350e6, sine: 20e6, ps: PS_LARGE, phosphor: true },
+  31419: { model: 'ADP5490', channels: 4, bandwidth: 500e6, sine: 40e6, ps: PS_LARGE, phosphor: true },
 };
 export const productOf = (id: number) => PRODUCTS[id & 0xffff] ?? PRODUCTS[30686];
 // The connected model's supply limits, and the generator's highest frequency in a shape (NI's specifications; the
 // device clamps what is past its own). Not connected: the VB-8034's.
 const byModel = (m: VbModel | undefined) => Object.values(PRODUCTS).find((p) => p.model === m) ?? PRODUCTS[30686];
+export const hasPhosphor = (m: VbModel | undefined) => !!m && byModel(m).phosphor;
 export const psLimits = (m: VbModel | undefined) => byModel(m).ps;
 export const genMaxHz = (m: VbModel | undefined, shape: VbShape) => ({ Sine: byModel(m).sine, Square: 5e6, Triangle: 1e6, DC: 0 })[shape];
 

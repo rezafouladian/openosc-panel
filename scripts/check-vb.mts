@@ -22,7 +22,7 @@ import { DIG_SRC, EXT_SRC, genMaxHz, jackOf, leastRange, MIN_PRETRIGGER, psLimit
 import { readDetails, readHealth, benchResults, benchText, clearHistory, clearTrend, discardDmm, dmmLog, pauseDmm, recFull, clearPersist, clearRef, connect, disconnect, freezeRef, historyOn, loadRefCsv, showHistory, stepHistory, resetScopeStats, resetZoom, runBench, scopeAuto, scopeData, scopeForce, setTab, trend, zoomScope } from '../src/vb/io/index.ts';
 import { patchPsOut, patchVbChannel, useVb, VB_INITIAL } from '../src/vb/store.ts';
 import { levelRange, vbDragPatch, vbHandles } from '../src/vb/views/vbHandles.ts';
-import { calDue } from '../src/vb/info.ts';
+import { calDue, offCal } from '../src/vb/info.ts';
 import { BUS_DEFAULTS, BUS_TYPE, busArgs, busLines, busMark, busOf, parallelOf, readBusBlob, sameOnDevice, withPanelSide, withParallel, type VbBus, STATE, zoomWindow, type VbBus, type VbDecoded } from '../src/vb/bus.ts';
 import { ENUMS } from '../src/vb/schema.ts';
 import { dataReady, deepRate, joinedSpans, mainRead, readThumb, THUMB_POINTS, zoomLogic, zoomScopeArgs } from '../src/vb/deep.ts';
@@ -474,6 +474,7 @@ assert.deepEqual([vb().info?.addrs, vb().info?.mac, vb().info?.iface], [['127.0.
   assert.deepEqual(d.cals.map((c) => [c.inst, c.at, c.months, c.temp]), [['MSO', 1445629884, 12, 48.0625], ['DMM', 1445632325, 12, 47.9375], ['FGEN', 1468540691, 12, 48.0625], ['PS', 1445629978, 12, 48.0625]]);
   assert.deepEqual(d.saved, { names: ['demo.vbconfig', 'bench.vbconfig'], capacity: 12 });
   assert.deepEqual([h.temps.map((x) => [x.id, x.c]), h.fan], [[['ZynqCore', 70.9], ['KintexCore', 70.2], ['Scope', 56], ['DMM', 48], ['FGEN', 50], ['VPSNonIsolated', 35.8125]], 1628.2]);
+  assert.deepEqual(h.temps.map((x) => { const off = offCal(d.cals, x); return off && +off.toFixed(2); }), [null, null, 7.94, 0.06, 1.94, -12.25], 'from the temperature at calibration');
   const due = (y: number, m: number, day: number, months: number) => { const x = calDue({ at: new Date(y, m, day, 12).getTime() / 1000, months }); return [x.getFullYear(), x.getMonth(), x.getDate()]; };
   assert.deepEqual([due(2015, 9, 23, 12), due(2024, 0, 31, 1), due(2024, 1, 29, 12), due(2024, 10, 30, 3)], [[2016, 9, 23], [2024, 1, 29], [2025, 1, 28], [2025, 1, 28]], 'the same day, or the month\'s last');
 }

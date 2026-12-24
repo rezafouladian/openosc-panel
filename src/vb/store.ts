@@ -15,6 +15,7 @@ import { BUS_SLOTS, type VbBus, type VbBuses } from './bus';
 import { ANALYSIS_VIEW, keepView, oneOf, PLOT_VIEW } from '../viewPrefs';
 import { BUS_FORM, DIG_INITIAL, PIN_GROUPS, type BusForm, type VbDig, type VbXfer } from './dig';
 import { DEV_WINDOWS, type DevWindow } from './devFft';
+import { PHOS_LEVELS, type PhosLevel } from './phosphor';
 import { DIG_LINES, PATTERN_ANY, psLimits, type VbCmp, type VbDmmFunc, type VbJack, type VbPolarity, type VbVia, type VbModel, type VbShape, type VbSweep, type VbTrigSlope, type VbTrigType, type VbView } from './model';
 
 export type VbTab = 'dmm' | 'scope' | 'gen' | 'ps' | 'dig';
@@ -85,6 +86,8 @@ export type VbState = BodeKept & {
   measMark: string | null; // the pick whose markers the trace shows (scopeAnalysis.ts)
   interp: Interp; // how traces are drawn between samples wider apart than a pixel column (view-only)
   persist: Persist; // persistence in ms, 0 Off, the ZOYI's settings (view-only: io/scope.ts persistRecord)
+  // Digital phosphor (phosphor.ts): on, how strongly rare passes show; phosSeq: bumped as the image alone is read again.
+  phosphor: boolean; phosLevel: PhosLevel; phosSeq: number;
   refSeq: number; // bumped as io/scope.ts changes a reference waveform (scopeData.refs)
   math: ChMath; mathR: number; mathSeq: number; // mathSeq: bumped as MATH is worked out again from held traces
   fft: boolean; fftSrc: number; fftWin: FftWindow; fftScale: FftScale; fftSpan: FftSpan; fftMarkers: boolean; fftHarm: boolean;
@@ -135,6 +138,7 @@ export const VB_INITIAL = {
   measMark: null,
   interp: 'sinc',
   persist: 0,
+  phosphor: false, phosLevel: 'normal' as PhosLevel, phosSeq: 0,
   refSeq: 0,
   xy: false, xyStyle: 'dots' as XyStyle, xyAxes: { x: 0, y: 1 },
   math: CH_MATH_OFF, mathR: IMP_R.initial, mathSeq: 0,
@@ -166,7 +170,7 @@ export const useVb = create<VbState>((set) => ({
 }));
 
 // The view settings kept across reloads and connections (viewPrefs.ts).
-export const vbView = keepView(useVb, 'openosc-panel-vb-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW, fftDevWin: oneOf(DEV_WINDOWS) });
+export const vbView = keepView(useVb, 'openosc-panel-vb-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW, fftDevWin: oneOf(DEV_WINDOWS), phosphor: oneOf([true, false]), phosLevel: oneOf(PHOS_LEVELS) });
 useVb.subscribe(dropMark);
 useVb.subscribe((s) => { if (s.dbRef !== null && s.dmm.func !== 'ACV') s.set({ dbRef: null }); });
 

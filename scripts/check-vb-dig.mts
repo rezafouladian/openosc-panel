@@ -2,8 +2,8 @@
 // transfers, through the real bridge to the simulator (scripts/vb-fake-dig.mts). Run: `npm run check`.
 import { assert, passed } from './assert.mts';
 import { until } from './fake-device.mts';
-import { FakeVb, serveFakeVb } from './vb-fake.mts';
-import { localBridge, pageSocket } from './fake-net.mts';
+import type { FakeDig } from './vb-fake-dig.mts';
+import { linkFakeVb } from './vb-fake-link.mts';
 import { allInputs, busSend, connect, disconnect, setTab } from '../src/vb/io/index.ts';
 import { useVb } from '../src/vb/store.ts';
 import { asciiOf, BUS_FORM, BYTES_MAX, drivenPins, hexBytes, i2cPlan, parseBytes, pinsOf, spiMode, spiModeOf, spiPlan, type SendPlan, type VbPin } from '../src/vb/dig.ts';
@@ -24,13 +24,8 @@ assert.deepEqual([spiPlan({ ...BUS_FORM, spi: '1 2 3', frame: 2 }), spiPlan(BUS_
 assert.deepEqual([i2cPlan(BUS_FORM), i2cPlan({ ...BUS_FORM, read: 2 })], ['empty', { data: [], frame: 0, read: 2 }], 'a read alone sends no bytes');
 
 // ---------------------------------------------------------------- through the bridge
-const fake = new FakeVb();
-const device = await serveFakeVb(fake, 0);
-const { http, bridge } = await localBridge(undefined, { '/vb': device.port });
-globalThis.WebSocket = pageSocket(bridge);
-const target = { via: 'net', host: '127.0.0.1', bridge } as const;
-const io = fake.pins;
-const calls = (m: string) => fake.calls.filter((c) => c.method === m);
+const { fake, target, calls, close } = await linkFakeVb();
+const io: FakeDig = fake.pins;
 const setPin = (k: number, p: Partial<VbPin>) => vb().patch('dig', { pins: vb().dig.pins.map((x, i) => (i === k ? { ...x, ...p } : x)) });
 const modes = () => io.pins.map((p) => p.mode).join(' ');
 
@@ -147,7 +142,6 @@ assert.match(vb().error ?? '', /digital I\/O: .*-375903/);
 await disconnect();
 all();
 
-await device.close();
-http.close();
+await close();
 passed('check-vb-dig');
 process.exit(0);

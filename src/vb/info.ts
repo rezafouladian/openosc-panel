@@ -17,6 +17,14 @@ export type Sensor = (typeof SENSORS)[number];
 export type VbHealth = { temps: { id: Sensor; c: number }[]; fan: number | null };
 export type VbDetails = { cals: VbCal[]; saved: { names: string[]; capacity: number } | null };
 
+// How far a sensor is from its instrument's temperature at calibration (°C), which NI's accuracy figures are for
+// (within 5 °C); null for one that is no instrument's.
+const INST_OF: Partial<Record<Sensor, VbCal['inst']>> = { Scope: 'MSO', DMM: 'DMM', FGEN: 'FGEN', VPSNonIsolated: 'PS' };
+export function offCal(cals: VbCal[], x: { id: Sensor; c: number }): number | null {
+  const d = x.c - (cals.find((c) => c.inst === INST_OF[x.id])?.temp ?? NaN);
+  return Number.isFinite(d) ? d : null;
+}
+
 // When a calibration runs out: the same day `months` later, or that month's last day.
 export function calDue(c: Pick<VbCal, 'at' | 'months'>): Date {
   const d = new Date(c.at * 1000), day = d.getDate();

@@ -25,6 +25,7 @@ export { clearTrend, discardDmm, dmmLog, exportDmmCsv, pauseDmm, recFull, restor
 export { clearHistory, clearPersist, clearRef, deepBar, deepOf, exportScopeCsv, freezeRef, historyOn, loadRefCsv, resetScopeStats, showHistory, stepHistory, resetZoom, scopeAuto, scopeData, scopeForce, zoomScope } from './scope';
 export { hid } from './pipes';
 export { devFft, type DevFft } from './fft';
+export { phosphor, phosphorOk, phosphorOn } from './phosphor';
 export { MATH_KEY } from '../model';
 export { benchResults, benchRows, benchText, runBench } from './bench';
 export { readDetails, readHealth } from './info';

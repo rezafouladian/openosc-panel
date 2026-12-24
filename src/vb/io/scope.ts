@@ -15,6 +15,7 @@ import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { BW_LIMIT, CHANNEL_NAMES, DIVS_X, MIN_PRETRIGGER, deepRescale, deepWindow, nextTdiv, nextVbZoom, pickRate, PROBES, rangeFor, readLogic, readTraces, scopeCsv, screenWindow, TARGET_POINTS, TDIVS, VDIVS, type ScopeRead, type VbLogic, type VbRefs, type VbTrace, type VbZoomAct } from '../model';
 import { withParallel, type VbDecoded } from '../bus';
 import { deepRate, mainRead, readThumb, THUMB_POINTS, zoomScopeArgs, type VbThumb } from '../deep';
+import type { VbPhosphor } from '../phosphor';
 import { completed, zoomReadScope } from './deep';
 import { ENUMS } from '../schema';
 import { VbError } from '../thrift';
@@ -22,6 +23,7 @@ import { useVb, type VbChannel, type VbScope, type VbState } from '../store';
 import type { VbConn } from './conn';
 import { configure, conns, download, errText, fail, get, handles, initArgs, remote, set, sleep } from './core';
 import { readDevFft } from './fft';
+import { phosphorOn, readPhosphor } from './phosphor';
 import { anyDigital, configureBuses, configureDigital, configureTrigger, fitDigital, readBuses, readDecoded, readDeepLogic, readDigital, readTrigger } from './logic';
 
 const REASON = ENUMS.LCI_MSO_TriggerReason;
@@ -38,11 +40,13 @@ export const scopeData = {
   captures: 0, // captures recorded (not a stopped one shown again): the status bar's frames/s
   traces: [] as VbTrace[], math: null as Frame | null, meas: new Map<number, Meas>(), marks: new Map<number, Marks>(), stats: new Map<string, MeasStat>(), logic: null as VbLogic | null,
   buses: null as VbDecoded[] | null, thumb: null as VbThumb | null, // thumb: deep memory's whole record (the overview bar)
+  phos: null as VbPhosphor | null, // the device's phosphor image
   refs: [null, null, null, null] as VbRefs, persist: newPersistence(4), history: [] as Capture[],
 };
 // The overview bar's width in device pixels (VbOverview sets it): the thumbnail's buckets, so a bucket is a pixel.
 export const deepBar = { buckets: THUMB_POINTS };
-type Capture = { traces: VbTrace[]; logic: VbLogic | null; buses: VbDecoded[] | null; thumb: VbThumb | null };
+type Capture = { traces: VbTrace[]; logic: VbLogic | null; buses: VbDecoded[] | null; thumb: VbThumb | null; phos: VbPhosphor | null };
+type Read = Omit<Capture, 'traces'> & { r: ScopeRead }; // a capture as read
 
 // Deep memory is on: asked for, and its event session open.
 export const deepOf = (s: VbState) => s.scope.deep && s.deepOk;
@@ -152,12 +156,26 @@ async function rezoom() {
       rezoomer.again = false;
       const f = await readDeep();
       if (get().run || get().scopeBack) break;
-      const seq = get().frameSeq + 1, cap: Capture = { traces: readTraces(f.r, seq), logic: f.logic, buses: f.buses, thumb: f.thumb ?? scopeData.thumb };
-      scopeData.history[scopeData.history.length - 1] = cap;
+      const seq = get().frameSeq + 1, cap: Capture = { traces: readTraces(f.r, seq), logic: f.logic, buses: f.buses, thumb: f.thumb ?? scopeData.thumb, phos: f.phos };
+      replaceHeld(cap);
       show(cap);
       set({ frameSeq: seq });
     } while (rezoomer.again);
   } catch (e) { fail(errText(e)); } finally { rezoomer.busy = false; }
+}
+
+// Stopped: the phosphor image turned on, or its brightness changed, reads it of the capture held.
+useVb.subscribe((s, prev) => {
+  if (phosphorOn(s) && !s.run && !s.scopeBack && (!phosphorOn(prev) || s.phosLevel !== prev.phosLevel)) void rephosphor();
+});
+async function rephosphor() {
+  const held = scopeData.history.at(-1);
+  if (!held) return;
+  const phos = await readPhosphor();
+  if (get().run || get().scopeBack || scopeData.history.at(-1) !== held) return;
+  replaceHeld({ ...held, phos });
+  scopeData.phos = phos;
+  set({ phosSeq: get().phosSeq + 1 });
 }
 
 // Stopped: a parallel bus's change shows on the capture on screen at once (its values are the panel's, from the
@@ -366,8 +384,8 @@ export const scopeAuto = () => stopped(async () => {
   } catch (e) { fail(errText(e)); }
 });
 
-function record(r: ScopeRead, logic: VbLogic | null, buses: VbDecoded[] | null, thumb: VbThumb | null = null) {
-  const seq = get().frameSeq + 1, cap = { traces: readTraces(r, seq), logic, buses, thumb };
+function record({ r, ...rest }: Read) {
+  const seq = get().frameSeq + 1, cap = { traces: readTraces(r, seq), ...rest };
   scopeData.captures++;
   keepCapture(cap);
   show(cap);
@@ -385,6 +403,7 @@ function show(c: Capture) {
   scopeData.logic = c.logic;
   scopeData.buses = c.buses;
   scopeData.thumb = c.thumb;
+  scopeData.phos = c.phos;
   analyze(scopeData, get(), viewOf(get()));
 }
 
@@ -395,7 +414,8 @@ function show(c: Capture) {
 // timebase changes keep it).
 const HISTORY_N = 100, HISTORY_BYTES = 64 * 2 ** 20; // 100 × 4 channels × 20 k points: 32 MB
 const bytesOf = (c: Capture) => c.traces.reduce((n, t) => n + t.frame.volts.byteLength, 0) + (c.logic ? c.logic.stamps.byteLength * 3 : 0)
-  + (c.buses ?? []).reduce((n, b) => n + b.stamps.byteLength * 2.25, 0) + (c.thumb?.ch.length ?? 0) * 8 * 1000;
+  + (c.buses ?? []).reduce((n, b) => n + b.stamps.byteLength * 2.25, 0) + (c.thumb?.ch.length ?? 0) * 8 * 1000
+  + (c.phos?.ch ?? []).reduce((n, p) => n + p.cells.length, 0);
 const shapeOf = (c: Capture) => `${c.traces.map((t) => t.ch)} ${c.logic?.lines ?? ''}`;
 const hist = { bytes: 0 };
 
@@ -405,6 +425,13 @@ function keepCapture(c: Capture) {
   h.push(c);
   hist.bytes += bytesOf(c);
   while (h.length > HISTORY_N || (h.length > 1 && hist.bytes > HISTORY_BYTES)) hist.bytes -= bytesOf(h.shift()!);
+}
+
+// The held capture read again (another view of it).
+function replaceHeld(c: Capture) {
+  const h = scopeData.history, old = h.pop();
+  hist.bytes += bytesOf(c) - (old ? bytesOf(old) : 0);
+  h.push(c);
 }
 
 // all: the held capture too (a new one comes in its place).
@@ -460,12 +487,20 @@ async function capture(alive: () => boolean, gen: number): Promise<ScopeRead | n
 
 // Deep memory's frame: the window (the screen, or the zoom) and the thumbnail of the record (no analog channel:
 // none), and the lines of the window. The record stays readable after a Stop (rezoom).
-async function readDeep() {
+async function readDeep(): Promise<Read> {
   const s = get(), record = deepWindow(s.scope), view = viewOf(s), rate = s.timing?.rate ?? deepRate(record.span);
   const on = s.scope.ch.filter((c) => c.on).length;
   const z = on ? await zoomReadScope(zoomScopeArgs(record, view, rate, TARGET_POINTS[s.via] / Math.sqrt(on), deepBar.buckets)) : null;
   const lines = anyDigital() ? await readDeepLogic(view, TARGET_POINTS[s.via]) : { logic: null, buses: null };
-  return { r: z ? mainRead(z) : { TriggerReason: REASON.Normal }, thumb: z && readThumb(z), ...lines };
+  return { r: z ? mainRead(z) : { TriggerReason: REASON.Normal }, thumb: z && readThumb(z), ...lines, phos: await readPhosphor() };
+}
+
+// The screen's frame, read whole.
+async function screenCapture(alive: () => boolean, gen: number): Promise<Read | null> {
+  const r = await capture(alive, gen);
+  if (!r || cfgGen !== gen) return null;
+  const logic = readLogic(r), buses = await readDecoded(logic);
+  return { r, logic, buses, thumb: null, phos: await readPhosphor() };
 }
 
 // Waits by status polls (Read would move the whole record), then reads; null when the panel no longer wants it.
@@ -474,6 +509,14 @@ async function deepCapture(alive: () => boolean, gen: number) {
   const want = () => alive() && get().run && cfgGen === gen && !busy;
   if (!(await completed(want, () => set({ stat: 'ARM' })))) return disarm();
   return readDeep();
+}
+
+// The last Run was with AcquireMultiple (the phosphor image): the device goes on acquiring until the next Run or a Stop.
+let merging = false;
+async function endMerging() {
+  if (!merging) return;
+  merging = false;
+  await conns.scope!.call('LCI_MSO_Stop', { InstrumentHandle: handles.scope }).catch(() => {});
 }
 
 async function acquire(alive: () => boolean): Promise<boolean> {
@@ -491,19 +534,12 @@ async function acquire(alive: () => boolean): Promise<boolean> {
     throw e;
   };
   try {
-    await c.call('LCI_MSO_Run', { InstrumentHandle: h, AutoTrigger: get().scope.sweep === 'AUTO', HostTimestamp: Date.now(), AcquireMultiple: false });
-    if (deepOf(get())) {
-      const f = await deepCapture(alive, gen);
-      if (!f || cfgGen !== gen) return false;
-      record(f.r, f.logic, f.buses, f.thumb);
-      await readDevFft();
-      return true;
-    }
-    const r = await capture(alive, gen);
-    if (!r || cfgGen !== gen) return false;
-    const logic = readLogic(r), buses = await readDecoded(logic);
-    if (cfgGen !== gen) return false;
-    record(r, logic, buses);
+    const { sweep } = get().scope;
+    merging = phosphorOn(get()) && sweep !== 'SING';
+    await c.call('LCI_MSO_Run', { InstrumentHandle: h, AutoTrigger: sweep === 'AUTO', HostTimestamp: Date.now(), AcquireMultiple: merging });
+    const f = await (deepOf(get()) ? deepCapture : screenCapture)(alive, gen);
+    if (!f || cfgGen !== gen) return false;
+    record(f);
     await readDevFft();
     return true;
   } catch (e) {
@@ -516,7 +552,7 @@ export async function scopeLoop(alive: () => boolean) {
   const c = conns.scope!, h = handles.scope;
   while (alive()) {
     // Nothing to acquire with every channel and line off (the device refuses: −375958): wait for one.
-    if (!get().run || !(get().scope.ch.some((ch) => ch.on) || anyDigital())) { set({ stat: 'STOP' }); await sleep(50); continue; }
+    if (!get().run || !(get().scope.ch.some((ch) => ch.on) || anyDigital())) { set({ stat: 'STOP' }); await endMerging(); await sleep(50); continue; }
     try {
       if ((await acquire(alive)) && get().scope.sweep === 'SING') set({ run: false, stat: 'STOP' });
     } catch (e) {

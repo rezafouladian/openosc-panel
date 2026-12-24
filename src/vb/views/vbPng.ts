@@ -14,6 +14,7 @@ import { useVb, type VbState } from '../store';
 import { vbFftCanvas, vbFftModel, vbFftNotes } from './VbFft';
 import { chText } from './vbText';
 import { vbMathLabel } from './VbMath';
+import { phosphorText } from './VbPhosphor';
 import { vbCursorCells, fmtSps, tdivText, trigText } from './vbText';
 
 // The canvases the views mark (data-vb-png), in this order.
@@ -37,6 +38,8 @@ function pngLines(add: PngText, s: VbState, withFft: boolean) {
   if (lines.length) add([...lines.map(digLabel), t('threshold {v}', { v: fmtVolt(s.scope.dig.threshold) })], ' ', c.dig);
   if (!s.xy) refs.forEach((r, i) => r && add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], ' ', c.ch[i]));
   if (s.scopeBack) add([t('history −{back} / {n}: an earlier capture, readouts from it', { back: s.scopeBack, n: history.length })], ' ', c.accent);
+  const ph = phosphorText();
+  if (ph) add([ph], ' ', c.muted);
   const p = s.xy || s.zoom ? null : persistLine(s.persist, persist.records);
   if (p) add([p], ' ', c.muted);
   const cells = s.xy ? [] : vbCursorCells(s.cursors, s.cur, s.scope, s.zoom);

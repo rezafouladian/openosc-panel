@@ -26,6 +26,8 @@ const METHODS = [
   // Deep memory: the record read through a window and a thumbnail (needs the capture's ConfigID, from DataReady events
   // on a second, monitoring session: io/deep.ts).
   'LCI_MSO_ZoomReadScope', 'LCI_GetNextEvent',
+  // Digital phosphor: the device's graded image of a window.
+  'LCI_MSO_ZoomReadPhosphor',
   'LCI_FGEN_Initialize', 'LCI_FGEN_ConfigureStandardWaveform', 'LCI_FGEN_QueryStandardWaveform', 'LCI_FGEN_QueryWaveformMode',
   'LCI_FGEN_QueryGenerationStatus', 'LCI_FGEN_Run', 'LCI_FGEN_Stop', 'LCI_FGEN_Close',
   'LCI_PS_Initialize', 'LCI_PS_ConfigureVoltageOutput', 'LCI_PS_QueryVoltageOutput', 'LCI_PS_EnableAllOutputs', 'LCI_PS_QueryOutputsEnabled',
