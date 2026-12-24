@@ -27,10 +27,18 @@ async function readPs() {
   if (!on) set({ psRead: null });
 }
 
+// −25 V has a level of its own under the tracked one, and goes back to it as tracking ends (live VB-8034: a jump of a
+// live output). So the level it tracks becomes its own first: taken while tracking, with no change at the output.
+async function setTracking(on: boolean, tracked: number) {
+  const c = conns.aux!, h = handles.ps;
+  if (!on && !(await configure(c, 'LCI_PS_ConfigureVoltageOutput', { InstrumentHandle: h, Channel: PS_NAMES[2], VoltageLevel: tracked }))) return;
+  await c.call('LCI_PS_EnableTracking', { InstrumentHandle: h, EnableTracking: on }).catch((e) => fail(errText(e)));
+}
+
 export async function flushPs(a: Ps, b: Ps) {
   const h = handles.ps, c = conns.aux;
   if (h < 0 || !c) return;
-  if (a.tracking !== b.tracking) await c.call('LCI_PS_EnableTracking', { InstrumentHandle: h, EnableTracking: b.tracking }).catch((e) => fail(errText(e)));
+  if (a.tracking !== b.tracking) await setTracking(b.tracking, 0 - a.out[1].v);
   for (let i = 0; i < PS_NAMES.length; i++) {
     const x = a.out[i], y = b.out[i];
     if (x.v !== y.v || x.i !== y.i) await configure(c, 'LCI_PS_ConfigureVoltageOutput', { InstrumentHandle: h, Channel: PS_NAMES[i], VoltageLevel: y.v, CurrentLimit: y.i });

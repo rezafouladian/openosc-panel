@@ -618,7 +618,9 @@ export class FakeVb {
 
   // ---- PS
   private psIndex(ch: Value) { const i = ['ps/+6V', 'ps/+25V', 'ps/-25V'].indexOf(String(ch)); if (i < 0) throw new LciError(-375905, '{}'); return i; }
-  PS_QueryVoltageOutput(a: Req) { const i = this.psIndex(a.Channel); return { VoltageLevel: this.ps.v[i], CurrentLimit: this.ps.i[i] }; }
+  PS_QueryVoltageOutput(a: Req) { const i = this.psIndex(a.Channel); return { VoltageLevel: this.psLevel(i), CurrentLimit: this.ps.i[i] }; }
+  // Tracking: −25 V follows +25 V over a level of its own, which it takes meanwhile and goes back to after (live VB-8034).
+  psLevel(i: number) { return i === 2 && this.ps.tracking ? 0 - this.ps.v[1] : this.ps.v[i]; }
   PS_ConfigureVoltageOutput(a: Req) {
     const i = this.psIndex(a.Channel), lim = (this.product === 30454 ? [[0, 6, 0.01, 1], [0, 25, 0.005, 0.5], [-25, 0, 0.005, 0.5]] : [[0, 6, 0.03, 3], [0, 25, 0.01, 1], [-25, 0, 0.01, 1]])[i];
     if (a.VoltageLevelIsSet) this.ps.v[i] = within(a.VoltageLevel as number, lim[0], lim[1]);
@@ -630,7 +632,7 @@ export class FakeVb {
   PS_QueryTracking() { return this.ps.tracking; }
   PS_ReadOutputs() {
     if (!this.ps.on) throw new LciError(-375945, '{}');
-    return { ActualVoltageLevels: this.ps.v.map((v) => v - 0.0029), ActualCurrentLevels: [0.00012, 0.00012, 0.00012], States: [1, 1, 1] };
+    return { ActualVoltageLevels: this.ps.v.map((_, i) => this.psLevel(i) - 0.0029), ActualCurrentLevels: [0.00012, 0.00012, 0.00012], States: [1, 1, 1] };
   }
 }
 

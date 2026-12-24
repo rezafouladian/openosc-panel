@@ -1696,6 +1696,23 @@ patchPsOut(1, { v: 5 });
 vb().patch('ps', { on: true });
 await until(() => vb().psRead !== null && Math.abs(vb().psRead![1].v - 5) < 0.01, 'supply readouts while on');
 await until(() => Math.abs((vb().reading?.v ?? 0) - 5) < 0.01, 'the DMM reads the +25 V output');
+// Tracking ends with the outputs on: −25 V stays at the level it tracked, not back at the 12 V it was set to before.
+patchPsOut(2, { v: -12 });
+await until(() => fake.ps.v[2] === -12, '−25 V at 12 V');
+vb().patch('ps', { tracking: true });
+await until(() => vb().ps.out[2].v === -5, '−25 V follows +25 V');
+patchPsOut(1, { v: 3 });
+await until(() => vb().ps.out[2].v === -3, 'and its changes');
+{
+  const levels: number[] = [], set = fake.PS_EnableTracking.bind(fake);
+  fake.PS_EnableTracking = (q) => { levels.push(fake.psLevel(2)); set(q); levels.push(fake.psLevel(2)); };
+  vb().patch('ps', { tracking: false });
+  await until(() => levels.length === 2 && !vb().ps.tracking && vb().ps.out[2].v === -3, 'tracking off');
+  assert.deepEqual(levels, [-3, -3], 'no jump');
+  patchPsOut(1, { v: 5 });
+  await until(() => fake.ps.v[1] === 5 && vb().ps.out[1].v === 5);
+  assert.equal(fake.psLevel(2), -3, 'on its own again');
+}
 vb().patch('ps', { on: false });
 await until(() => !fake.ps.on && vb().psRead === null, 'outputs off, no readouts');
 
