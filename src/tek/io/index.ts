@@ -10,7 +10,7 @@ import type { Frame } from '../../frame';
 import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { lanesCsv, type Logic } from '../../lanes';
 import { ACQ_QUERY, acqOf, AFG_QUERY, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_LINES, DIG_QUERY, DIG_SRC, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, isDigSrc, horizOf, partRange, preamble, preambleFits, settingCommands, thrGroup, TRIG_QUERY, trigSrcOf, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope, type TekSlope } from '../model';
-import { TEK_INITIAL, useTek, type TekState } from '../store';
+import { TEK_INITIAL, tekView, useTek, type TekState } from '../store';
 import { NoAnswer, QUERY_MS, TekConn, wsLink } from './conn';
 import { clearDvm, dvmChanged, readDvm, showDvmEvents } from './dvm';
 import { pickUsb, usbLink, type UsbTmcKind } from '../../io/usbtmc';
@@ -501,8 +501,7 @@ async function openLink(to: TekTarget) {
 export async function connect(to: TekTarget) {
   const s = ++session;
   // The panel's own view settings stay from the last session: readouts, MATH, the spectrum.
-  const { measPicks, math, mathR, fft, fftSrc, fftWin, fftScale, fftSpan, fftMarkers, fftHarm } = get();
-  set({ ...TEK_INITIAL, measPicks, math, mathR, fft, fftSrc, fftWin, fftScale, fftSpan, fftMarkers, fftHarm, link: 'connecting' });
+  set({ ...TEK_INITIAL, ...tekView(), fft: get().fft, link: 'connecting' });
   lastSent = null;
   optSent.afg = optSent.dvm = null;
   pre = [];

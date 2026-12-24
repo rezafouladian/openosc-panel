@@ -17,7 +17,7 @@ const setGen = (p: Partial<Gen>) => useVb.getState().patch('gen', p);
 // Datasheet limits (VB-8012 / 8034 / 8054): the device's own clamp has the last word.
 const MAX_HZ: Record<VbShape, number> = { Sine: 20e6, Square: 5e6, Triangle: 5e6, DC: 0 };
 const AMP = [0, 24], OFFSET = [-12, 12], DUTY = [10, 90];
-const SHAPE_LABEL: Record<VbShape, string> = { Sine: 'Sine', Square: 'Square', Triangle: 'Triangle', DC: 'DC' };
+export const SHAPE_LABEL: Record<VbShape, string> = { Sine: 'Sine', Square: 'Square', Triangle: 'Triangle', DC: 'DC' };
 
 export function VbGen() {
   const g = useVb((s) => s.gen);

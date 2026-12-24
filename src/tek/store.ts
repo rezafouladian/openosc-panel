@@ -4,6 +4,7 @@
 import { create } from 'zustand';
 import { METER_LOG, type MeterLogState } from '../meterLog';
 import { analysisDefaults, dropMark, type AnalysisState } from '../scopeAnalysis';
+import { ANALYSIS_VIEW, keepView } from '../viewPrefs';
 import { DIG_LINES, type TekAfg, type TekChannel, type TekDig, type TekDvm, type TekDvmReading, type TekScope, type TekVia } from './model';
 
 type TekLink = 'disconnected' | 'connecting' | 'connected';
@@ -66,6 +67,8 @@ export const useTek = create<TekState>((set) => ({
   set: (p) => set(p),
 }));
 
+// The view settings kept across reloads and connections (viewPrefs.ts).
+export const tekView = keepView(useTek, 'openosc-panel-tek-view', ANALYSIS_VIEW);
 useTek.subscribe(dropMark);
 useTek.subscribe((s) => { if (s.dbRef !== null && s.dvm.mode !== 'ACRMS') s.set({ dbRef: null }); });
 

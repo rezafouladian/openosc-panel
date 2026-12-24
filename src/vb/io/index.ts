@@ -2,7 +2,7 @@
 // All four instruments run at once on the device (no mode switch as on the ZOYI); the panel reads the meter and the
 // supply all the time, and acquires with the scope while its view is shown.
 import { productOf } from '../model';
-import { useVb, VB_INITIAL, type VbPage, type VbState, type VbTab } from '../store';
+import { useVb, VB_INITIAL, vbView, type VbPage, type VbState, type VbTab } from '../store';
 import { VbError } from '../thrift';
 import { VbConn } from './conn';
 
@@ -128,7 +128,7 @@ async function openInstruments() {
 export async function connect(t: VbTarget) {
   const s = ++session;
   for (const k of KEYS) delete lastSent[k];
-  set({ ...VB_INITIAL, tab: get().tab, link: 'connecting', via: t.via });
+  set({ ...VB_INITIAL, ...vbView(), tab: get().tab, link: 'connecting', via: t.via });
   let pipes: MsgPipe[] = [];
   try {
     pipes = await openPipes(t);
@@ -187,7 +187,7 @@ function reset() {
   if (conns.events) { conns.events.pipe.onClose = null; conns.events.close(); }
   conns.scope = conns.dmm = conns.aux = conns.events = null;
   handles.scope = handles.dmm = handles.gen = handles.ps = -1;
-  set({ ...VB_INITIAL, tab: get().tab, error: get().error });
+  set({ ...VB_INITIAL, ...vbView(), tab: get().tab, error: get().error });
 }
 
 // While connecting, `why` is the whole story (e.g. the bridge cannot reach the address).

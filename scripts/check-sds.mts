@@ -287,6 +287,7 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   useSds.getState().set({ scope: snap });
   await until(() => fake.tdiv === snap.tdiv && fake.ch[0].vdiv === snap.ch[0].vdiv && fake.ch[0].cpl === 'D1M' && fake.src === snap.trig.src && !fake.ch[1].on, 'the scope back');
 
+  useSds.getState().set({ cursors: 'T', interp: 'linear' });
   await disconnect();
   await until(() => fake.wfsu.sp === 1 && fake.wfsu.np === 0, 'original transfer setup restored');
   assert.deepEqual(fake.errors, []);
@@ -309,6 +310,8 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   await connect({ via: 'usb' });
   assert.equal(s().link, 'connected', s().error ?? '');
   assert.equal(usb.picks, 1, 'the chooser: the granted meter is not taken');
+  assert.deepEqual([s().cursors, s().interp], ['T', 'linear'], 'the view settings over a reconnection');
+  s().set({ cursors: 'OFF', interp: 'sinc' });
   assert.deepEqual(usb.filters, [{ vendorId: 0xf4ec, classCode: 0xfe, subclassCode: 3 }]);
   assert.equal(dev.clears, 0, 'no device clear (it stalls on the scope)');
   assert.equal(s().info?.link, 'USB (USBTMC)');

@@ -1,17 +1,18 @@
 // The Tektronix panel's frame: the ZOYI and VirtualBench panels' header, status bar and toast around the scope and,
 // with their options, its DVM and generator (a tab each).
-import { Activity, AudioWaveform, Gauge, LogOut, MoreVertical } from 'lucide-react';
+import { Activity, AudioWaveform, Gauge } from 'lucide-react';
 import { fmtHz } from '../../format';
 import { N_, t } from '../../i18n';
-import { ErrorNote, Menu, MenuItem } from '../../ui';
+import { ErrorNote } from '../../ui';
 import { instrumentText } from '../../views/InstrumentApp';
+import { MoreMenu, type InfoRow } from '../../views/MoreMenu';
 import { HeaderTabs, LinkUp, OutputBadge, PanelHeader, StatusLine } from '../../views/PanelHeader';
 import { LanguagePicker, ReadoutFonts, ThemePicker } from '../../views/Pickers';
 import { FrameRate } from '../../views/ScopeRun';
 import { ViewCatch } from '../../views/ViewCatch';
 import { disconnect } from '../io';
 import { afgFn } from '../model';
-import { useTek, type TekPage } from '../store';
+import { useTek, type TekPage, type TekState } from '../store';
 import { AFG_LABEL, TekAfgView } from './TekAfg';
 import { TekDvmView } from './TekDvm';
 import { TekScopeView } from './TekScope';
@@ -23,6 +24,14 @@ const TABS: { id: TekPage; label: string; icon: React.ReactNode; body: () => Rea
   { id: 'afg', label: N_('Generator'), icon: <AudioWaveform size={15} />, body: TekAfgView, opt: 'afg' },
 ];
 
+type Info = TekState['info'];
+const linkText = (i: Info) => (i?.via === 'usb' ? 'USB (USBTMC)' : `${t('Network')} (${i?.link ?? 'bridge'})`);
+const infoRows = (i: Info): InfoRow[] => (i ? [
+  [t('Manufacturer'), i.maker], [t('Model'), i.model], [t('Serial'), i.serial], [t('Firmware'), i.fw], [t('Link'), linkText(i)],
+  [t('Scope channels'), i.channels], [t('Digital lines'), i.lines], [t('Bandwidth'), `${+(i.bandwidth / 1e6).toPrecision(4)} MHz`],
+  [t('Options'), [i.afg && 'AFG', i.dvm && 'DVM'].filter(Boolean).join(', ')],
+] : []);
+
 export function TekApp() {
   const info = useTek((s) => s.info), tab = useTek((s) => s.tab);
   const Body = (TABS.find((x) => x.id === tab) ?? TABS[0]).body;
@@ -32,9 +41,7 @@ export function TekApp() {
         <LinkUp details={info?.model} serial={info?.serial} />
         <LanguagePicker />
         <ThemePicker>{info?.dvm && <ReadoutFonts />}</ThemePicker>
-        <Menu id="tek-more-menu" trigger={<MoreVertical size={14} />} title={t('More')} className="w-56 text-sm">
-          <MenuItem danger onClick={disconnect}><LogOut size={14} /> {t('Disconnect')}</MenuItem>
-        </Menu>
+        <MoreMenu id="tek-more-menu" onDisconnect={disconnect} rows={infoRows(info)} />
       </>}>
         {(info?.afg || info?.dvm) && <Tabs />}
         <AfgBadge />
@@ -42,7 +49,7 @@ export function TekApp() {
       <main className="relative min-h-0 flex-1 overflow-auto p-4 [container:main/size]">
         <ViewCatch key={tab}><Body /></ViewCatch>
       </main>
-      <StatusLine left={<>{info?.via === 'usb' ? 'USB (USBTMC)' : `${t('Network')} (${info?.link ?? 'bridge'})`} · <FrameRate count={framesRead} /></>} details={instrumentText(info)} />
+      <StatusLine left={<>{linkText(info)} · <FrameRate count={framesRead} /></>} details={instrumentText(info)} />
       <TekErrorToast />
     </div>
   );

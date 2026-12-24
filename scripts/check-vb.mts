@@ -1627,6 +1627,7 @@ await until(() => vb().stat === 'STOP' && fake.acq.state === 0, 'leaving the sco
   // The link gone mid-sweep clears the page's result; the points it had stay restorable, the references too.
   await until(() => vb().bode.points.length >= 2, 'two points');
   const got = vb().bode.points.length;
+  set({ cursors: 'T', fftWin: 'BLACK' });
   await disconnect();
   await again;
   assert.deepEqual([vb().bode.points, vb().bodeRestored, vb().bodeNorm], [[], {}, 0], 'no result after the link, the references as set');
@@ -1634,6 +1635,8 @@ await until(() => vb().stat === 'STOP' && fake.acq.state === 0, 'leaving the sco
   assert.deepEqual(onDisk().last.points?.ran, { start: 100, stop: 100_000, n: 61, ppd: 20, chans: [1, 3] });
   await connect({ via: 'net', host: '127.0.0.1', bridge });
   assert.equal(vb().bodeSaved.refs.points[0]?.pts.length, 11, 'R1 over a reconnection');
+  assert.deepEqual([vb().cursors, vb().fftWin, JSON.parse(stored['openosc-panel-vb-view']).cursors], ['T', 'BLACK', 'T'], 'the view settings too, and kept for a reload');
+  set({ cursors: 'OFF', fftWin: 'HANN' });
   bodeKept.clear('points', 0);
   assert.deepEqual([vb().bodeNorm, onDisk().refs.points[0]], [null, null], 'R1 cleared: as measured again');
   bodeKept.load('points', 0, 'x.csv', 'time,volts\n');

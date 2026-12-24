@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { clamp } from '../format';
 import { t } from '../i18n';
-import { remember, remembered } from './ConnectFrame';
+import { remember, remembered } from '../viewPrefs';
 
 const LANE_PX = { min: 12, max: 96, step: 2 }; // a line's lane, CSS px
 // The automatic height: roomy for a few lines, tighter when many are on.

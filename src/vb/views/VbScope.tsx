@@ -3,12 +3,12 @@
 import { clsx } from 'clsx';
 import { FileSpreadsheet, ImageDown, ZoomIn } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { fmtTime, fmtVolt } from '../../format';
+import { clamp, fmtTime, fmtVolt, stepIn } from '../../format';
 import type { Meas } from '../../meas';
 import { measMarkOf } from '../../scopeAnalysis';
 import { t } from '../../i18n';
 import { useDev, type CursorMode } from '../../store';
-import { Btn, CH_COLOR, Columns, M, MenuItem, Panel, Refusal, Row, Seg, Select, SIDE, SPLIT, Slider, Stepper, useChangedDraw } from '../../ui';
+import { Btn, CH_COLOR, Columns, M, MenuItem, Panel, Refusal, Row, Seg, Select, SIDE, SPLIT, Slider, useChangedDraw } from '../../ui';
 import { ItemText } from '../../views/exports';
 import { useCursorPointer, CURSOR_CLASS, hasT, SIDEWAYS } from '../../views/cursors';
 import { Fold } from '../../views/ScopeCapture';
@@ -17,14 +17,15 @@ import { DIG_GROUPS, DIG_LINES, DIG_SRC, digLabel, DIVS_X, EXT_SRC, isDigSrc, is
 import { patchVbChannel, useVb, type VbScope as Scope, type VbTrig } from '../store';
 import { NumField } from '../../views/NumField';
 import { saveVbPng } from './vbPng';
-import { ARROW, chText, cursorCells, fmtSps, tdivText, trigText } from './vbText';
+import { ARROW, chText, vbCursorCells, fmtSps, tdivText, trigText } from './vbText';
 import { DragHandles } from '../../views/DragHandles';
 import { useWheelSteps } from '../../views/wheelSteps';
 import { drawVb, drawVbXy } from './vbCanvas';
 import { VbFftCells, VbSpectrum } from './VbFft';
 import { HistorySteps } from '../../views/HistorySteps';
 import { CursorPick, InterpPick, interpLabel } from '../../views/Pickers';
-import { ScopeExportMenu, FftToggle, RunButtons, StateBadge, SweepPick, useFolds, useRunKeys, ZoomToggle } from '../../views/ScopeRun';
+import { LevelField, StepField } from '../../views/ScopeFields';
+import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, StateBadge, SweepPick, useFolds, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
 import { mathMissing, VbMathFold, VbMathPick, vbMathLabel } from './VbMath';
 import { VbXyControls, xyTag } from './VbXy';
 import { VbMeasPicker, VbMeasRows, VbMeasureButton } from './VbMeas';
@@ -42,12 +43,18 @@ import { dragOffset, levelRange, OFFSET_RANGE, offScreen, vbDragPatch, vbHandles
 
 const get = useVb.getState;
 const patchScope = (p: Partial<Scope>) => get().patch('scope', p);
+const vdivs = (probe: number) => VDIVS.map((v) => +(v * probe).toPrecision(6));
+const stepKeys: StepKeys = {
+  channels: () => get().scope.ch.slice(0, get().info?.channels ?? 4),
+  tdiv: (dir) => patchScope({ tdiv: stepIn(TDIVS, get().scope.tdiv, dir) }),
+  vdiv: (i, dir) => { const c = get().scope.ch[i]; patchVbChannel(i, { vdiv: stepIn(vdivs(c.probe), c.vdiv, dir) }); },
+};
 
 export function VbScope() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const xy = useVb((s) => s.xy), xyp = useXyPointer(xy);
   useDrawLoop(canvas, xyp.at, xyp.line);
-  useRunKeys(vb.scopeRunStop, vb.scopeSingle, otherKey);
+  const note = useRunKeys(vb.scopeRunStop, vb.scopeSingle, stepKeys, otherKey);
   const analog = useVb((s) => s.scope.ch.some((c) => c.on));
   const cursors = useVb((s) => (s.xy ? 'OFF' : s.cursors)); // X-Y has no time axis: the cursors wait in Y-T
   const pointer = usePlotPointer(cursors, xyp.handle);
@@ -60,6 +67,7 @@ export function VbScope() {
         <VbOverview />
         <div ref={box} className="relative overflow-hidden rounded-lg border border-border bg-plot">
           <PlotHeader />
+          <KeyNote text={note} />
           {/* Lines alone: a short plot, still the trigger position's handle and the messages. */}
           <canvas ref={canvas} data-vb-png="plot" {...pointer.handlers} onPointerLeave={xyp.leave}
             className={clsx('block', xy ? 'mx-auto aspect-5/4 max-w-full' : 'w-full', analog || xy ? 'h-[clamp(320px,58vh,680px)]' : 'h-24', pointerClass(cursors, pointer.pans))} />
@@ -169,19 +177,18 @@ function Toolbar() {
   const stat = useVb((s) => s.stat);
   const sweep = useVb((s) => s.scope.sweep);
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <ScopeToolbar keys={t(VIEW_KEYS_HELP)} run={<>
       <RunButtons running={run} single={sweep === 'SING'} runStop={vb.scopeRunStop} onSingle={vb.scopeSingle} force={() => void vb.scopeForce()} canForce={stat === 'ARM'}
         auto={vb.scopeAuto} autoTitle={t('Auto setup')} />
       <StateBadge state={stat} />
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-        <VbZoomToggle />
-        <VbXyControls />
-        <VbMathPick />
-        <YtTools />
-        <SweepPick value={sweep === 'NORM' ? 'NORM' : 'AUTO'} onChange={(v) => patchScope({ sweep: v })} />
-        <VbExport />
-      </div>
-    </div>
+    </>}>
+      <VbZoomToggle />
+      <VbXyControls />
+      <VbMathPick />
+      <YtTools />
+      <SweepPick value={sweep === 'NORM' ? 'NORM' : 'AUTO'} onChange={(v) => patchScope({ sweep: v })} />
+      <VbExport />
+    </ScopeToolbar>
   );
 }
 
@@ -323,7 +330,7 @@ function CursorReadouts() {
   if (mode === 'OFF') return null;
   return (
     <Columns className="mt-2 border-t border-border pt-1.5 font-mono text-xs text-accent" head={<span className="font-bold" title={t('drag the lines on the plot')}>{t('CUR')}</span>}>
-      {cursorCells(mode, cur, scope, zoom).map((c) => <M key={c.l} {...c} />)}
+      {vbCursorCells(mode, cur, scope, zoom).map((c) => <M key={c.l} {...c} />)}
     </Columns>
   );
 }
@@ -331,7 +338,7 @@ function CursorReadouts() {
 // ---------------------------------------------------------------- controls
 function Sidebar() {
   const n = useVb((s) => s.info?.channels ?? 4);
-  const fold = useFolds(['ch0', 'hor', 'trig']);
+  const fold = useFolds('openosc-panel-vb-folds', ['ch0', 'math', 'hor', 'trig']);
   return (
     <aside className={`space-y-3 ${SIDE}`}>
       {Array.from({ length: n }, (_, i) => <ChannelFold key={i} i={i} {...fold(`ch${i}`)} />)}
@@ -348,14 +355,12 @@ type FoldProps = { open: boolean; onToggle: () => void };
 
 function ChannelFold({ i, open, onToggle }: { i: number } & FoldProps) {
   const c = useVb((s) => s.scope.ch[i]);
-  const steps = VDIVS.map((v) => v * c.probe);
-  const k = steps.findIndex((v) => Math.abs(v / c.vdiv - 1) < 1e-6);
   const color = CH_COLOR[i];
   return (
     <Fold title={`CH${i + 1}`} color={color} summary={c.on ? `${fmtVolt(c.vdiv)}/div ${c.coup} ×${c.probe}` : t('off')} {...{ open, onToggle }}
       lead={<input type="checkbox" aria-label={t('CH{n} on', { n: i + 1 })} checked={c.on} onChange={(e) => patchVbChannel(i, { on: e.target.checked })} style={{ accentColor: color }} />}>
       <div className="space-y-3">
-        <Stepper label={t('Scale')} value={k < 0 ? 0 : k} count={steps.length} display={`${fmtVolt(c.vdiv)}/div`} onChange={(j) => patchVbChannel(i, { vdiv: steps[j] })} color={color} />
+        <StepField label={t('Volts/div')} value={c.vdiv} steps={vdivs(c.probe)} unit="V" snap onChange={(vdiv) => patchVbChannel(i, { vdiv })} color={color} />
         <Slider label={t('Position')} value={c.offsetDiv} min={OFFSET_RANGE.min} max={OFFSET_RANGE.max} step={0.05} show={`${c.offsetDiv.toFixed(2)} div`} onChange={(offsetDiv) => patchVbChannel(i, { offsetDiv })} color={color} />
         <Row label={t('Coupling')}><Seg size="xs" value={c.coup} onChange={(coup) => patchVbChannel(i, { coup })} options={[{ id: 'DC', label: 'DC' }, { id: 'AC', label: 'AC' }]} /></Row>
         <Row label={t('Probe')}>
@@ -392,11 +397,10 @@ function HorizontalFold({ open, onToggle }: FoldProps) {
   const tdiv = useVb((s) => s.scope.tdiv);
   const pos = useVb((s) => s.scope.pos);
   const interp = useVb((s) => s.interp);
-  const k = TDIVS.findIndex((x) => Math.abs(x / tdiv - 1) < 1e-6);
   return (
     <Fold title={t('Horizontal')} summary={`${fmtTime(tdiv)}/div · ${pos} %${interp === 'sinc' ? '' : ` · ${interpLabel(interp)}`}`} {...{ open, onToggle }}>
       <div className="space-y-3">
-        <Stepper label={t('Time/div')} value={k < 0 ? 0 : k} count={TDIVS.length} display={fmtTime(tdiv)} onChange={(j) => patchScope({ tdiv: TDIVS[j] })} />
+        <StepField label={t('Time/div')} value={tdiv} steps={TDIVS} unit="s" snap onChange={(v) => patchScope({ tdiv: v })} />
         <Slider label={t('Trigger position')} value={pos} min={0} max={100} step={5} show={`${pos} %`} onChange={(p) => patchScope({ pos: p })} reset={50} />
         <ZoomNote />
         {/* View-only: the device sends its samples, the panel interpolates. */}
@@ -478,7 +482,7 @@ function SourceControls({ scope, set }: { scope: Scope; set: SetTrig }) {
           <Seg size="xs" value={trig.slope} onChange={(slope) => set({ slope })} options={SLOPES.map((x) => ({ id: x, label: ARROW[x], title: t(x) }))} />
         </Row>
       )}
-      {!digital && <LevelSlider scope={scope} set={set} />}
+      {!digital && <Level scope={scope} set={set} />}
     </>
   );
 }
@@ -567,7 +571,7 @@ function PatternLine({ k, level, onClick }: { k: number; level: VbLevel; onClick
   );
 }
 
-function LevelSlider({ scope, set }: { scope: Scope; set: SetTrig }) {
-  const { min, max, step } = levelRange(scope), trig = scope.trig;
-  return <Slider label={t('Level')} value={trig.level} min={min} max={max} step={step} show={fmtVolt(trig.level)} onChange={(level) => set({ level })} color={CH_COLOR[trig.src]} />;
+function Level({ scope, set }: { scope: Scope; set: SetTrig }) {
+  const range = levelRange(scope), trig = scope.trig;
+  return <LevelField {...range} value={trig.level} color={CH_COLOR[trig.src]} onChange={(level) => set({ level: clamp(level, range.min, range.max) })} />;
 }

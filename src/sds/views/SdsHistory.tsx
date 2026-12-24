@@ -30,12 +30,12 @@ export function HistoryButtons() {
     title={t('The captures the panel kept (the last 100 at most)')} />;
 }
 
-const records = () => sdsData.persist.records;
+export const persistCount = () => sdsData.persist.records;
 export function HistoryMenu() {
   const { scope, persist, set } = useSds();
   return (
     <ChannelHistory id="sds-history" ch={scope.ch} api={api}>
-      <PersistPick v={persist} set={(v) => set({ persist: v })} clear={clearPersist} count={records}
+      <PersistPick v={persist} set={(v) => set({ persist: v })} clear={clearPersist} count={persistCount}
         hint={t('Persistence is hidden while zoomed.')}
         about={(time) => t('{time}: a trace seen once fades out over this time, one seen often stays brighter', { time })} />
     </ChannelHistory>

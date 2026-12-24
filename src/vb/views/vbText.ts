@@ -1,9 +1,9 @@
 // The VirtualBench scope's settings and cursors as text: the plot header, the readouts and the PNG export (vbPng.ts).
-import { fmtHz, fmtStable, fmtTime, fmtVolt } from '../../format';
+import { fmtStable, fmtTime, fmtVolt } from '../../format';
 import { t } from '../../i18n';
 import type { CursorMode } from '../../store';
-import { hasT, hasV } from '../../views/cursors';
-import { DIVS_X, DIVS_Y, isDigSrc, patternTerms, trigSourceLabel, widthLimits, type VbView } from '../model';
+import { cursorCells } from '../../views/channelText';
+import { DIVS_X, isDigSrc, patternTerms, trigSourceLabel, widthLimits, type VbView } from '../model';
 import type { VbChannel, VbScope, VbState, VbTrig } from '../store';
 import { viewWindow } from './vbCanvas';
 
@@ -33,13 +33,9 @@ function widthText({ cmp, lo, hi }: VbTrig) {
   return { GreaterThanUpperLimit: `> ${fmtTime(b)}`, LessThanLowerLimit: `< ${fmtTime(a)}`, InsideLimits: `${fmtTime(a)}–${fmtTime(b)}`, OutsideLimits: `∉ ${fmtTime(a)}–${fmtTime(b)}` }[cmp];
 }
 
-// The A/B cursors' readouts: ΔT and 1/ΔT across the time lines, ΔV per channel on across the level lines.
-export function cursorCells(mode: CursorMode, cur: VbState['cur'], scope: VbScope, zoom: VbView | null) {
-  const dt = Math.abs(cur.b - cur.a) * viewWindow(scope, zoom).span, dy = Math.abs(cur.yb - cur.ya) * DIVS_Y, cells: { l: string; v: string }[] = [];
-  if (hasT(mode)) cells.push({ l: 'ΔT', v: fmtTime(dt) }, { l: '1/ΔT', v: dt ? fmtHz(1 / dt) : '—' });
-  if (hasV(mode)) scope.ch.forEach((c, i) => c.on && cells.push({ l: `ΔV CH${i + 1}`, v: fmtVolt(dy * c.vdiv) }));
-  return cells;
-}
+// The A/B cursors' readouts, as the other scopes' (views/channelText.ts).
+export const vbCursorCells = (mode: CursorMode, cur: VbState['cur'], scope: VbScope, zoom: VbView | null) =>
+  cursorCells(mode, cur, { ch: scope.ch.map((c) => ({ on: c.on, scale: c.vdiv })) }, viewWindow(scope, zoom));
 
 // A channel's label: V/div, coupling, probe; 50 Ω and the bandwidth limit when set (as the Tektronix's).
 export function chText(i: number, c: VbChannel) {

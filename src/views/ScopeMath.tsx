@@ -89,7 +89,7 @@ export function MathMenu({ op: now, srcs, name, title, why, whyOf, choose }: {
   return (
     <span className="flex items-center gap-1.5 text-xs">
       <Menu id="scope-math" title={why ?? title} className="w-56 text-xs"
-        trigger={<><Sigma size={13} aria-label="MATH" style={on ? { color: MATH_COLOR } : undefined} /> <span className="@max-6xl/bar:sr-only" style={on ? { color: MATH_COLOR } : undefined}>{on ? `M ${name}` : 'MATH'}</span> <ChevronDown size={12} className="@max-6xl/bar:hidden" /></>}>
+        trigger={<><Sigma size={13} aria-label="MATH" style={on ? { color: MATH_COLOR } : undefined} /> <span className="@max-6xl/bar:sr-only @max-[52rem]/tools:sr-only" style={on ? { color: MATH_COLOR } : undefined}>{on ? `M ${name}` : 'MATH'}</span> <ChevronDown size={12} className="@max-6xl/bar:hidden @max-[52rem]/tools:hidden" /></>}>
         <MenuItem checked={!on} onClick={() => choose('OFF')}><Mark on={!on} />{t('Off')}</MenuItem>
         <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted">{t('Two channels')}</div>
         {PAIR_OPS.map((op) => item(op, pairText(op, srcs)))}

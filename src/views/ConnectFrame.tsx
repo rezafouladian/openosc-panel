@@ -50,12 +50,6 @@ export function ConnectFrame({ family, onFamily, busy, children }: { family: Fam
   );
 }
 
-// A connect card's remembered fields (localStorage): `parse` makes good values of whatever was stored, or of {}.
-export function remembered<T>(key: string, parse: (s: Partial<T>) => T): T {
-  try { return parse(JSON.parse(localStorage.getItem(key) ?? '{}') as Partial<T>); } catch { return parse({}); }
-}
-export const remember = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* not remembered */ } };
-
 // The bridge serving this page answers /vb/hello (scripts/vb-bridge.mjs HELLO): then it needs no address. `ours`
 // says whether that bridge relays to this family's device. null while asking.
 export function useOwnBridge(ours: (hello: { bridge?: string; vb?: boolean; tek?: number; sdm?: number; sds?: number }) => boolean) {

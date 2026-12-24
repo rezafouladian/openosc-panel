@@ -1,12 +1,13 @@
 // The VirtualBench panel's frame: the ZOYI panel's header, tabs and status bar (views/PanelHeader.tsx) and toast, over the
 // VirtualBench's four instruments, which all run at once.
-import { Activity, AudioWaveform, BatteryCharging, ChartSpline, Gauge, Info, LogOut, MoreVertical, Timer, X } from 'lucide-react';
+import { Activity, AudioWaveform, BatteryCharging, ChartSpline, Gauge, Timer } from 'lucide-react';
 import { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { fmtHz } from '../../format';
 import { N_, t } from '../../i18n';
-import { Btn, ErrorNote, Menu, MenuItem, Modal } from '../../ui';
+import { ErrorNote, MenuItem } from '../../ui';
 import { instrumentText } from '../../views/InstrumentApp';
+import { MoreMenu } from '../../views/MoreMenu';
 import { HeaderTabs, LinkUp, OutputBadge, PanelHeader, RecBadge, StatusLine } from '../../views/PanelHeader';
 import { LanguagePicker, ReadoutFonts, ThemePicker } from '../../views/Pickers';
 import { FrameRate } from '../../views/ScopeRun';
@@ -16,7 +17,7 @@ import { useVb, type VbPage, type VbState } from '../store';
 import { VbBode } from './VbBode';
 import { VbBench } from './VbBench';
 import { VbDmm } from './VbDmm';
-import { VbGen } from './VbGen';
+import { SHAPE_LABEL, VbGen } from './VbGen';
 import { VbPower } from './VbPower';
 import { VbScope } from './VbScope';
 
@@ -64,7 +65,7 @@ function Header() {
       <LinkUp details={info ? `${info.model} · ${info.name} · ${info.iface}` : ''} serial={info?.serial} />
       <LanguagePicker />
       <ThemePicker><ReadoutFonts /></ThemePicker>
-      <MoreMenu />
+      <VbMore />
     </>}>
       <Tabs />
       <Badges />
@@ -80,49 +81,29 @@ function Tabs() {
 // What goes on while another tab is shown: a logging session (the meter always reads), outputs that are on.
 function Badges() {
   const { tab, gen, ps, phase } = useVb(useShallow((s) => ({ tab: s.tab, gen: s.gen, ps: s.ps.on, phase: s.dmmLog.phase })));
+  const shape = gen.shape === 'DC' ? t(SHAPE_LABEL.DC) : `${t(SHAPE_LABEL[gen.shape])} ${fmtHz(gen.freq, true)}`;
   return (
     <>
       {(phase === 'armed' || phase === 'logging') && tab !== 'dmm' && <RecBadge rec={phase === 'logging'} onClick={() => vb.setTab('dmm')} />}
-      {gen.out && tab !== 'gen' && <OutputBadge name="FGEN" settings={gen.shape === 'DC' ? 'DC' : `${gen.shape} ${fmtHz(gen.freq, true)}`} title={t('Generator output is on')} onClick={() => vb.setTab('gen')} />}
+      {gen.out && tab !== 'gen' && <OutputBadge name="FGEN" settings={shape} title={`${t('Generator output is on')}: ${shape}`} onClick={() => vb.setTab('gen')} />}
       {ps && tab !== 'ps' && <OutputBadge name="PSU" title={t('Supply outputs are on')} onClick={() => vb.setTab('ps')} />}
     </>
   );
 }
 
-function MoreMenu() {
-  const [about, setAbout] = useState(false);
+function VbMore() {
   const [bench, setBench] = useState(false);
+  const info = useVb((s) => s.info), via = useVb((s) => s.via);
   return (
     <>
-      <Menu id="vb-more-menu" trigger={<MoreVertical size={14} />} title={t('More')} className="w-60 text-sm">
-        <MenuItem onClick={() => setAbout(true)}><Info size={14} /> {t('Device info')}</MenuItem>
+      <MoreMenu id="vb-more-menu" onDisconnect={() => void vb.disconnect()} rows={[
+        [t('Model'), info?.model], [t('Name'), info?.name], [t('Serial'), info?.serial], [t('Firmware'), info?.fw],
+        [t('Link'), via === 'usb' ? t('USB (HID)') : t('Network, through the bridge')], [t('Scope channels'), info?.channels],
+      ]}>
         <MenuItem onClick={() => setBench(true)}><Timer size={14} /> {t('Link benchmark')}</MenuItem>
-        <MenuItem danger onClick={() => void vb.disconnect()}><LogOut size={14} /> {t('Disconnect')}</MenuItem>
-      </Menu>
-      {about && <DeviceInfo onClose={() => setAbout(false)} />}
+      </MoreMenu>
       {bench && <VbBench onClose={() => setBench(false)} />}
     </>
-  );
-}
-
-function DeviceInfo({ onClose }: { onClose: () => void }) {
-  const info = useVb((s) => s.info);
-  const via = useVb((s) => s.via);
-  const rows: [string, string][] = info ? [
-    [t('Model'), info.model], [t('Name'), info.name], [t('Serial'), info.serial], [t('Firmware'), info.fw],
-    [t('Link'), via === 'usb' ? t('USB (HID)') : t('Network, through the bridge')], [t('Scope channels'), String(info.channels)],
-  ] : [];
-  return (
-    <Modal onClose={onClose} labelledBy="vb-info-title" className="w-md border-border p-5">
-      <div className="mb-3 flex items-center justify-between">
-        <h2 id="vb-info-title" className="text-sm font-semibold">{t('Device info')}</h2>
-        <button aria-label={t('Close')} onClick={onClose} className="text-muted hover:text-fg"><X size={16} /></button>
-      </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-        {rows.map(([k, v]) => <div key={k} className="contents"><dt className="text-muted">{k}</dt><dd className="font-mono">{v}</dd></div>)}
-      </dl>
-      <div className="mt-4 flex justify-end"><Btn onClick={onClose}>{t('Close')}</Btn></div>
-    </Modal>
   );
 }
 

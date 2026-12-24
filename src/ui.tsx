@@ -191,7 +191,7 @@ export function Seg<T extends string | number>({ value, options, onChange, size 
   );
 }
 
-// An xs Seg that turns into a Select where its toolbar (an @container/bar) is narrow.
+// An xs Seg that turns into a Select where its toolbar is narrow: the ZOYI's (@container/bar), the other scopes' (/tools).
 export function SegOrSelect<T extends string | number>({ label, value, options, onChange }: {
   label: string; value: T; options: { id: T; label: string; title?: string; disabled?: boolean }[]; onChange: (v: T) => void;
 }) {
@@ -204,8 +204,8 @@ export function SegOrSelect<T extends string | number>({ label, value, options, 
   };
   return (
     <>
-      <Seg size="xs" className="@max-[58rem]/bar:hidden" value={value} options={options} onChange={onChange} />
-      <span className="hidden @max-[58rem]/bar:inline-flex" onPointerDown={() => { byPointer.current = true; }} onKeyDown={() => { byPointer.current = false; }}>
+      <Seg size="xs" className="@max-[58rem]/bar:hidden @max-[52rem]/tools:hidden" value={value} options={options} onChange={onChange} />
+      <span className="hidden @max-[58rem]/bar:inline-flex @max-[52rem]/tools:inline-flex" onPointerDown={() => { byPointer.current = true; }} onKeyDown={() => { byPointer.current = false; }}>
         <Select label={label} value={value} options={options} onChange={pick} />
       </span>
     </>

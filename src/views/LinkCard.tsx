@@ -5,7 +5,8 @@ import { useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { hostOs } from '../platform';
 import { Btn, Seg } from '../ui';
-import { remember, remembered, useOwnBridge } from './ConnectFrame';
+import { remember, remembered } from '../viewPrefs';
+import { useOwnBridge } from './ConnectFrame';
 
 type LinkChoice = { via: 'net' | 'usb'; host: string; bridge: string; proto?: string }; // proto: a `protocols` id
 // A network protocol to pick (the Tektronix scope's VXI-11 or socket server), with what to know about it.

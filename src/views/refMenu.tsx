@@ -1,10 +1,11 @@
 // The reference waveforms' part of a scope menu, for the ZOYI's History menu (Scope.tsx) and the VirtualBench's
 // History menu (vb/views/VbHistory.tsx): freeze CHn as Rn, load a CSV, clear Rn.
 import { useRef, type ReactNode } from 'react';
-import { ChevronDown, History, Eraser, FileUp, Snowflake, type LucideIcon } from 'lucide-react';
+import { History, Eraser, FileUp, Snowflake, type LucideIcon } from 'lucide-react';
 import { t } from '../i18n';
 import { MenuItem, Menu, useToast } from '../ui';
 import { CsvInput, ItemText } from './exports';
+import { menuTrigger } from './ScopeRun';
 
 type Row = { Icon: LucideIcon; label: string; hint: string; off: boolean; act: () => void };
 
@@ -52,7 +53,7 @@ export function ChannelHistory({ id, ch, api, children }: {
   });
   return (
     <span className="flex items-center gap-2">
-      <Menu id={id} title={t('Persistence and reference waveforms')} className="w-72 text-xs" trigger={<><History size={13} /> {t('History')} <ChevronDown size={12} /></>}>
+      <Menu id={id} title={t('Persistence and reference waveforms')} className="w-72 text-xs" trigger={menuTrigger(<History size={13} />, t('History'))}>
         {children}
         <div className="mx-2 my-1 border-t border-border" />
         <MenuItem onClick={() => { api.clearHistory(); say(t('Frame history cleared')); }}>

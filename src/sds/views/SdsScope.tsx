@@ -23,13 +23,14 @@ import { savePlotPng } from '../../views/plotPng';
 import { barWindow, drawTrace } from '../../views/scopeCanvas';
 import { fftPngParts } from '../../views/ScopeFft';
 import { MATH_COLOR } from '../../views/ScopeMath';
-import { ScopeExportMenu, FftToggle, RunButtons, StateBadge, SweepPick, useRunKeys, ZoomToggle } from '../../views/ScopeRun';
+import { PersistBadge } from '../../views/ScopePersist';
+import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, StateBadge, SweepPick, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
 import { useWheelSteps } from '../../views/wheelSteps';
-import { autoset, exportCsv, force, resetStats, sdsData, setRun } from '../io';
+import { autoset, clearPersist, exportCsv, force, resetStats, sdsData, setRun } from '../io';
 import { DIVS_X, DIVS_Y, viewWindow, type SdsChannel, type SdsScope } from '../model';
 import { useSds, type SdsState } from '../store';
 import { markerLeft, sdsDragPatch, sdsHandles, sdsWheel, trigAt, type SdsHandleId } from './sdsHandles';
-import { HistoryMenu, HistoryButtons, historyKey } from './SdsHistory';
+import { HistoryMenu, HistoryButtons, historyKey, persistCount } from './SdsHistory';
 import { Sidebar, triggerText, ZOOMS, setZoom } from './SdsSettings';
 
 const get = useSds.getState;
@@ -50,7 +51,7 @@ const cells = (s: SdsState) => cursorCells(s.cursors, s.cur, plotSetup(s.scope),
 export function SdsScopeView() {
   const canvas = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null);
   const s = useSds(), pointer = useCursorPointer(s.cursors, get);
-  useRunKeys(runStop, single, historyKey);
+  const note = useRunKeys(runStop, single, stepKeys, historyKey);
   useWheelSteps(box, wheel);
   useChangedDraw(() => {
     const state = get(), c = canvas.current;
@@ -78,9 +79,10 @@ export function SdsScopeView() {
             {s.scope.ch.map((ch, i) => ch.on && <span key={i} style={{ color: CH_COLOR[i] }}>{channelText(s, i)}<EdgeMark mark={markOf(s, i)} /></span>)}
             {sdsData.math && <span style={{ color: MATH_COLOR }}>{chanMathLabel(s.math, s.mathR)}</span>}
             {sdsData.refs.map((r, i) => r && <span key={i} className="opacity-60" style={{ color: CH_COLOR[i] }}>R{i + 1}</span>)}
-            {s.persist > 0 && <span className="text-muted">{t('PERSIST')} · {s.zoom.factor > 1 ? t('hidden while zoomed') : sdsData.persist.records}</span>}
             {missing && <span className="text-amber">{missing}</span>}
+            <PersistBadge v={s.persist} zoomed={s.zoom.factor > 1} count={persistCount} clear={clearPersist} />
           </div>
+          <KeyNote text={note} />
           <DragHandles grabs={grabs} onDrag={drag} />
           <HistoryButtons />
           <readouts.Picker />
@@ -106,27 +108,26 @@ function Toolbar({ save }: { save: () => void }) {
   const s = useSds(), mode = s.scope.trigMode, running = mode !== 'STOPPED', zoom = s.zoom.factor > 1;
   const ready = sdsData.traces.some(({ ch }) => s.scope.ch[ch].on);
   return (
-    <div className="@container/bar flex flex-wrap items-center gap-2">
+    <ScopeToolbar keys={t(VIEW_KEYS_HELP)} run={<>
       <RunButtons running={running} single={mode === 'SINGLE'} runStop={runStop} onSingle={single} force={force} canForce={running && !s.triggered}
         auto={autoset} autoTitle={t("The scope's Autoset: it changes the vertical, timebase and trigger settings")} />
       <StateBadge state={!running ? 'STOP' : s.triggered ? 'TRIG' : mode === 'AUTO' ? 'AUTO' : 'ARM'} />
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-        <ChanMathPick m={s.math} r={s.mathR} api={mathApi} apart />
-        <ZoomToggle on={zoom} onChange={(on) => setZoom(on ? 2 : 1, 0.5)} title={t('Magnify the downloaded samples. Drag the window above the plot to pan.')} />
-        <CursorPick value={s.cursors} onChange={(cursors) => s.set({ cursors })} />
-        <FftToggle on={s.fft} onChange={(on) => s.set({ fft: on })} />
-        <HistoryMenu />
-        <SweepPick value={s.sweep === 'NORMAL' ? 'NORM' : 'AUTO'} onChange={(m) => {
-          const sweep = m === 'NORM' ? 'NORMAL' : 'AUTO';
-          s.set({ sweep });
-          if (mode === 'AUTO' || mode === 'NORMAL') setRun(sweep);
-        }} />
-        <ScopeExportMenu id="sds-export">
-          <MenuItem onClick={exportCsv} disabled={!ready}><ItemText Icon={FileSpreadsheet} label="CSV" hint={t('Full screen samples in seconds and volts')} /></MenuItem>
-          <MenuItem onClick={save} disabled={!ready}><ItemText Icon={Image} label="PNG" hint={t('Plot, settings and measurements')} /></MenuItem>
-        </ScopeExportMenu>
-      </div>
-    </div>
+    </>}>
+      <ChanMathPick m={s.math} r={s.mathR} api={mathApi} apart />
+      <ZoomToggle on={zoom} onChange={(on) => setZoom(on ? 2 : 1, 0.5)} title={t('Magnify the downloaded samples. Drag the window above the plot to pan.')} />
+      <CursorPick value={s.cursors} onChange={(cursors) => s.set({ cursors })} />
+      <FftToggle on={s.fft} onChange={(on) => s.set({ fft: on })} />
+      <HistoryMenu />
+      <SweepPick value={s.sweep === 'NORMAL' ? 'NORM' : 'AUTO'} onChange={(m) => {
+        const sweep = m === 'NORM' ? 'NORMAL' : 'AUTO';
+        s.set({ sweep });
+        if (mode === 'AUTO' || mode === 'NORMAL') setRun(sweep);
+      }} />
+      <ScopeExportMenu id="sds-export">
+        <MenuItem onClick={exportCsv} disabled={!ready}><ItemText Icon={FileSpreadsheet} label="CSV" hint={t('Full screen samples in seconds and volts')} /></MenuItem>
+        <MenuItem onClick={save} disabled={!ready}><ItemText Icon={Image} label="PNG" hint={t('Plot, settings and measurements')} /></MenuItem>
+      </ScopeExportMenu>
+    </ScopeToolbar>
   );
 }
 
@@ -136,8 +137,10 @@ const drag: OnDrag<SdsHandleId | 'math'> = (id, from, dx, dy) => {
   else patch(sdsDragPatch(scope, id, from, dx, dy));
 };
 
-function wheel(dir: 1 | -1, e: WheelEvent) {
-  const over = (e.target as Element).closest<HTMLElement>('[data-handle]')?.dataset.handle ?? null;
+const wheel = (dir: 1 | -1, e: WheelEvent) => step((e.target as Element).closest<HTMLElement>('[data-handle]')?.dataset.handle ?? null, dir);
+const stepKeys: StepKeys = { channels: () => get().scope.ch, tdiv: (dir) => step(null, dir), vdiv: (i, dir) => step(`ch${i}`, dir) };
+// A step of what is under the pointer or of an arrow key: `over` a channel's V/div, else the time/div (zoomed: the zoom's).
+function step(over: string | null, dir: 1 | -1) {
   const { scope, zoom, patch } = get();
   if (zoom.factor > 1 && !over?.startsWith('ch')) return setZoom(stepIn(ZOOMS, zoom.factor, dir === 1 ? -1 : 1), zoom.center);
   const change = sdsWheel(scope, over, dir);

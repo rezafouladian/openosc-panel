@@ -16,7 +16,7 @@ export const onOff = (v: boolean) => (v ? 'ON' : 'OFF');
 // The session takes this profile's commands: its own, or both under SYST:PAR.
 export const serves = (p: Profile) => get().par || get().profile === p;
 export const finite = (x: string, fallback: number) => (Number.isFinite(num(x)) ? num(x) : fallback);
-export const nearest = (list: number[], v: number) => list.reduce((b, x) => (Math.abs(Math.log(x / v)) < Math.abs(Math.log(b / v)) ? x : b), list[0]);
+export { nearest } from '../format';
 export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 let errTimer: ReturnType<typeof setTimeout> | undefined;

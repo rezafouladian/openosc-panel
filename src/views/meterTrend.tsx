@@ -266,14 +266,14 @@ export function TrendPanel({ kind, setKind, win, setWin, legend, children }: {
   );
 }
 
-// The trend panel with its own Line / Histogram and window choice: `line` and `hist` draw the two (the VirtualBench's
+// The trend panel with its own Line / Histogram choice and the time window every meter shares (kept: prefs.ts): `line` and `hist` draw the two (the VirtualBench's
 // multimeter and the Tektronix DVM).
 type Legend = RefObject<HTMLDivElement | null>;
 // The readings as steps: each held until the next.
 export const METER_STEPS = uPlot.paths.stepped!({ align: 1 });
 function MeterTrend({ line, hist }: { line: (legend: Legend, win: number) => ReactNode; hist: (legend: Legend) => ReactNode }) {
   const [kind, setKind] = useState<TrendKind>('line');
-  const [win, setWin] = useState(60);
+  const win = useDev((s) => s.trendWin), setWin = (trendWin: number) => useDev.getState().set({ trendWin });
   const legend = useRef<HTMLDivElement>(null);
   return <TrendPanel {...{ kind, setKind, win, setWin, legend }}>{kind === 'line' ? line(legend, win) : hist(legend)}</TrendPanel>;
 }

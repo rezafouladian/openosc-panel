@@ -4,8 +4,8 @@ import { BODE_COUNTS, BODE_PPD, BODE_STARTS, bodeRangeError, PERSISTENCES, SERVO
 import { TEST_FUNCS } from './dmmtest';
 import { FFT_WINDOWS } from './fft';
 import { DB_IDS } from './format';
-import { IMP_R } from './bodeMath';
 import { INTERPS, MATH_PTS } from './frame';
+import { isObj, ohms, oneOf, parseFields, type Fields, type Obj } from './viewPrefs';
 import { CURSOR_MODES, DMM_FONTS, FFT_SCALES, MEAS_MAX, MEAS_PICKS, SCOPE_FOLDS, TREND_WINDOWS, useDev, type State } from './store';
 
 const KEY = 'openosc-panel.prefs';
@@ -21,8 +21,6 @@ const pick = (s: State): Prefs => {
 };
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const oneOf = <T,>(list: readonly T[]) => (v: unknown) => (list.includes(v as T) ? (v as T) : undefined);
-type Obj = Record<string, unknown>;
 
 function trendY(v: unknown): Prefs['trendY'] | undefined {
   const y = v as Obj | null;
@@ -40,10 +38,10 @@ function bode(v: unknown): Bode | undefined {
 
 // Each instrument's workspace, kept only if this build lists that id for that instrument.
 function workspace(v: unknown): Prefs['workspace'] | undefined {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  if (!isObj(v)) return undefined;
   const out: Prefs['workspace'] = {};
   for (const m of Object.keys(WORKSPACES) as Mode[]) {
-    const id = WORKSPACES[m].find((w) => w.id === (v as Obj)[m])?.id;
+    const id = WORKSPACES[m].find((w) => w.id === v[m])?.id;
     if (id) out[m] = id;
   }
   return out;
@@ -52,10 +50,10 @@ function workspace(v: unknown): Prefs['workspace'] | undefined {
 // The Test workspace's reference and tolerance per function, each kept only if whole (the batch is not saved).
 const typed = (x: unknown): x is string => typeof x === 'string' && x.length <= 40;
 function testRefs(v: unknown): Prefs['testRefs'] | undefined {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  if (!isObj(v)) return undefined;
   const out: Prefs['testRefs'] = {};
   for (const f of TEST_FUNCS) {
-    const e = (v as Obj)[f] as Obj | undefined;
+    const e = v[f] as Obj | undefined;
     if (e && typed(e.ref) && typed(e.tol) && (e.mode === 'percent' || e.mode === 'absolute')) out[f] = { ref: e.ref, tol: e.tol, mode: e.mode };
   }
   return out;
@@ -66,9 +64,7 @@ function servo(v: unknown): Prefs['servo'] | undefined {
   return typeof o.angle === 'boolean' && typeof o.span === 'string' && o.span in SERVO_SPANS ? { angle: o.angle, span: o.span as ServoSpan } : undefined;
 }
 
-const ohms = (v: unknown) => (num(v) && v >= IMP_R.min && v <= IMP_R.max ? v : undefined);
-
-const FIELDS: { [K in keyof Prefs]: (v: unknown) => Prefs[K] | undefined } = {
+const FIELDS: Fields<Prefs> = {
   bodeR: ohms,
   mathR: ohms,
   mathIn: oneOf([0, 1] as const),
@@ -96,14 +92,7 @@ const FIELDS: { [K in keyof Prefs]: (v: unknown) => Prefs[K] | undefined } = {
 export function parsePrefs(raw: string | null): Partial<Prefs> {
   let p: unknown;
   try { p = JSON.parse(raw ?? '{}'); } catch { return {}; }
-  if (!p || typeof p !== 'object' || Array.isArray(p)) return {};
-  const saved = p as Obj;
-  const out: Obj = {};
-  for (const [k, clean] of Object.entries(FIELDS)) {
-    const v = k in saved ? clean(saved[k]) : undefined;
-    if (v !== undefined) out[k] = v;
-  }
-  return out as Partial<Prefs>;
+  return parseFields(p, FIELDS);
 }
 
 // Storage can be blocked: then the settings last until the page is reloaded.

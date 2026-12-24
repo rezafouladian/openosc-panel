@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { angleWidth, servoDuty, servoWidth, widthAngle, genHalvesScope, bodeEta, bodePlan, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, bodeMaxHz, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, interleaveBlockers, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocol, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
-import { dbLevel, dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
+import { nearest, dbLevel, dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
 import { addMeas, approxFreq, hasMarks, measure, measureWithMarks, phaseDelay, type MeasKey, type MeasStat } from '../src/meas.ts';
 import { dropMark, measMarkOf } from '../src/scopeAnalysis.ts';
 import { drawMeasMarks } from '../src/views/measMarks.ts';
@@ -27,6 +27,10 @@ import { curveTracePlan, genDiff, parseGen } from '../src/io/gen.ts';
 import { arbBlock, codesOf, fromTrace, parseArbCsv, PRESETS, presetTable, rateError } from '../src/arb.ts';
 import { initialTheme, mathBlocker, MEAS_MAX, MEAS_PICKS, resolveTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
 import { loadPrefs, parsePrefs } from '../src/prefs.ts';
+import { create } from 'zustand';
+import type { Persist } from '../src/device.ts';
+import { analysisDefaults } from '../src/scopeAnalysis.ts';
+import { ANALYSIS_VIEW, keepView, PLOT_VIEW } from '../src/viewPrefs.ts';
 import { setSound, setTestRef } from '../src/dmmtest.ts';
 import { decimate, flushPlan, Recording, REC_MAX } from '../src/recording.ts';
 import { junctionWindow, tcCelsius, tcEmf, tcOf } from '../src/thermocouple.ts';
@@ -1831,6 +1835,31 @@ for (const [args, want] of [
     assert.equal(parsePrefs(JSON.stringify({ bode })).bode, undefined, `bode ${JSON.stringify(bode)}`);
   }
 }
+
+// --- the other panels' view settings (viewPrefs.ts): kept as they change, read back checked, MATH's operation off.
+{
+  const disk: Record<string, string> = {}, KEY = 'view', fields = { ...ANALYSIS_VIEW, ...PLOT_VIEW };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => disk[k] ?? null, setItem: (k: string, v: string) => { disk[k] = v; } } });
+  const page = () => {
+    const store = create(() => ({ ...analysisDefaults(), interp: 'sinc' as (typeof INTERPS)[number], persist: 0 as Persist, frameSeq: 0 }));
+    return { store, view: keepView(store, KEY, fields) };
+  };
+  const one = page();
+  one.store.setState({ frameSeq: 5 });
+  assert.deepEqual(disk, {}, 'nothing written before a setting changes');
+  one.store.setState({ cursors: 'TV', measPicks: ['1:vpp', '4:mean'], math: { ...CH_MATH_OFF, op: 'AVG', a: 2, pts: 64, ac: true, scale: 5 }, mathR: 47, fftWin: 'BLACK', interp: 'linear', persist: 1000 });
+  assert.equal(one.view().math.op, 'AVG', 'a connection keeps MATH as it is');
+  const { store } = page(), s = store.getState();
+  assert.deepEqual([s.cursors, s.measPicks, s.mathR, s.fftWin, s.interp, s.persist, s.frameSeq], ['TV', ['1:vpp', '4:mean'], 47, 'BLACK', 'linear', 1000, 0], 'a reload keeps the view, not the rest');
+  assert.deepEqual(s.math, { ...CH_MATH_OFF, a: 2, pts: 64, ac: true }, 'MATH keeps its setup, off');
+  disk[KEY] = JSON.stringify({ cursors: 'X', measPicks: ['0:vpp', '5:vpp', '0:nope', 7, '0:vpp'], math: { a: 9, pts: 3, ac: 1 }, mathR: 0, fftSrc: 4, persist: 2000, frameSeq: 9 });
+  const bad = page().store.getState();
+  assert.deepEqual([bad.cursors, bad.measPicks, bad.mathR, bad.fftSrc, bad.persist, bad.frameSeq], ['OFF', ['0:vpp'], analysisDefaults().mathR, 0, 0, 0], 'values this build does not offer are dropped');
+  assert.deepEqual(bad.math, CH_MATH_OFF);
+  for (const raw of ['not json', 'null', '[]', '7']) { disk[KEY] = raw; assert.equal(page().store.getState().cursors, 'OFF', raw); }
+}
+// A typed volts/div or time/div on an instrument that has only its steps: the nearest by ratio.
+assert.deepEqual([0.3, 0.33, 0.7, 1, 4, 1e-9, 99].map((v) => nearest([0.1, 0.2, 0.5, 1, 2, 5], v)), [0.2, 0.5, 0.5, 1, 5, 0.1, 5]);
 
 // --- themes: a saved choice is trusted only if it names a theme. A token a theme forgets silently
 // shows the default dark colour there, and a literal colour in a component ignores every theme ---

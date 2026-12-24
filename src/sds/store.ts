@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import { analysisDefaults, dropMark, type AnalysisState } from '../scopeAnalysis';
 import type { Persist } from '../device';
 import type { Interp } from '../frame';
+import { ANALYSIS_VIEW, keepView, PLOT_VIEW } from '../viewPrefs';
 import type { SdsScope } from './model';
 
 type SdsLinkState = 'disconnected' | 'connecting' | 'connected';
@@ -57,6 +58,8 @@ export const useSds = create<SdsState>((set) => ({
   set: (p) => set(p),
 }));
 
+// The view settings kept across reloads and connections (viewPrefs.ts).
+export const sdsView = keepView(useSds, 'openosc-panel-sds-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW });
 useSds.subscribe(dropMark);
 
 export const patchSdsChannel = (k: number, p: Partial<SdsScope['ch'][number]>) => {

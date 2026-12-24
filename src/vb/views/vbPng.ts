@@ -14,7 +14,7 @@ import { vbFftCanvas, vbFftModel, vbFftNotes } from './VbFft';
 import { chText } from './vbText';
 import { vbMathLabel } from './VbMath';
 import { xyTag } from './VbXy';
-import { cursorCells, fmtSps, tdivText, trigText } from './vbText';
+import { vbCursorCells, fmtSps, tdivText, trigText } from './vbText';
 
 // The canvases the views mark (data-vb-png), in this order.
 const MARKS = ['plot', 'lanes'] as const;
@@ -45,7 +45,7 @@ function pngLines(add: PngText, s: VbState, withFft: boolean) {
   if (s.scopeBack) add([t('history −{back} / {n}: an earlier capture, readouts from it', { back: s.scopeBack, n: history.length })], ' ', c.accent);
   const p = s.xy || s.zoom ? null : persistLine(s.persist, persist.records);
   if (p) add([p], ' ', c.muted);
-  const cells = s.xy ? [] : cursorCells(s.cursors, s.cur, s.scope, s.zoom);
+  const cells = s.xy ? [] : vbCursorCells(s.cursors, s.cur, s.scope, s.zoom);
   if (cells.length) add(['CUR', ...cells.map((x) => `${x.l} ${x.v}`)], '   ', c.accent);
   if (withFft) {
     const m = vbFftModel(), fft = fftPngParts(m, vbFftNotes(m));

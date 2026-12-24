@@ -6,14 +6,15 @@ import { clsx } from 'clsx';
 import { FileSpreadsheet } from 'lucide-react';
 import { useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { fmtTime, fmtVolt, parseSI } from '../../format';
+import { fmtTime, fmtVolt } from '../../format';
 import { t } from '../../i18n';
 import { useDev } from '../../store';
 import { CH_COLOR, Columns, M, MenuItem, Panel, Row, Seg, Select, SIDE, SiField, Slider, SPLIT, Stepper, Toggle, useChangedDraw } from '../../ui';
 import { ItemText } from '../../views/exports';
 import { CURSOR_CLASS, hasT, useCursorPointer } from '../../views/cursors';
 import { CursorPick } from '../../views/Pickers';
-import { ScopeExportMenu, FftToggle, RunButtons, StateBadge, SweepPick, useFolds, useRunKeys, ZoomToggle } from '../../views/ScopeRun';
+import { FIELD, LevelField, StepField, typed } from '../../views/ScopeFields';
+import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, StateBadge, STEP_KEYS_HELP, SweepPick, useFolds, useRunKeys, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
 import { Fold } from '../../views/ScopeCapture';
 import { autoset, exportCsv, force, resetStats, scopeData, setRun } from '../io';
 import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
@@ -35,18 +36,18 @@ import { TekZoomBar } from './TekZoomBar';
 import { chLabel, cursorCells, edgeMark, fmtPoints, runState, timeText, trigText } from './tekText';
 import { levelRange, POS_RANGE, tekDragPatch, tekHandles, tekWheel, type TekHandleId } from './tekHandles';
 
-const field = 'w-28 rounded-md border border-border bg-canvas px-2 py-1 text-right font-mono text-xs text-fg outline-none focus:border-accent';
 const setScope = (p: Partial<TekScope>) => useTek.getState().patch('scope', p);
-// A typed value in `unit`, applied when it reads as a number.
-const typed = (unit: string, apply: (v: number) => void) => (text: string) => {
-  const v = parseSI(text, unit);
-  if (v !== null) apply(v);
+// A step of what is under the pointer or of an arrow key (tekWheel): `over` a channel's V/div, else the time/div.
+const step = (over: string | null, dir: 1 | -1) => {
+  const p = tekWheel(useTek.getState().scope, over, dir, scopeData.record);
+  if (p) setScope(p);
 };
+const stepKeys: StepKeys = { channels: () => useTek.getState().scope.ch, tdiv: (dir) => step(null, dir), vdiv: (i, dir) => step(`ch${i}`, dir) };
 
 export function TekScopeView() {
   const canvas = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null);
   useWheel(box);
-  useRunKeys(runStop, single);
+  const note = useRunKeys(runStop, single, stepKeys);
   useChangedDraw(() => {
     const s = useTek.getState(), c = canvas.current;
     return c && { key: [s.frameSeq, s.mathSeq, s.measMark, s.math, s.scope, s.cursors, s.cur, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => drawChannels(c, s.scope, scopeData.traces, scopeData.math, viewOf(s.scope), s, { mark: measMarkOf(scopeData, s.measMark) }) };
@@ -60,6 +61,7 @@ export function TekScopeView() {
         <div ref={box} className="relative overflow-hidden rounded-lg border border-border bg-plot"
           title={t('Wheel: time/div (zoomed: the zoom\'s); over a channel\'s marker, its V/div. Drag a marker: position, trigger level, trigger point')}>
           <PlotHeader />
+          <KeyNote text={note} />
           <canvas ref={canvas} {...pointer} className={clsx('block h-[clamp(320px,58vh,680px)] w-full', CURSOR_CLASS[cursors])} />
           <Handles />
           <ChannelLabels />
@@ -85,19 +87,18 @@ function Toolbar() {
   const { run, state, mode } = useTek(useShallow((s) => ({ run: s.scope.run, state: s.trigState, mode: s.scope.trig.mode })));
   const shown = runState(state, run), running = run !== 'STOP';
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <ScopeToolbar keys={t(STEP_KEYS_HELP)} run={<>
       <RunButtons running={running} single={run === 'SINGLE'} runStop={runStop} onSingle={single} force={() => void force()} canForce={running && shown !== 'TRIG'}
         auto={autoset} autoTitle={t('The scope\'s Autoset: it changes the vertical, timebase and trigger settings')} />
       {shown && <StateBadge state={shown} />}
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-        <TekMathPick />
-        <TekZoomToggle />
-        <CursorPick value={useTek((s) => s.cursors)} onChange={(cursors) => useTek.getState().set({ cursors })} />
-        <FftToggle on={useTek((s) => s.fft)} onChange={(fft) => useTek.getState().set({ fft })} />
-        <SweepPick value={mode} onChange={(m) => patchTekTrig({ mode: m })} />
-        <TekExport />
-      </div>
-    </div>
+    </>}>
+      <TekMathPick />
+      <TekZoomToggle />
+      <CursorPick value={useTek((s) => s.cursors)} onChange={(cursors) => useTek.getState().set({ cursors })} />
+      <FftToggle on={useTek((s) => s.fft)} onChange={(fft) => useTek.getState().set({ fft })} />
+      <SweepPick value={mode} onChange={(m) => patchTekTrig({ mode: m })} />
+      <TekExport />
+    </ScopeToolbar>
   );
 }
 
@@ -113,9 +114,7 @@ function TekExport() {
 // notch a step as on the other scopes; on the box, to catch the markers' grab areas over the canvas too.
 function useWheel(ref: React.RefObject<HTMLDivElement | null>) {
   useWheelSteps(ref, (dir, e) => {
-    const over = (e.target as Element).closest<HTMLElement>('[data-handle]')?.dataset.handle ?? null;
-    const p = tekWheel(useTek.getState().scope, over, dir, scopeData.record);
-    if (p) setScope(p);
+    step((e.target as Element).closest<HTMLElement>('[data-handle]')?.dataset.handle ?? null, dir);
   });
 }
 
@@ -220,7 +219,7 @@ function Measurements() {
 type FoldProps = { open: boolean; onToggle: () => void };
 
 function Sidebar() {
-  const ch = useTek((s) => s.scope.ch), lines = useTek((s) => s.info?.lines ?? 0), fold = useFolds(['ch0', 'math', 'hor', 'trig']);
+  const ch = useTek((s) => s.scope.ch), lines = useTek((s) => s.info?.lines ?? 0), fold = useFolds('openosc-panel-tek-folds', ['ch0', 'math', 'hor', 'trig']);
   return (
     <aside className={`space-y-3 ${SIDE}`}>
       {ch.map((_, i) => <ChannelFold key={i} i={i} {...fold(`ch${i}`)} />)}
@@ -238,16 +237,14 @@ const COUPLINGS: { id: TekCoupling; label: string }[] = [{ id: 'DC', label: 'DC'
 function ChannelFold({ i, open, onToggle }: { i: number } & FoldProps) {
   const c: TekChannel = useTek((s) => s.scope.ch[i]);
   const color = CH_COLOR[i], probe = +(1 / c.probeGain).toPrecision(3);
-  const steps = vdivs(c.probeGain);
-  const at = steps.findIndex((v) => v >= c.scale * (1 - 1e-6));
   const bws = bandwidths(useTek((s) => s.info?.bandwidth ?? 1e9)), full = bws[bws.length - 1];
   return (
     <Fold title={`CH${i + 1}`} color={color} summary={c.on ? `${fmtVolt(c.scale)}/div ${c.coupling} ×${probe}` : t('off')} {...{ open, onToggle }}
       lead={<input type="checkbox" aria-label={t('CH{n} on', { n: i + 1 })} checked={c.on} onChange={(e) => patchTekChannel(i, { on: e.target.checked })} style={{ accentColor: color }} />}>
       <div className="space-y-3">
-        <Stepper label={t('Scale')} value={at < 0 ? steps.length - 1 : at} count={steps.length} display={`${fmtVolt(c.scale)}/div`} color={color} onChange={(k) => patchTekChannel(i, { scale: steps[k] })} />
+        <StepField label={t('Volts/div')} value={c.scale} steps={vdivs(c.probeGain)} unit="V" color={color} onChange={(scale) => patchTekChannel(i, { scale })} />
         <Slider label={t('Position')} value={c.pos} min={POS_RANGE.min} max={POS_RANGE.max} step={0.02} show={`${c.pos.toFixed(2)} div`} color={color} onChange={(pos) => patchTekChannel(i, { pos })} />
-        <Row label={t('Offset')}><SiField className={field} label={t('CH{n} offset', { n: i + 1 })} value={c.offset} fmt={fmtVolt} onCommit={typed('V', (offset) => patchTekChannel(i, { offset }))} /></Row>
+        <Row label={t('Offset')}><SiField className={FIELD} label={t('CH{n} offset', { n: i + 1 })} value={c.offset} fmt={fmtVolt} onCommit={typed('V', (offset) => patchTekChannel(i, { offset }))} /></Row>
         <Row label={t('Coupling')}><Seg size="xs" value={c.coupling === 'AC' ? 'AC' : 'DC'} options={COUPLINGS} onChange={(coupling) => patchTekChannel(i, { coupling })} /></Row>
         <Row label={t('Termination')}><Seg size="xs" value={c.term < 1000 ? 50 : 1e6} options={[{ id: 1e6, label: '1 MΩ' }, { id: 50, label: '50 Ω' }]} onChange={(term) => patchTekChannel(i, { term })} /></Row>
         <Row label={t('Bandwidth')}>
@@ -282,19 +279,18 @@ function DigitalFold({ open, onToggle }: FoldProps) {
 
 function HorizontalFold({ open, onToggle }: FoldProps) {
   const s = useTek((x) => x.scope);
-  const at = TDIVS.findIndex((v) => v >= s.tdiv * (1 - 1e-6));
   const where = s.delayOn ? t('delay {t}', { t: fmtTime(s.delay) }) : `${s.pos.toFixed(0)} %`;
   const summary = [`${fmtTime(s.tdiv)}/div`, t('{n} pts', { n: fmtPoints(s.recLen) }), where, s.zoom.on && t('zoom {t}/div', { t: fmtTime(s.zoom.scale) })].filter(Boolean).join(' · ');
   return (
     <Fold title={t('Horizontal')} summary={summary} {...{ open, onToggle }}>
       <div className="space-y-3">
-        <Stepper label={t('Time/div')} value={at < 0 ? TDIVS.length - 1 : at} count={TDIVS.length} display={fmtTime(s.tdiv)} onChange={(k) => setScope({ tdiv: TDIVS[k] })} />
+        <StepField label={t('Time/div')} value={s.tdiv} steps={TDIVS} unit="s" onChange={(tdiv) => setScope({ tdiv })} />
         <Row label={t('Record length')}>
           <Select label={t('Record length')} value={s.recLen} options={RECORD_LENGTHS.map((n) => ({ id: n, label: fmtPoints(n) }))} onChange={(recLen) => setScope({ recLen })} />
         </Row>
         <Toggle label={t('Delay mode')} on={s.delayOn} onChange={(delayOn) => setScope({ delayOn })} />
         {s.delayOn ? (
-          <Row label={t('Centre after trigger')}><SiField className={field} label={t('Delay time')} value={s.delay} fmt={fmtTime} onCommit={typed('s', (delay) => setScope({ delay }))} /></Row>
+          <Row label={t('Centre after trigger')}><SiField className={FIELD} label={t('Delay time')} value={s.delay} fmt={fmtTime} onCommit={typed('s', (delay) => setScope({ delay }))} /></Row>
         ) : (
           <Slider label={t('Trigger position')} value={s.pos} min={0} max={100} step={1} show={`${s.pos.toFixed(0)} %`} reset={50} onChange={(pos) => setScope({ pos })} />
         )}
@@ -370,13 +366,6 @@ function LineLevel({ scope }: { scope: TekScope }) {
 }
 
 // The level typed, or slid across its source's screen (25 steps a division, as a drag of its marker).
-function LevelControls({ scope }: { scope: TekScope }) {
-  const tr = scope.trig, { min, max, step } = levelRange(scope), color = CH_COLOR[tr.src];
-  return (
-    <div className="space-y-1">
-      <Row label={t('Level')}><SiField className={field} label={t('Trigger level')} value={tr.level} fmt={fmtVolt} onCommit={typed('V', (level) => patchTekTrig({ level }))} /></Row>
-      <input type="range" aria-label={t('Trigger level')} min={min} max={max} step={step} value={Math.min(max, Math.max(min, tr.level))}
-        onChange={(e) => patchTekTrig({ level: +e.target.value })} className="w-full" style={{ accentColor: color }} />
-    </div>
-  );
-}
+const LevelControls = ({ scope }: { scope: TekScope }) => (
+  <LevelField {...levelRange(scope)} value={scope.trig.level} color={CH_COLOR[scope.trig.src]} onChange={(level) => patchTekTrig({ level })} />
+);

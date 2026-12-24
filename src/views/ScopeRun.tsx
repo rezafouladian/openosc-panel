@@ -1,11 +1,32 @@
-// The VirtualBench's and Tektronix's scope toolbars share these: Run / Stop, Single, Force and Auto, the run state's
-// badge, their keys (Space, S), Zoom, FFT, Auto / Normal sweep, the Export menu, the side's folds (which are open), and the
+// The VirtualBench's, Tektronix's and SDS's scope toolbars share these: the row itself, Run / Stop, Single, Force and
+// Auto, the run state's badge, their keys (Space, S, the arrows, 1–4), Zoom, FFT, Auto / Normal sweep, the Export menu, the side's folds (which are open), and the
 // status bar's frames/s.
 import { clsx } from 'clsx';
-import { ChevronDown, Download, Play, Sparkles, Square, StepForward, Waves, Zap, ZoomIn } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
-import { t } from '../i18n';
-import { Btn, Menu, Seg, typingIn } from '../ui';
+import { ChevronDown, Download, Keyboard, Play, Sparkles, Square, StepForward, Waves, Zap, ZoomIn } from 'lucide-react';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { N_, t } from '../i18n';
+import { Btn, Menu, Seg, typingIn, useToast } from '../ui';
+import { remember, remembered } from '../viewPrefs';
+
+// The toolbar: `run` on the left, the view's tools on the right. Where it is narrow (a phone, a small tablet) its
+// buttons keep only their icons (ToolLabel). keys: what the keyboard does, on an icon's title.
+export function ScopeToolbar({ run, keys, children }: { run: ReactNode; keys: string; children: ReactNode }) {
+  return (
+    <div className="@container/tools">
+      <div className="flex flex-wrap items-center gap-2 @max-[52rem]/tools:gap-1">
+        {run}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2 @max-[52rem]/tools:gap-1">
+          {children}
+          <span role="img" aria-label={keys} title={keys} className="text-muted @max-[52rem]/tools:hidden pointer-coarse:hidden"><Keyboard size={15} /></span>
+        </div>
+      </div>
+    </div>
+  );
+}
+// A toolbar button's text: only read out where the toolbar is narrow.
+const ToolLabel = ({ children }: { children: ReactNode }) => <span className="@max-[52rem]/tools:sr-only">{children}</span>;
+const MenuArrow = () => <ChevronDown size={12} className="@max-[52rem]/tools:hidden" />;
+export const menuTrigger = (icon: ReactNode, label: string) => <>{icon} <ToolLabel>{label}</ToolLabel> <MenuArrow /></>;
 
 export function RunButtons({ running, single, runStop, onSingle, force, canForce, auto, autoTitle }: {
   running: boolean; single: boolean; runStop: () => void; onSingle: () => void; force: () => void; canForce: boolean; auto: () => Promise<unknown>; autoTitle: string;
@@ -14,12 +35,12 @@ export function RunButtons({ running, single, runStop, onSingle, force, canForce
   const onAuto = async () => { setBusy(true); await auto(); setBusy(false); };
   return (
     <>
-      <Btn tone={running ? 'success' : 'danger'} active className="w-24" title={t('Run / Stop (Space)')} onClick={runStop}>
-        {running ? <Play size={12} /> : <Square size={12} />} {running ? t('Running') : t('Stopped')}
+      <Btn tone={running ? 'success' : 'danger'} active className="w-24 @max-[52rem]/tools:w-auto" title={t('Run / Stop (Space)')} onClick={runStop}>
+        {running ? <Play size={12} /> : <Square size={12} />} <ToolLabel>{running ? t('Running') : t('Stopped')}</ToolLabel>
       </Btn>
-      <Btn onClick={onSingle} active={single} title={t('Single (S)')}><StepForward size={13} /> {t('Single')}</Btn>
-      <Btn onClick={force} disabled={!canForce} title={t('Force a trigger')}><Zap size={13} /> {t('Force')}</Btn>
-      <Btn onClick={() => void onAuto()} disabled={busy} title={autoTitle}><Sparkles size={13} /> {t('Autoset')}</Btn>
+      <Btn onClick={onSingle} active={single} title={t('Single (S)')}><StepForward size={13} /> <ToolLabel>{t('Single')}</ToolLabel></Btn>
+      <Btn onClick={force} disabled={!canForce} title={t('Force a trigger')}><Zap size={13} /> <ToolLabel>{t('Force')}</ToolLabel></Btn>
+      <Btn onClick={() => void onAuto()} disabled={busy} title={autoTitle}><Sparkles size={13} /> <ToolLabel>{t('Autoset')}</ToolLabel></Btn>
     </>
   );
 }
@@ -34,23 +55,53 @@ export function StateBadge({ state }: { state: RunState }) {
   return <span className={clsx('rounded border px-2 py-0.5 font-mono text-xs font-semibold', STATE_CLASS[state])} title={t(STATE_TITLE[state])}>{state}</span>;
 }
 
-// Space: Run / Stop, S: Single; `other` gets the keys left (not while typing, nor with a modifier).
-export function useRunKeys(runStop: () => void, single: () => void, other?: (e: KeyboardEvent) => void) {
+// What the arrow keys step: ← / → the time/div, ↑ / ↓ a channel's volts/div (dir 1: larger), as the sidebar's ‹ ›.
+export type StepKeys = { channels: () => readonly { on: boolean }[]; tdiv: (dir: 1 | -1) => void; vdiv: (ch: number, dir: 1 | -1) => void };
+const TIME_KEYS: Record<string, 1 | -1> = { ArrowLeft: -1, ArrowRight: 1 }, VOLT_KEYS: Record<string, 1 | -1> = { ArrowDown: -1, ArrowUp: 1 };
+
+// Space: Run / Stop, S: Single, the arrows and 1–4 (the channel for ↑ / ↓); `other` gets the keys left. Not while typing,
+// with a modifier, or with a dialog open. Returns the note a key leaves on the plot (KeyNote).
+export function useRunKeys(runStop: () => void, single: () => void, steps: StepKeys, other?: (e: KeyboardEvent) => void) {
+  const { toast, say } = useToast(), sel = useRef(0);
+  const step = (e: KeyboardEvent) => {
+    const time = TIME_KEYS[e.key], volt = VOLT_KEYS[e.key], ch = steps.channels(), n = Number(e.key);
+    if (e.shiftKey || ((time || volt) && (e.target as Element).matches('input[type="range"]'))) return false; // a slider's own arrows
+    if (time) steps.tdiv(time);
+    else if (volt && !ch[sel.current]?.on) say(t('CH{n} is off', { n: sel.current + 1 }));
+    else if (volt) steps.vdiv(sel.current, volt);
+    else if (/^[1-9]$/.test(e.key) && n <= ch.length) { sel.current = n - 1; say(t('CH{n}: ↑/↓ step its Volts/div', { n })); }
+    else return false;
+    e.preventDefault(); // no page scroll
+    return true;
+  };
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if (e.defaultPrevented || typingIn(e) || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open], [role="dialog"]')) return;
+    if (e.key === ' ') { e.preventDefault(); runStop(); } else if (e.key === 's' || e.key === 'S') single();
+    else if (!step(e)) other?.(e);
+  });
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || typingIn(e) || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === ' ') { e.preventDefault(); runStop(); } else if (e.key === 's' || e.key === 'S') single();
-      else other?.(e);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [runStop, single, other]);
+    const listen = (e: KeyboardEvent) => onKey(e);
+    window.addEventListener('keydown', listen);
+    return () => window.removeEventListener('keydown', listen);
+  }, []);
+  return toast;
 }
 
-// The side's folds: which are open (`initial` at first), and each one's open / onToggle.
-export function useFolds(initial: string[]) {
-  const [open, setOpen] = useState(initial);
-  return (id: string) => ({ open: open.includes(id), onToggle: () => setOpen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id])) });
+export const KeyNote = ({ text }: { text: string | null }) => text && (
+  <span role="status" className="pointer-events-none absolute top-7 left-1/2 z-10 w-max max-w-9/10 -translate-x-1/2 rounded border border-border bg-panel px-2 py-0.5 text-center text-xs text-muted">{text}</span>
+);
+export const STEP_KEYS_HELP = N_('Keys: Space Run/Stop · S Single · ←/→ Time/div · ↑/↓ Volts/div · 1–4 pick the channel for ↑/↓');
+export const VIEW_KEYS_HELP = N_('Keys: Space Run/Stop · S Single · ←/→ Time/div · ↑/↓ Volts/div · 1–4 pick the channel for ↑/↓ · Esc end the zoom · stopped: , / . an older / newer frame, Home/End the oldest / held one');
+
+// The side's folds: which are open (`initial` at first, then as left: kept under `key`), and each one's open / onToggle.
+export function useFolds(key: string, initial: string[]) {
+  const [open, setOpen] = useState(() => remembered<{ open: string[] }>(key, (s) => ({ open: Array.isArray(s.open) ? s.open : initial })).open);
+  const toggle = (id: string) => {
+    const now = open.includes(id) ? open.filter((x) => x !== id) : [...open, id];
+    setOpen(now);
+    remember(key, { open: now });
+  };
+  return (id: string) => ({ open: open.includes(id), onToggle: () => toggle(id) });
 }
 
 // Auto sweep draws without a trigger too, Normal on a trigger only.
@@ -60,12 +111,12 @@ export function SweepPick({ value, onChange }: { value: 'AUTO' | 'NORM'; onChang
 }
 
 export function ScopeExportMenu({ id, children }: { id: string; children: ReactNode }) {
-  return <Menu id={id} title={t('Export')} className="w-64 text-xs" trigger={<><Download size={13} /> {t('Export')} <ChevronDown size={12} /></>}>{children}</Menu>;
+  return <Menu id={id} title={t('Export')} className="w-64 text-xs" trigger={menuTrigger(<Download size={13} />, t('Export'))}>{children}</Menu>;
 }
 
 // The zoom on or off, one button (the VirtualBench's deep memory, the Tektronix's own zoom).
 export function ZoomToggle({ on, onChange, title, disabled }: { on: boolean; onChange: (on: boolean) => void; title: string; disabled?: boolean }) {
-  return <Btn active={on} disabled={disabled} onClick={() => onChange(!on)} title={title}><ZoomIn size={13} /> {t('Zoom')}</Btn>;
+  return <Btn active={on} disabled={disabled} onClick={() => onChange(!on)} title={title}><ZoomIn size={13} /> <ToolLabel>{t('Zoom')}</ToolLabel></Btn>;
 }
 
 // Frames a second over the last second, from a count of frames (`count`: stable, read once a second): 0 once they

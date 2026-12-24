@@ -11,7 +11,8 @@ import { METER_LOG, type MeterLogState } from '../meterLog';
 import type { BodeRan, CursorMode, FftScale, SaveState, XyStyle } from '../store';
 import { dropMark } from '../scopeAnalysis';
 import { BUS_SLOTS, type VbBus, type VbBuses } from './bus';
-import type { DevWindow } from './devFft';
+import { ANALYSIS_VIEW, keepView, oneOf, PLOT_VIEW } from '../viewPrefs';
+import { DEV_WINDOWS, type DevWindow } from './devFft';
 import { DIG_LINES, PATTERN_ANY, PS_LIMITS, type VbCmp, type VbDmmFunc, type VbPolarity, type VbVia, type VbModel, type VbShape, type VbSweep, type VbTrigSlope, type VbTrigType, type VbView } from './model';
 
 export type VbTab = 'dmm' | 'scope' | 'gen' | 'ps';
@@ -161,6 +162,8 @@ export const useVb = create<VbState>((set) => ({
   set: (p) => set(p),
 }));
 
+// The view settings kept across reloads and connections (viewPrefs.ts).
+export const vbView = keepView(useVb, 'openosc-panel-vb-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW, fftDevWin: oneOf(DEV_WINDOWS) });
 useVb.subscribe(dropMark);
 useVb.subscribe((s) => { if (s.dbRef !== null && s.dmm.func !== 'ACV') s.set({ dbRef: null }); });
 

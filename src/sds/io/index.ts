@@ -12,7 +12,7 @@ import { sleep } from '../../link';
 import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { analyze, mathStale, updateMath } from '../../scopeAnalysis';
 import { blockOf, CLIP_CODE, codeOf, DIVS_X, settingCommands, sdsCut, STATUS_QUERY, statusOf, textOf, timeOf, viewWindow, voltOf, type SdsScope } from '../model';
-import { SDS_INITIAL, useSds, type SdsInfo, type SdsState } from '../store';
+import { SDS_INITIAL, sdsView, useSds, type SdsInfo, type SdsState } from '../store';
 
 const get = useSds.getState;
 const set = (p: Partial<SdsState>) => get().set(p);
@@ -245,7 +245,7 @@ export async function connect(to: SdsTarget) {
   sdsData.math = null;
   rearm = false;
   wfsu = '';
-  set({ ...SDS_INITIAL, link: 'connecting' });
+  set({ ...SDS_INITIAL, ...sdsView(), link: 'connecting' });
   let c: ScpiConn | null = null;
   try {
     c = await openLink(to);
