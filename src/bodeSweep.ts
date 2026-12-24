@@ -47,7 +47,7 @@ type Run = { during: (points: (start: (f: number) => Promise<BodeRecorder>) => P
 type SweepState = BodeKept & { bode: ChanBode };
 export function chanSweeper<S extends SweepState & { link: string }>(o: {
   store: { getState: () => S; setState: (p: Partial<SweepState>) => void; subscribe: (f: (s: S, prev: S) => void) => unknown };
-  storage: string; fail: (why: string) => void; sineMax: number;
+  storage: string; fail: (why: string) => void; sineMax: () => number;
 }) {
   const { store, fail } = o;
   const get = () => store.getState().bode, connected = () => store.getState().link === 'connected';
@@ -79,7 +79,7 @@ export function chanSweeper<S extends SweepState & { link: string }>(o: {
     const b = get();
     if (b.running) return;
     if (b.inp === b.out) return fail('Bode: the input and output must be different channels');
-    const plan = bodeSweepPlan(b, o.sineMax);
+    const plan = bodeSweepPlan(b, o.sineMax());
     patch({ running: true, stopping: false, progress: 0, at: null, points: [], ran: { start: plan[0], stop: plan[plan.length - 1], n: plan.length, ppd: b.custom ? null : b.ppd, chans: [b.inp, b.out] } });
     let skipped = 0;
     const points = async (start: (f: number) => Promise<BodeRecorder>) => {

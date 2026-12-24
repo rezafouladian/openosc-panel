@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const METHODS = [
   'LCI_GetDeviceInfo',
   'LCI_DMM_Initialize', 'LCI_DMM_ConfigureMeasurement', 'LCI_DMM_ConfigureDCVoltage', 'LCI_DMM_ConfigureDCCurrent', 'LCI_DMM_ConfigureACCurrent',
-  'LCI_DMM_QueryMeasurement', 'LCI_DMM_QueryDCVoltage', 'LCI_DMM_Read', 'LCI_DMM_Close',
+  'LCI_DMM_QueryMeasurement', 'LCI_DMM_QueryDCVoltage', 'LCI_DMM_QueryDCCurrent', 'LCI_DMM_QueryACCurrent', 'LCI_DMM_Read', 'LCI_DMM_Close',
   'LCI_MSO_Initialize', 'LCI_MSO_ConfigureAnalogChannel', 'LCI_MSO_QueryAnalogChannel', 'LCI_MSO_ConfigureAnalogChannelCharacteristics',
   'LCI_MSO_QueryAnalogChannelCharacteristics', 'LCI_MSO_ConfigureTiming', 'LCI_MSO_QueryTiming', 'LCI_MSO_ConfigureImmediateTrigger',
   'LCI_MSO_ConfigureAnalogEdgeTrigger', 'LCI_MSO_QueryAnalogEdgeTrigger', 'LCI_MSO_QueryTriggerType', 'LCI_MSO_ConfigureAutoTriggerTimeout',

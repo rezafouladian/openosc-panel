@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { clamp, fmtStable, fmtVolt, parseSI } from '../../format';
 import { t } from '../../i18n';
 import { Btn, Panel, Refusal, Row, SiField, Toggle } from '../../ui';
-import { PS_LABELS, PS_LIMITS } from '../model';
+import { PS_LABELS, psLimits } from '../model';
 import { patchPsOut, useVb } from '../store';
 
 const field = 'w-28 rounded-md border border-border bg-canvas px-2 py-1 text-right font-mono text-sm outline-none focus:border-accent';
@@ -44,7 +44,7 @@ function Output({ i }: { i: number }) {
   const tracking = useVb((s) => s.ps.tracking);
   const read = useVb((s) => s.psRead?.[i] ?? null);
   const [note, setNote] = useState<string | null>(null);
-  const lim = PS_LIMITS[i];
+  const lim = useVb((s) => psLimits(s.info?.model)[i]);
   const tracked = tracking && i === 2; // −25 V follows +25 V
   const commit = (unit: 'V' | 'A', text: string) => {
     const v = parseSI(text, unit), [lo, hi] = unit === 'V' ? lim.v : lim.i, fmt = unit === 'V' ? fmtVolt : fmtAmp;

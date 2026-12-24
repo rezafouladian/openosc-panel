@@ -17,7 +17,7 @@ import type { TekConn } from './conn';
 const get = useTek.getState;
 const fail = errorToast('tektronix', (error) => get().set({ error }));
 
-const sweeper = chanSweeper({ store: useTek, storage: 'openosc-panel-tek-bode', fail, sineMax: afgFn('SINE').maxHz });
+const sweeper = chanSweeper({ store: useTek, storage: 'openosc-panel-tek-bode', fail, sineMax: () => afgFn('SINE').maxHz });
 export const { kept: bodeKept, stop: tekBodeStop } = sweeper;
 
 const POINTS = 10_000, BYTES = 2, CODES = 25 * 256; // codes a division at 2 bytes

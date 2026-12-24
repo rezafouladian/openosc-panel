@@ -8,7 +8,7 @@ import { MeterEmptyNote, FunctionButtons, manualYOf, METER_COLUMN, MeterBadges, 
 import { MeterLogging } from '../../views/MeterLogging';
 import { Btn, Panel, Row, Seg, SIDE, SPLIT, Stat, Toggle } from '../../ui';
 import * as vb from '../io';
-import { CONT_OHMS, DMM_FUNCS, dmmLsd, dmmReads, dmmSpec, type VbDmmFunc } from '../model';
+import { CONT_OHMS, DMM_FUNCS, dmmLsd, isCurrent, jackOf, leastRange, dmmReads, dmmSpec, type VbDmmFunc } from '../model';
 import { useVb, type VbState } from '../store';
 
 const DIGITS = 6; // 5½ digits
@@ -75,7 +75,7 @@ function rangeText(dmm: ReturnType<typeof useVb.getState>['dmm']) {
 // ZOYI's (views/meterTrend.tsx).
 function Trend() {
   const count = useVb((s) => s.dmmCount), func = useVb((s) => s.dmm.func), center = useVb((s) => s.reading?.v ?? 0);
-  const lsd = useVb((s) => vb.trend.stats.lsd || dmmLsd(s.dmm.func, 0, s.dmm.auto ? null : s.dmm.range));
+  const lsd = useVb((s) => vb.trend.stats.lsd || dmmLsd(s.dmm.func, 0, leastRange(s.dmm)));
   const paused = useVb((s) => s.dmmPaused);
   const manual = manualYOf(useVb((s) => s.trendY), func);
   const setManual = (r: YRange | null) => useVb.getState().set({ trendY: r && { func, ...r } });
@@ -134,6 +134,7 @@ function RangePanel() {
             ))}
           </div>
         </>}
+        {isCurrent(dmm.func) && <CurrentInput />}
         {dmm.func === 'DCV' && (
           <Row label={t('Input resistance')}>
             <Seg size="xs" value={dmm.hiZ ? 'hi' : 'lo'} onChange={(v) => patch('dmm', { hiZ: v === 'hi' })} options={[{ id: 'lo', label: '10 MΩ' }, { id: 'hi', label: '> 10 GΩ' }]} />
@@ -141,6 +142,21 @@ function RangePanel() {
         )}
       </div>
     </Panel>
+  );
+}
+
+// The input the lead is in: picked on auto range (which stays on that input's two ranges), named by a manual one.
+function CurrentInput() {
+  const dmm = useVb((s) => s.dmm);
+  const patch = useVb((s) => s.patch);
+  return (
+    <div className="space-y-1">
+      <Row label={t('Current input')}>
+        {dmm.auto ? <Seg size="xs" value={dmm.jack} onChange={(jack) => patch('dmm', { jack })} options={[{ id: 'mA', label: 'mA' }, { id: 'A', label: 'A' }]} />
+          : <span className="font-mono text-sm">{jackOf(dmm)}</span>}
+      </Row>
+      <p className="text-xs text-muted">{dmm.auto ? t('Pick the jack the red lead is in: auto range measures only there.') : t('This range measures on the {jack} jack.', { jack: jackOf(dmm) })}</p>
+    </div>
   );
 }
 

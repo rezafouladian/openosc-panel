@@ -18,7 +18,7 @@ import { framed, framedCut, type MsgPipe } from '../src/vb/io/pipes.ts';
 import { Inbox } from '../src/inbox.ts';
 import { VbConn } from '../src/vb/io/conn.ts';
 import { logicAt, logicBit } from '../src/lanes.ts';
-import { DIG_SRC, EXT_SRC, MIN_PRETRIGGER, isDigSrc, isLineSrc, productOf, dmmLsd, dmmReads, logicPeriod, MAX_POINTS, MAX_RATE, parseLines, PATTERN_ANY, patternOf, patternTerms, pickRate, readLogic, readTraces, refsFromCsv, scopeCsv, TARGET_POINTS, TDIVS, DIVS_X, trigSourceLabel, trigSourceName, trigSourceOf, widthLimits, nextVbZoom, screenWindow, deepWindow, deepRescale, nextTdiv, MATH_KEY } from '../src/vb/model.ts';
+import { DIG_SRC, EXT_SRC, genMaxHz, jackOf, leastRange, MIN_PRETRIGGER, psLimits, isDigSrc, isLineSrc, productOf, dmmLsd, dmmReads, logicPeriod, MAX_POINTS, MAX_RATE, parseLines, PATTERN_ANY, patternOf, patternTerms, pickRate, readLogic, readTraces, refsFromCsv, scopeCsv, TARGET_POINTS, TDIVS, DIVS_X, trigSourceLabel, trigSourceName, trigSourceOf, widthLimits, nextVbZoom, screenWindow, deepWindow, deepRescale, nextTdiv, MATH_KEY } from '../src/vb/model.ts';
 import { benchResults, benchText, clearHistory, clearTrend, discardDmm, dmmLog, pauseDmm, recFull, clearPersist, clearRef, connect, disconnect, freezeRef, historyOn, loadRefCsv, showHistory, stepHistory, resetScopeStats, resetZoom, runBench, scopeAuto, scopeData, scopeForce, setTab, trend, zoomScope } from '../src/vb/io/index.ts';
 import { patchPsOut, patchVbChannel, useVb, VB_INITIAL } from '../src/vb/store.ts';
 import { levelRange, vbDragPatch, vbHandles } from '../src/vb/views/vbHandles.ts';
@@ -466,6 +466,11 @@ globalThis.WebSocket = Page;
 await connect({ via: 'net', host: '127.0.0.1', bridge });
 assert.equal(vb().link, 'connected', vb().error ?? 'connected');
 assert.equal(vb().info?.model, 'VB-8034');
+// Each model's supply and generator limits (NI's specifications).
+assert.deepEqual([30454, 30686, 30900, 31417, 31418, 31419].map((id) => psLimits(productOf(id).model).map((l) => l.i[1])), [[1, 0.5, 0.5], [3, 1, 1], [3, 1, 1], [1, 0.5, 0.5], [3, 1, 1], [3, 1, 1]]);
+assert.deepEqual(psLimits('VB-8034').map((l) => l.i[0]), [0.03, 0.01, 0.01], 'the least current limit: 1 % of the range');
+assert.deepEqual((['VB-8012', 'VB-8034', 'VB-8054'] as const).map((m) => genMaxHz(m, 'Sine')), [20e6, 20e6, 40e6]);
+assert.deepEqual([genMaxHz('VB-8034', 'Square'), genMaxHz('VB-8034', 'Triangle')], [5e6, 1e6]);
 // The Digilent Analog Discovery Pro 5000 IDs are the VirtualBenches' counterparts; an unknown one is taken as a VB-8034.
 assert.deepEqual([31417, 31418, 31419, 12345].map((id) => [productOf(id).model, productOf(id).channels]),
   [['ADP5250', 2], ['ADP5470', 4], ['ADP5490', 4], ['VB-8034', 4]]);
@@ -543,6 +548,29 @@ near(dmmLsd('DCV', 2e-6, null), 1e-6, 1e-15, 'near 0 on auto: the smallest range
 near(dmmLsd('DCV', 2e-6, 100), 1e-3, 1e-12, 'near 0 on the 100 V range: 1 mV');
 near(dmmLsd('ACI', 0, 0.5), 5e-6, 1e-15, '0 A on the 0.5 A range');
 near(dmmLsd('CONT', 12.3, null), 1e-4, 1e-12, 'no ranges: the value\'s own digit');
+// The current input: a manual range names it, auto range stays on the one picked.
+const amp = (func: 'DCI' | 'ACI', auto: boolean, range: number, jack: 'mA' | 'A') => ({ func, auto, range, jack });
+assert.deepEqual([0.01, 0.1, 1, 10].map((r) => jackOf(amp('DCI', false, r, 'mA'))), ['mA', 'mA', 'A', 'A']);
+assert.deepEqual([0.005, 0.05, 0.5, 5].map((r) => jackOf(amp('ACI', false, r, 'A'))), ['mA', 'mA', 'A', 'A']);
+assert.deepEqual([jackOf(amp('DCI', true, 10, 'mA')), jackOf(amp('DCI', true, 0.01, 'A'))], ['mA', 'A']);
+assert.deepEqual([leastRange(amp('DCI', true, 10, 'mA')), leastRange(amp('DCI', true, 10, 'A')), leastRange(amp('ACI', false, 5, 'mA'))], [0.01, 1, 5]);
+// Live: 2 A into the A input reads 0 until the panel picks that input; AC current then starts on it too.
+fake.current = { jack: 1, amps: 2 };
+vb().patch('dmm', { func: 'DCI', auto: true });
+await until(() => fake.dmm.func === 2 && vb().reading !== null && Math.abs(vb().reading!.v) < 1e-3, '2 A into the A input, auto range on mA: about 0');
+vb().patch('dmm', { jack: 'A' });
+await until(() => fake.dmm.term[0] === 1 && Math.abs((vb().reading?.v ?? 0) - 2) < 1e-3, 'the A input picked: 2 A');
+assert.equal(fake.dmm.term[1], 0, 'AC current\'s input not touched yet');
+vb().patch('dmm', { func: 'ACV' });
+await until(() => fake.dmm.func === 1 && vb().dmm.func === 'ACV', 'AC volts between');
+vb().patch('dmm', { func: 'ACI' });
+await until(() => fake.dmm.term[1] === 1 && Math.abs((vb().reading?.v ?? 0) - 2) < 1e-3, 'AC current on the same input');
+assert.equal(vb().dmm.jack, 'A');
+vb().patch('dmm', { jack: 'mA' });
+await until(() => fake.dmm.term[1] === 0, 'and back to mA');
+fake.current = { jack: 0, amps: 0 };
+vb().patch('dmm', { func: 'DCV', auto: false, range: 100 });
+await until(() => fake.dmm.func === 0 && fake.dmm.range === 100 && vb().dmm.func === 'DCV', 'back to DC volts');
 clearTrend();
 await until(() => trend.stats.n > 5, 'readings counted after Clear');
 {
@@ -1649,6 +1677,9 @@ await until(() => vb().stat === 'STOP' && fake.acq.state === 0, 'leaving the sco
 // Supply: a too-low current limit is clamped (+6 V: 30 mA); readouts while on; the DMM measures +25 V.
 patchPsOut(0, { i: 0.01 });
 await until(() => fake.ps.i[0] === 0.03 && vb().ps.out[0].i === 0.03, '+6 V current limit clamped to 30 mA');
+patchPsOut(0, { i: 3 });
+patchPsOut(1, { i: 1 });
+await until(() => fake.ps.i[0] === 3 && fake.ps.i[1] === 1 && vb().ps.out[0].i === 3, 'a VB-8034 takes 3 A on +6 V and 1 A on +25 V');
 patchPsOut(1, { v: 5 });
 vb().patch('ps', { on: true });
 await until(() => vb().psRead !== null && Math.abs(vb().psRead![1].v - 5) < 0.01, 'supply readouts while on');
@@ -1664,14 +1695,22 @@ assert.equal(fake.gen.running, true);
 
 // NI's app holding the device's SFP session: zoom's event session is refused (−375915), the message names the cause,
 // the rest works and the record is a screen's.
+// Another model meanwhile, its meter left on the A input: both taken at connection.
 fake.sfpReserved = true;
+fake.product = 30454;
+fake.dmm.term[0] = 1;
 await connect({ via: 'net', host: '127.0.0.1', bridge });
+assert.deepEqual([vb().info?.model, vb().dmm.func, vb().dmm.jack], ['VB-8012', 'DCV', 'A'], 'a VB-8012 on the A input');
+patchPsOut(0, { i: 2 });
+await until(() => fake.ps.i[0] === 1 && vb().ps.out[0].i === 1, 'a VB-8012 stops at 1 A on +6 V');
 assert.equal(vb().link, 'connected');
 assert.equal(vb().deepOk, false, 'no zoom');
 assert.match(vb().error ?? '', /another program holds the scope's event session/, 'the cause named');
 assert.ok((vb().timing?.points ?? Infinity) <= TARGET_POINTS.net * 1.01, 'a screen\'s record');
 await disconnect();
 fake.sfpReserved = false;
+fake.product = 30686;
+fake.dmm.term[0] = 0;
 
 // A range another program set that the panel's V/div doesn't give (as live: 10 V at the tip with ×10, shown as 1 V/div,
 // whose own request is 4 V, the simulator's 5): a sweep's put-back sends the device's range again; a change made in

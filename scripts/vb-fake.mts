@@ -84,7 +84,9 @@ export class FakeVb {
   dig = { on: Array<boolean>(34).fill(false), threshold: 2, auto: false, rate: 250e6 };
   autoTimeout = 0; // s; 0 = the daemon's own choice, about 0.5 s on the live VB-8034
   acq: { state: number; done: number; auto: boolean; reason: number; at: number } = { state: 0, done: 0, auto: false, reason: 0, at: 0 };
-  dmm = { func: 0, auto: true, range: 10, inputR: 0 };
+  dmm = { func: 0, auto: true, range: 10, inputR: 0, term: [0, 0] }; // term: auto range's current input, DC and AC (0 mA, 1 A)
+  current = { jack: 0, amps: 0 }; // a current into one of the two inputs
+  product = 30686; // another model's ID, for its limits
   gen = { shape: 0, freq: 1000, duty: 50, amp: 2, offset: 0, running: false };
   ps = { v: [0, 0, 0], i: [0.5, 0.5, 0.5], on: false, tracking: false };
 
@@ -94,7 +96,7 @@ export class FakeVb {
     const inst = method.match(/^LCI_(MSO|DMM|FGEN|PS)_/)?.[1].toLowerCase();
     if (method.endsWith('_Initialize')) return this.init(conn, inst!, a);
     if (method === 'LCI_GetNextEvent') return this.nextEvent(a.InstrumentHandleIn as number);
-    if (method === 'LCI_GetDeviceInfo') return { DeviceName: 'VB8034-Fake', SerialNumber: 0x30a881f, ProductID: 30686, TCPAddresses: '127.0.0.1', PrimaryMACAddress: '00:80:2f:00:00:01', FirmwareVersion: '18.0.0f0', InterfaceClass: 4, InUseBySFP: false };
+    if (method === 'LCI_GetDeviceInfo') return { DeviceName: 'VB8034-Fake', SerialNumber: 0x30a881f, ProductID: this.product, TCPAddresses: '127.0.0.1', PrimaryMACAddress: '00:80:2f:00:00:01', FirmwareVersion: '18.0.0f0', InterfaceClass: 4, InUseBySFP: false };
     const h = (a.InstrumentHandle ?? a.InstrumentHandleIn) as number;
     const s = this.handles.get(h);
     if (!s || s.inst !== inst) throw new LciError(-375906, '{}');
@@ -147,9 +149,19 @@ export class FakeVb {
     if (a.ManualRangeIsSet) this.dmm.range = within(a.ManualRange as number, 0.1, 300);
   }
   DMM_ConfigureDCVoltage(a: Req) { this.dmm.inputR = a.InputResistance as number; }
+  DMM_QueryDCCurrent() { return this.dmm.term[0]; }
+  DMM_QueryACCurrent() { return this.dmm.term[1]; }
+  DMM_ConfigureDCCurrent(a: Req) { this.dmm.term[0] = a.AutoRangeTerminal as number; }
+  DMM_ConfigureACCurrent(a: Req) { this.dmm.term[1] = a.AutoRangeTerminal as number; }
+  // The current read: only on the input measured, the one auto range is told or the manual range's.
+  private amps() {
+    const { func, auto, range, term } = this.dmm;
+    if (func !== 2 && func !== 3) return 0;
+    return (auto ? term[func - 2] : +(range >= (func === 2 ? 1 : 0.5))) === this.current.jack ? this.current.amps : 0;
+  }
   DMM_Read() {
     const noise = (Math.random() - 0.5) * 2e-4;
-    const v = this.dmm.func === 0 ? (this.ps.on ? this.ps.v[1] : 0) + noise : this.dmm.func === 4 ? Infinity : this.dmm.func === 1 ? 0.0002 + noise / 2 : noise / 100;
+    const v = this.dmm.func === 0 ? (this.ps.on ? this.ps.v[1] : 0) + noise : this.dmm.func === 4 ? Infinity : this.dmm.func === 1 ? 0.0002 + noise / 2 : noise / 100 + this.amps();
     return { Measurement: v };
   }
 
@@ -538,7 +550,7 @@ export class FakeVb {
   FGEN_ConfigureStandardWaveform(a: Req) {
     const g = this.gen;
     if (a.WaveformFunctionIsSet) g.shape = a.WaveformFunction as number;
-    if (a.FrequencyIsSet) g.freq = within(a.Frequency as number, 1e-6, g.shape === 0 ? 20e6 : 5e6);
+    if (a.FrequencyIsSet) g.freq = within(a.Frequency as number, 1e-6, [this.product === 30900 ? 40e6 : 20e6, 5e6, 1e6, 5e6][g.shape]);
     if (a.DutyCycleIsSet) g.duty = within(a.DutyCycle as number, 10, 90);
     if (a.AmplitudeIsSet) g.amp = within(a.Amplitude as number, 0, 24);
     if (a.DCOffsetIsSet) g.offset = within(a.DCOffset as number, -12, 12);
@@ -550,7 +562,7 @@ export class FakeVb {
   private psIndex(ch: Value) { const i = ['ps/+6V', 'ps/+25V', 'ps/-25V'].indexOf(String(ch)); if (i < 0) throw new LciError(-375905, '{}'); return i; }
   PS_QueryVoltageOutput(a: Req) { const i = this.psIndex(a.Channel); return { VoltageLevel: this.ps.v[i], CurrentLimit: this.ps.i[i] }; }
   PS_ConfigureVoltageOutput(a: Req) {
-    const i = this.psIndex(a.Channel), lim = [[0, 6, 0.03, 3], [0, 25, 0.03, 0.5], [-25, 0, 0.03, 0.5]][i];
+    const i = this.psIndex(a.Channel), lim = (this.product === 30454 ? [[0, 6, 0.01, 1], [0, 25, 0.005, 0.5], [-25, 0, 0.005, 0.5]] : [[0, 6, 0.03, 3], [0, 25, 0.01, 1], [-25, 0, 0.01, 1]])[i];
     if (a.VoltageLevelIsSet) this.ps.v[i] = within(a.VoltageLevel as number, lim[0], lim[1]);
     if (a.CurrentLimitIsSet) this.ps.i[i] = within(a.CurrentLimit as number, lim[2], lim[3]);
   }

@@ -14,7 +14,7 @@ import { dropMark } from '../scopeAnalysis';
 import { BUS_SLOTS, type VbBus, type VbBuses } from './bus';
 import { ANALYSIS_VIEW, keepView, oneOf, PLOT_VIEW } from '../viewPrefs';
 import { DEV_WINDOWS, type DevWindow } from './devFft';
-import { DIG_LINES, PATTERN_ANY, PS_LIMITS, type VbCmp, type VbDmmFunc, type VbPolarity, type VbVia, type VbModel, type VbShape, type VbSweep, type VbTrigSlope, type VbTrigType, type VbView } from './model';
+import { DIG_LINES, PATTERN_ANY, psLimits, type VbCmp, type VbDmmFunc, type VbJack, type VbPolarity, type VbVia, type VbModel, type VbShape, type VbSweep, type VbTrigSlope, type VbTrigType, type VbView } from './model';
 
 export type VbTab = 'dmm' | 'scope' | 'gen' | 'ps';
 // The pages: the four instruments, and the Bode sweep (the generator and the scope together: io/bode.ts).
@@ -54,7 +54,7 @@ export type VbState = BodeKept & {
   // Instruments whose session opened (another program may hold one: −375903).
   open: Record<VbTab, boolean>;
   tab: VbPage;
-  dmm: { func: VbDmmFunc; auto: boolean; range: number; hiZ: boolean };
+  dmm: { func: VbDmmFunc; auto: boolean; range: number; hiZ: boolean; jack: VbJack }; // jack: auto range's current input
   reading: VbReading | null;
   dmmCount: number; // readings since the function changed (the trend and statistics redraw on it)
   dmmPaused: boolean;
@@ -108,7 +108,7 @@ export const VB_INITIAL = {
   info: null,
   open: { dmm: false, scope: false, gen: false, ps: false },
   tab: 'dmm' as VbPage,
-  dmm: { func: 'DCV' as VbDmmFunc, auto: true, range: 10, hiZ: false },
+  dmm: { func: 'DCV' as VbDmmFunc, auto: true, range: 10, hiZ: false, jack: 'mA' as VbJack },
   reading: null,
   dmmCount: 0,
   dmmPaused: false,
@@ -136,7 +136,7 @@ export const VB_INITIAL = {
   fft: false, fftSrc: 0, fftWin: 'HANN' as FftWindow, fftScale: 'DBV' as FftScale, fftSpan: 'AUTO' as FftSpan, fftMarkers: false, fftHarm: false,
   fftDev: false, fftDevWin: 'Hanning' as DevWindow, fftRecord: false,
   gen: { shape: 'Sine' as VbShape, freq: 1000, amp: 1, offset: 0, duty: 50, out: false },
-  ps: { out: PS_LIMITS.map((l) => ({ v: 0, i: l.i[0] })), on: false, tracking: false },
+  ps: { out: psLimits(undefined).map((l) => ({ v: 0, i: l.i[0] })), on: false, tracking: false },
   psRead: null,
   bode: CHAN_BODE,
   bodeCursors: false,

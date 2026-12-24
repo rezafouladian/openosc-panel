@@ -8,17 +8,29 @@ import { clamp, step125 } from '../format';
 
 export type VbModel = 'VB-8012' | 'VB-8034' | 'VB-8054' | 'ADP5250' | 'ADP5470' | 'ADP5490';
 export type VbVia = 'net' | 'usb'; // the bridge to TCP 9090, or USB HID
-// LCI_Product → what the panel needs of the model.
-const PRODUCTS: Record<number, { model: VbModel; channels: number; bandwidth: number }> = {
-  30454: { model: 'VB-8012', channels: 2, bandwidth: 100e6 },
-  30686: { model: 'VB-8034', channels: 4, bandwidth: 350e6 },
-  30900: { model: 'VB-8054', channels: 4, bandwidth: 500e6 },
+// The supply's outputs (PS_NAMES' order): volts, and the current limit from 1 % of its range (NI's specifications).
+type PsLimit = { readonly v: readonly [number, number]; readonly i: readonly [number, number] };
+const supply = (a6: number, a25: number): readonly PsLimit[] => [
+  { v: [0, 6], i: [a6 / 100, a6] }, { v: [0, 25], i: [a25 / 100, a25] }, { v: [-25, 0], i: [a25 / 100, a25] },
+];
+const PS_SMALL = supply(1, 0.5), PS_LARGE = supply(3, 1);
+// LCI_Product → what the panel needs of the model. sine: the generator's highest sine frequency (Hz).
+type Product = { model: VbModel; channels: number; bandwidth: number; sine: number; ps: readonly PsLimit[] };
+const PRODUCTS: Record<number, Product> = {
+  30454: { model: 'VB-8012', channels: 2, bandwidth: 100e6, sine: 20e6, ps: PS_SMALL },
+  30686: { model: 'VB-8034', channels: 4, bandwidth: 350e6, sine: 20e6, ps: PS_LARGE },
+  30900: { model: 'VB-8054', channels: 4, bandwidth: 500e6, sine: 40e6, ps: PS_LARGE },
   // Digilent Analog Discovery Pro 5000: the same hardware as the three above, in that order (not tried on one).
-  31417: { model: 'ADP5250', channels: 2, bandwidth: 100e6 },
-  31418: { model: 'ADP5470', channels: 4, bandwidth: 350e6 },
-  31419: { model: 'ADP5490', channels: 4, bandwidth: 500e6 },
+  31417: { model: 'ADP5250', channels: 2, bandwidth: 100e6, sine: 20e6, ps: PS_SMALL },
+  31418: { model: 'ADP5470', channels: 4, bandwidth: 350e6, sine: 20e6, ps: PS_LARGE },
+  31419: { model: 'ADP5490', channels: 4, bandwidth: 500e6, sine: 40e6, ps: PS_LARGE },
 };
 export const productOf = (id: number) => PRODUCTS[id & 0xffff] ?? PRODUCTS[30686];
+// The connected model's supply limits, and the generator's highest frequency in a shape (NI's specifications; the
+// device clamps what is past its own). Not connected: the VB-8034's.
+const byModel = (m: VbModel | undefined) => Object.values(PRODUCTS).find((p) => p.model === m) ?? PRODUCTS[30686];
+export const psLimits = (m: VbModel | undefined) => byModel(m).ps;
+export const genMaxHz = (m: VbModel | undefined, shape: VbShape) => ({ Sine: byModel(m).sine, Square: 5e6, Triangle: 1e6, DC: 0 })[shape];
 
 export const API_VERSION = 0x12010000;
 export const CHANNEL_NAMES = ['mso/1', 'mso/2', 'mso/3', 'mso/4'];
@@ -37,6 +49,16 @@ export const DMM_FUNCS: DmmSpec[] = [
   { id: 'DIODE', label: N_('Diode'), lci: 'Diode', unit: 'V', ranges: [] },
   { id: 'CONT', label: N_('Continuity'), lci: 'Continuity', unit: 'Ω', ranges: [] },
 ];
+// The front panel's current inputs, each with its own fuse and shunt: the two lower ranges are on mA, the two upper
+// ones on A. A manual range so names its input; auto range stays on one, which the meter is told
+// (LCI_DMM_ConfigureDCCurrent / ConfigureACCurrent; the device starts on mA).
+export type VbJack = 'mA' | 'A';
+export const isCurrent = (f: VbDmmFunc): f is 'DCI' | 'ACI' => f === 'DCI' || f === 'ACI';
+export const jackOf = (d: { func: VbDmmFunc; auto: boolean; range: number; jack: VbJack }): VbJack =>
+  d.auto ? d.jack : d.range >= dmmSpec(d.func).ranges[2] ? 'A' : 'mA';
+// The smallest range a reading may be in: the manual one, or auto range's first (on the current input in use).
+export const leastRange = (d: { func: VbDmmFunc; auto: boolean; range: number; jack: VbJack }) =>
+  d.auto ? dmmSpec(d.func).ranges[isCurrent(d.func) && d.jack === 'A' ? 2 : 0] ?? null : d.range;
 export const dmmSpec = (f: VbDmmFunc) => DMM_FUNCS.find((d) => d.id === f)!;
 // What the meter reads in a function, for a typed chart value: ± the top range for DC, 0 up to it for AC and
 // resistance (as the ZOYI's dmmLimits). Diode and continuity have no ranges: 0 up, no top known.
@@ -47,10 +69,10 @@ export function dmmReads(f: VbDmmFunc): [number, number] {
 
 // One display count of a reading, the distribution's bar: DMM_Read returns full doubles (live: 6.4728783e-05 V), so
 // the panel bins them at their 6th digit (5½ digits), never finer than the range's (range / 10⁵). On auto range the
-// smallest range's: QueryMeasurement's Range on auto is not known to follow the range taken (live, open inputs: 0.1).
+// smallest range's (leastRange): QueryMeasurement's Range on auto is not known to follow the range taken (live, open inputs: 0.1).
 // So a reading dithering about 0 counts in steps the meter resolves.
-export function dmmLsd(f: VbDmmFunc, v: number, manual: number | null) {
-  const floor = (manual ?? dmmSpec(f).ranges[0] ?? 1) / 1e5;
+export function dmmLsd(f: VbDmmFunc, v: number, least: number | null) {
+  const floor = (least ?? dmmSpec(f).ranges[0] ?? 1) / 1e5;
   return Math.max(v ? 10 ** (Math.floor(Math.log10(Math.abs(v))) - 5) : 0, floor);
 }
 // LCI_DMM_Function → the panel's; the terminal-specific current functions (7–10) count as plain DC / AC current.
@@ -250,8 +272,6 @@ export const scopeCsv = (tr: VbTrace[], lg: VbLogic | null) => lanesCsv(tr, lg, 
 export type VbShape = 'Sine' | 'Square' | 'Triangle' | 'DC';
 export const VB_SHAPES: VbShape[] = ['Sine', 'Square', 'Triangle', 'DC'];
 export const PS_LABELS = ['+6 V', '+25 V', '−25 V'];
-// Front-panel limits (VirtualBench specifications); the daemon refuses beyond them and the panel clamps to what it says.
-export const PS_LIMITS = [{ v: [0, 6], i: [0.03, 1] }, { v: [0, 25], i: [0.03, 0.5] }, { v: [-25, 0], i: [0.03, 0.5] }] as const;
 
 // ---- Zoom of a stopped capture: a window of the record, which is the 10-division screen; times from the trigger (s).
 export type VbView = { t0: number; span: number };
@@ -309,8 +329,6 @@ export type VbRefs = readonly (Frame | null)[]; // [channel]
 export { refsFromCsv } from '../lanes';
 
 // ---------------------------------------------------------------- Bode (io/bode.ts)
-// The generator's sine ceiling: the datasheet's 20 MHz (VbGen.tsx MAX_HZ; the simulator's too).
-export const GEN_SINE_MAX = 20e6;
 // A point's record: six periods of the tone, both channels in one acquisition (bodeTone finds the tone within a bin).
 export const bodeRecord = (f: number) => 6 / f;
 // The samples a channel of the record (two channels share the link's budget, as on the scope).

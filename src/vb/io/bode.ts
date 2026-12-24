@@ -5,7 +5,7 @@
 // (index.ts scopeFollowsTab), inside withScopeHeld, which puts the panel's scope settings back after; the generator's
 // own settings and output state go back too. The last sweep and the references R1/R2 are kept in the browser (bodeKept).
 import { bodeRange, bodeSettle, chanSweeper, peakOf, type BodeRecorder, type ChanBode } from '../../bodeSweep';
-import { bodePoints, bodeRecord, bodeSteps, CHANNEL_NAMES, GEN_SINE_MAX, pickRate, rangeFor, readTraces, type ScopeRead } from '../model';
+import { bodePoints, bodeRecord, bodeSteps, CHANNEL_NAMES, genMaxHz, pickRate, rangeFor, readTraces, type ScopeRead } from '../model';
 import { useVb } from '../store';
 import type { VbConn } from './conn';
 import { conns, fail, get, handles } from './core';
@@ -14,7 +14,7 @@ import { withScopeHeld } from './scope';
 
 const READ_MS = 30_000; // a 1 Hz point's six-second record over USB
 
-const sweeper = chanSweeper({ store: useVb, storage: 'openosc-panel-vb-bode', fail, sineMax: GEN_SINE_MAX });
+const sweeper = chanSweeper({ store: useVb, storage: 'openosc-panel-vb-bode', fail, sineMax: () => genMaxHz(get().info?.model, 'Sine') });
 export const { kept: bodeKept, stop: vbBodeStop } = sweeper;
 
 // The sweep's channel: on, its V/div, the user's probe, the coupling chosen, centred.

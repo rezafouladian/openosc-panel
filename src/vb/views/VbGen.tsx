@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { fmtHz, fmtVolt, parseSI } from '../../format';
 import { t } from '../../i18n';
 import { Btn, Panel, Refusal, Seg, SIDE, SPLIT } from '../../ui';
-import { VB_SHAPES, type VbShape } from '../model';
+import { genMaxHz, VB_SHAPES, type VbShape } from '../model';
 import { FreqDial, WavePreview } from '../../views/GenParts';
 import { NumField } from '../../views/NumField';
 import { useVb, type VbState } from '../store';
@@ -14,8 +14,8 @@ import { useVb, type VbState } from '../store';
 type Gen = VbState['gen'];
 const setGen = (p: Partial<Gen>) => useVb.getState().patch('gen', p);
 
-// Datasheet limits (VB-8012 / 8034 / 8054): the device's own clamp has the last word.
-const MAX_HZ: Record<VbShape, number> = { Sine: 20e6, Square: 5e6, Triangle: 5e6, DC: 0 };
+// NI's specifications: the device's own clamp has the last word.
+const maxHz = (shape: VbShape) => genMaxHz(useVb.getState().info?.model, shape);
 const AMP = [0, 24], OFFSET = [-12, 12], DUTY = [10, 90];
 export const SHAPE_LABEL: Record<VbShape, string> = { Sine: 'Sine', Square: 'Square', Triangle: 'Triangle', DC: 'DC' };
 
@@ -26,7 +26,7 @@ export function VbGen() {
     <div className={SPLIT}>
       <div className="min-w-0 space-y-4">
         <Panel title={t('Waveform')} right={<OutputButton on={g.out} />}>
-          <Seg value={g.shape} onChange={(shape) => setGen(shape === 'DC' ? { shape } : { shape, freq: Math.min(g.freq, MAX_HZ[shape]) })}
+          <Seg value={g.shape} onChange={(shape) => setGen(shape === 'DC' ? { shape } : { shape, freq: Math.min(g.freq, maxHz(shape)) })}
             options={VB_SHAPES.map((s) => ({ id: s, label: t(SHAPE_LABEL[s]) }))} />
           {g.shape === 'DC' ? <DcLevel g={g} /> : <Frequency g={g} setNote={setNote} />}
           <Refusal text={note} className="text-center text-xs" />
@@ -52,7 +52,7 @@ function OutputButton({ on }: { on: boolean }) {
 }
 
 function Frequency({ g, setNote }: { g: Gen; setNote: (n: string | null) => void }) {
-  const max = MAX_HZ[g.shape];
+  const max = maxHz(g.shape);
   const commit = (text: string) => {
     const f = parseSI(text, 'Hz');
     if (f === null || f <= 0) return setNote(t('"{text}" is not a frequency: try 1k, 2.5 MHz or 500 mHz.', { text: text.trim() }));

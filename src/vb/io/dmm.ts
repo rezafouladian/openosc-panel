@@ -6,7 +6,7 @@ import { Recording, REC_MAX, type SavedLaps } from '../../recording';
 import { t } from '../../i18n';
 import { savedRecording } from '../../savedRec';
 import { addStat, emptyStats, type DmmStats } from '../../stats';
-import { dmmFuncOf, dmmLsd, dmmSpec, nearestRange, type VbDmmFunc } from '../model';
+import { dmmFuncOf, dmmLsd, dmmSpec, isCurrent, leastRange, nearestRange, type VbDmmFunc, type VbJack } from '../model';
 import { ENUMS } from '../schema';
 import type { VbState } from '../store';
 import { configure, conns, download, errText, fail, get, handles, initArgs, remote, set, sleep } from './core';
@@ -16,17 +16,24 @@ type Dmm = VbState['dmm'];
 export async function openDmm() {
   const r = await conns.dmm!.call<{ InstrumentHandleOut: number }>('LCI_DMM_Initialize', initArgs());
   handles.dmm = r.InstrumentHandleOut;
-  await readDmmCfg();
+  await readDmmCfg(true);
 }
 
-async function readDmmCfg() {
+// `opening`: at connection. The current input is read in a current function, and then too (DC current's); in between the
+// panel's carries over from one current function to the other: the lead stays where it is.
+async function readDmmCfg(opening = false) {
   const c = conns.dmm!, h = handles.dmm;
   const m = await c.call<{ Function: number; AutoRange: boolean; Range: number }>('LCI_DMM_QueryMeasurement', { InstrumentHandle: h });
   const func = dmmFuncOf(m.Function);
   const hiZ = func === 'DCV' ? (await c.call<number>('LCI_DMM_QueryDCVoltage', { InstrumentHandle: h })) === ENUMS.LCI_DMM_InputResistance.k10GOhm : get().dmm.hiZ;
+  const jack = isCurrent(func) || opening ? await readJack(func === 'ACI' ? 'LCI_DMM_QueryACCurrent' : 'LCI_DMM_QueryDCCurrent') : get().dmm.jack;
   const ranges = dmmSpec(func).ranges;
   sentFunc = func;
-  remote('dmm', { func, auto: m.AutoRange, range: ranges.length ? nearestRange(ranges, m.Range) : 0, hiZ });
+  remote('dmm', { func, auto: m.AutoRange, range: ranges.length ? nearestRange(ranges, m.Range) : 0, hiZ, jack });
+}
+
+async function readJack(method: 'LCI_DMM_QueryACCurrent' | 'LCI_DMM_QueryDCCurrent'): Promise<VbJack> {
+  return (await conns.dmm!.call<number>(method, { InstrumentHandle: handles.dmm })) === ENUMS.LCI_DMM_CurrentTerminal.High ? 'A' : 'mA';
 }
 
 // The function first, on its own: its ranges differ, and a function change resets the range on the device. A Read
@@ -50,6 +57,9 @@ export async function flushDmm(a: Dmm, b: Dmm) {
   }
   if (b.func === 'DCV' && (a.hiZ !== b.hiZ || a.func !== b.func)) {
     await configure(conn, 'LCI_DMM_ConfigureDCVoltage', { InstrumentHandle: h, InputResistance: b.hiZ ? 'k10GOhm' : 'k10MOhm' });
+  }
+  if (isCurrent(b.func) && (a.jack !== b.jack || a.func !== b.func)) {
+    await configure(conn, b.func === 'DCI' ? 'LCI_DMM_ConfigureDCCurrent' : 'LCI_DMM_ConfigureACCurrent', { InstrumentHandle: h, AutoRangeTerminal: b.jack === 'A' ? 'High' : 'Low' });
   }
   await readDmmCfg().catch((e) => fail(errText(e)));
 }
@@ -88,7 +98,7 @@ function push(v: number, func: VbDmmFunc | null) {
     else {
       trend.rec.push(at, v);
       const d = get().dmm;
-      trend.stats = addStat(trend.stats, v, dmmLsd(d.func, v, d.auto ? null : d.range));
+      trend.stats = addStat(trend.stats, v, dmmLsd(d.func, v, leastRange(d)));
     }
     saved.changed();
   });
@@ -120,8 +130,8 @@ export async function restoreDmm(settings = true) {
     trend.func = m.func;
     trend.stats = m.stats;
     dmmLog.restored(m);
-    const d = get().dmm;
-    if (settings && (d.func !== m.dmm.func || d.auto !== m.dmm.auto || d.range !== m.dmm.range || d.hiZ !== m.dmm.hiZ)) get().patch('dmm', m.dmm);
+    const d = get().dmm, was = { ...d, ...m.dmm }; // one saved before `jack` has none
+    if (settings && JSON.stringify(was) !== JSON.stringify(d)) get().patch('dmm', was);
     set({ savedOffer: null, dmmCount: trend.rec.valid, reading: null, restored: { valid: m.valid, last: m.last } });
   } catch (e) {
     fail(t('Restore failed: {error}', { error: errText(e) }));
