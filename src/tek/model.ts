@@ -6,6 +6,7 @@ import type { Frame, Interp } from '../frame';
 import { logicRuns, type Logic } from '../lanes';
 import { N_ } from '../i18n';
 import { changed, onOff, type Field } from './commands';
+import { busTrigCommands, type TekBusTrig } from './busTrig';
 import { DIG_LINES, trigCommands, type TekTrig } from './trig';
 
 // ---------------------------------------------------------------- SCPI responses (IEEE 488.2)
@@ -182,6 +183,7 @@ export type TekScope = {
   pos: number;
   recLen: number;
   trig: TekTrig;
+  busTrig: TekBusTrig; // while its type is bus; else as last known (not read, nor sent)
   run: TekRunMode;
   dig: TekDig;
   acqMode: TekAcqMode;
@@ -261,9 +263,12 @@ function digCommands(a: TekDig, b: TekDig) {
   return out;
 }
 
+// The bus trigger's bus and condition go out ahead of the type, all of them with it.
+const busCommands = (a: TekScope, b: TekScope) => (b.trig.type === 'bus' ? busTrigCommands(a.trig.type === 'bus' ? a.busTrig : null, b.busTrig) : []);
+
 export function settingCommands(a: TekScope, b: TekScope): string[] {
   const chans = b.ch.flatMap((c, k) => (a.ch[k] ? changed(a.ch[k], c, chFields(`CH${k + 1}`)) : []));
-  return [...chans, ...digCommands(a.dig, b.dig), ...changed(a, b, SCOPE_FIELDS), ...trigCommands(a.trig, b.trig), ...(b.run !== a.run ? runCommands(b.run) : []), ...zoomCommands(a.zoom, b.zoom)];
+  return [...chans, ...digCommands(a.dig, b.dig), ...changed(a, b, SCOPE_FIELDS), ...busCommands(a, b), ...trigCommands(a.trig, b.trig), ...(b.run !== a.run ? runCommands(b.run) : []), ...zoomCommands(a.zoom, b.zoom)];
 }
 
 const runCommands = (r: TekRunMode) =>

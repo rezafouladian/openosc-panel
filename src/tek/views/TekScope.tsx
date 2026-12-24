@@ -218,7 +218,7 @@ function PlotHeader() {
     <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between gap-3 px-3 py-1.5 font-mono text-[11px] text-muted">
       <span><span className={clsx(scope.zoom.on && 'text-accent')}>{timeText(scope, scopeData.traces[0]?.frame.xinc, scopeData.record)}</span>
         {back > 0 && <span className="text-accent"> · {t('history −{n}', { n: back })}</span>}</span>
-      <span>T {trigText(scope.trig, scope.dig)}</span>
+      <span>T {trigText(scope.trig, scope.dig, scope.busTrig)}</span>
     </div>
   );
 }

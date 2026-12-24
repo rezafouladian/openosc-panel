@@ -12,20 +12,11 @@ import { CURSOR_CLASS, hasT, useCursorPointer } from '../../views/cursors';
 import { NumField } from '../../views/NumField';
 import { badText, BAUDS, BUS_DEFAULTS, BUS_KINDS, busSources, busTag, LIMITS, messages, type TekBus, type TekCan, type TekI2c, type TekLin, type TekSpi, type TekUart } from '../bus';
 import { scopeData } from '../io';
+import { setBus } from '../io/buses';
 import { viewWindow } from '../model';
 import { useTek } from '../store';
 import { DIG_SRC, isDigSrc, srcName } from '../trig';
 import { busesHeight, drawTekBuses } from './tekLogic';
-
-const get = useTek.getState;
-
-// A slot's bus (null: none), with its channels and lines turned on: only what the panel reads decodes.
-function setBus(slot: number, b: TekBus | null) {
-  const s = get(), src = b ? busSources(b) : [], { ch, dig } = s.scope;
-  s.set({ buses: s.buses.map((x, i) => (i === slot ? b : x)) });
-  if (src.every((k) => (isDigSrc(k) ? dig.on[k - DIG_SRC] : ch[k]?.on))) return;
-  s.patch('scope', { ch: ch.map((c, k) => (src.includes(k) ? { ...c, on: true } : c)), dig: { ...dig, on: dig.on.map((on, k) => on || src.includes(DIG_SRC + k)) } });
-}
 
 export function DecodeFold({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const buses = useTek((s) => s.buses), [slot, setSlot] = useState(0), b = buses[slot];

@@ -95,7 +95,7 @@ export function trigOf(u: readonly (string | Uint8Array)[], n: number, lines: nu
 const TYPE: Record<TekTrigType, string[]> = {
   edge: ['TYPe EDGE'], width: ['TYPe PULSe', 'PULse:CLAss WIDth'], timeout: ['TYPe PULSe', 'PULse:CLAss TIMEOut'], runt: ['TYPe PULSe', 'PULse:CLAss RUNt'], rise: ['TYPe PULSe', 'PULse:CLAss TRANsition'],
   logic: ['TYPe LOGIc', 'LOGIc:CLAss LOGIC'], sethold: ['TYPe LOGIc', 'LOGIc:CLAss SETHold'], video: ['TYPe VIDeo'],
-  bus: [], // chosen on the scope only
+  bus: ['TYPe BUS'], // its bus and condition: busTrig.ts
 };
 const BASE: Field<TekTrig>[] = [['slope', 'EDGE:SLOpe'], ['mode', 'MODe'], ['holdoff', 'HOLDoff:TIMe']];
 const WIDTH: Field<TekTrig['width']>[] = [['pol', 'PULSEWidth:POLarity'], ['when', 'PULSEWidth:WHEn'], ['t', 'PULSEWidth:WIDth'], ['lo', 'PULSEWidth:LOWLimit'], ['hi', 'PULSEWidth:HIGHLimit']];

@@ -16,13 +16,21 @@ const ascii = (bytes: number[]) => bytes.map((b) => (b >= 32 && b < 127 ? String
 const row = (t: number, id: string, bytes: number[], bad: BadRow, digits = 2, text = digits === 2 ? ascii(bytes) : ''): BusRow =>
   ({ t, id, data: bytes.map((b) => hex(b, digits)).join(' '), text, bad });
 
+function span({ volts }: Frame) {
+  let lo = Infinity, hi = -Infinity;
+  for (const x of volts) { if (x < lo) lo = x; if (x > hi) hi = x; }
+  return { lo, hi };
+}
+// Halfway between a trace's lowest and highest level; null where it moves less than minSwing.
+export function halfway(f: Frame, minSwing: number) {
+  const { lo, hi } = span(f);
+  return hi - lo >= minSwing ? (lo + hi) / 2 : null;
+}
 // ---------------------------------------------------------------- signals
 // A trace as levels about `thr` (null: halfway between its lowest and highest), a tenth of its swing of hysteresis, a
 // change where it crosses the threshold (between samples). null: it swings less than `minSwing`, only noise.
 export function frameWave(f: Frame, thr: number | null, minSwing: number): Wave | null {
-  const v = f.volts;
-  let lo = Infinity, hi = -Infinity;
-  for (const x of v) { if (x < lo) lo = x; if (x > hi) hi = x; }
+  const v = f.volts, { lo, hi } = span(f);
   if (!(hi - lo >= minSwing)) return null;
   const mid = thr ?? (lo + hi) / 2, h = (hi - lo) / 10, edges: number[] = [];
   const first = v[0] > mid ? 1 : 0;

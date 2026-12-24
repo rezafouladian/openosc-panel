@@ -11,7 +11,8 @@ import type { MeterSaved } from '../store';
 import { analysisDefaults, dropMark, XY_OFF, type AnalysisState, type XyState } from '../scopeAnalysis';
 import { ANALYSIS_VIEW, keepView, PLOT_VIEW } from '../viewPrefs';
 import { ARB_INITIAL, type TekArb } from './arb';
-import { NO_BUSES, savedBuses, type TekBuses } from './bus';
+import { NO_BUSES, savedBuses, type TekBus, type TekBuses } from './bus';
+import { BUS_TRIG_INITIAL } from './busTrig';
 import { type TekAfg, type TekChannel, type TekDig, type TekDvm, type TekDvmReading, type TekScope, type TekVia } from './model';
 import { DIG_LINES, TRIG_INITIAL, type TekTrig } from './trig';
 import { RF_INITIAL, type TekRf } from './rf';
@@ -19,8 +20,8 @@ import { RF_INITIAL, type TekRf } from './rf';
 type TekLink = 'disconnected' | 'connecting' | 'connected';
 // bandwidth: Hz, the scope's full; link: VXI-11, socket server or USBTMC
 // lines: digital lines (0 without the MSO option); afg: the AFG option (*OPT?), with AUX OUT's choice of it; dvm: the
-// DVM option; rf: an MDO's spectrum analyzer, its highest frequency (Hz, 0 without one)
-type TekInfo = { maker: string; model: string; serial: string; fw: string; channels: number; lines: number; bandwidth: number; via: TekVia; link: string; afg: boolean; dvm: boolean; rf: number };
+// DVM option; rf: an MDO's spectrum analyzer, its highest frequency (Hz, 0 without one); busTrig: the buses it triggers on
+type TekInfo = { maker: string; model: string; serial: string; fw: string; channels: number; lines: number; bandwidth: number; via: TekVia; link: string; afg: boolean; dvm: boolean; rf: number; busTrig: TekBus['kind'][] };
 // The pages: the scope, the spectrum analyzer (MDO), the DVM, the AFG with AUX OUT and the Bode
 // sweep of the two together (each only with its option).
 export type TekPage = 'scope' | 'spectrum' | 'dvm' | 'afg' | 'bode';
@@ -66,7 +67,7 @@ export const TEK_INITIAL = {
   scope: {
     ch: [channel(true), channel(false), channel(false), channel(false)],
     tdiv: 1e-3, delayOn: true, delay: 0, pos: 50, recLen: 10_000,
-    trig: TRIG_INITIAL,
+    trig: TRIG_INITIAL, busTrig: BUS_TRIG_INITIAL,
     run: 'RUN',
     acqMode: 'SAM', navg: 16, nenv: 0, fast: false,
     zoom: { on: false, scale: 1e-4, pos: 50 },

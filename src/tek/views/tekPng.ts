@@ -32,7 +32,7 @@ export function saveTekPng() {
 function sources(add: PngText, s: TekState) {
   const c = colors(), { meas, math, traces, record } = scopeData;
   const tag = (src: number) => { const k = s.xy ? xyTag(src, s.xyAxes) : ''; return k && `${k} `; };
-  add([s.info?.model ?? '', timeText(s.scope, traces[0]?.frame.xinc, record), t('trigger {trig}', { trig: trigText(s.scope.trig, s.scope.dig) })].filter(Boolean), ' · ', c.muted);
+  add([s.info?.model ?? '', timeText(s.scope, traces[0]?.frame.xinc, record), t('trigger {trig}', { trig: trigText(s.scope.trig, s.scope.dig, s.scope.busTrig) })].filter(Boolean), ' · ', c.muted);
   const notes = s.scope.ch.flatMap((ch, i) => (ch.on ? pngChannel(add, i, `${tag(i)}${chLabel(i, ch, s.info?.bandwidth ?? 1e9)}`, meas.get(i)) : []));
   if (math) add([`${tag(MATH_KEY)}${tekMathLabel(s)}`], ' ', c.math);
   const dig = s.scope.dig, lines = dig.on.flatMap((on, k) => (on ? [k] : []));

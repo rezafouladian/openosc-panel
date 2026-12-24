@@ -1,7 +1,7 @@
 // The Tektronix panel's bus decoders: up to four, each UART, LIN, CAN, I2C or SPI on channels or digital lines, decoded
 // by the panel from the traces and lines shown (../decode.ts). The scope's own decoder (its bus options) hands its
 // results over only as a file on a USB drive (SAVe:EVENTtable, live MDO3104), so it is not used.
-import { can, frameWave, i2c, lin, logicWave, spi, uart, type BadRow, type CanSetup, type Decoded, type LinSetup, type SpiSetup, type UartSetup, type Wave } from '../decode';
+import { can, frameWave, halfway, i2c, lin, logicWave, spi, uart, type BadRow, type CanSetup, type Decoded, type LinSetup, type SpiSetup, type UartSetup, type Wave } from '../decode';
 import { t } from '../i18n';
 import type { Frame } from '../frame';
 import type { Logic } from '../lanes';
@@ -64,6 +64,11 @@ type Shown = { traces: { ch: number; frame: Frame }[]; logic: Logic | null };
 const MIN_SWING = 0.6; // divisions a trace must swing: less is taken as noise
 const MIN_SAMPLES = 4; // samples a bit
 
+// Halfway up a channel's signal; null: not shown, or too flat to tell.
+export function middleOf(ch: number, traces: Shown['traces'], s: TekScope) {
+  const f = traces.find((x) => x.ch === ch)?.frame;
+  return f ? halfway(f, MIN_SWING * s.ch[ch].scale) : null;
+}
 export const decodeBuses = (buses: TekBuses, shown: Shown, s: TekScope): BusDecode[] =>
   buses.flatMap((b, slot) => (b ? [{ slot, ...decodeBus(b, shown, s) }] : []));
 

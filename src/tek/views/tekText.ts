@@ -4,6 +4,7 @@ import { t } from '../../i18n';
 import { fmtTime, fmtVolt } from '../../format';
 import type { RunState } from '../../views/ScopeRun';
 import { DIVS_X, recordWindow, thrGroup, zoomFactor, type TekAcqMode, type TekChannel, type TekDig, type TekRecord, type TekScope } from '../model';
+import { idBits, patternText, wordBits, type TekBusTrig } from '../busTrig';
 import { DIG_SRC, hasUpper, isDigSrc, srcName, type TekTrig, type TekTrigType } from '../trig';
 
 import { fmtPoints, fmtRate } from '../../views/channelText';
@@ -44,10 +45,21 @@ const levelText = (tr: TekTrig, dig: TekDig) => {
 // The pattern's inputs that count ("CH1=1 D3=0"), and its clock.
 const logicText = ({ inputs, clk, edge }: TekTrig['logic']) =>
   [t('pattern'), ...[...inputs].flatMap((v, i) => (v === 'X' ? [] : [`${srcName(i)}=${v}`])), clk >= 0 && `${srcName(clk)} ${SLOPE[edge]}`].filter(Boolean).join(' ');
-export function trigText(tr: TekTrig, dig: TekDig): string {
+// A bus trigger: the bus, and what in it ("CAN ID 123 DE AD").
+const BUS_ON = { start: 'start', rstart: 'repeated start', stop: 'stop', sync: 'sync', frame: 'frame type', end: 'end', ack: 'no acknowledge', error: 'error', wake: 'wake-up', sleep: 'sleep' } as const;
+const QUAL = { EQ: '', UNEQ: '≠ ', LESS: '< ', LESSEQ: '≤ ', MORE: '> ', MOREEQ: '≥ ', IN: '', OUT: '∉ ' } as const;
+function busText({ bus, cond }: TekBusTrig) {
+  if (!bus) return t('bus');
+  const kind = bus.kind.toUpperCase(), { on } = cond;
+  if (on !== 'id' && on !== 'data' && on !== 'iddata') return `${kind} ${t(BUS_ON[on])}`;
+  const range = cond.qual === 'IN' || cond.qual === 'OUT', words = (p: string) => patternText(p, wordBits(bus));
+  const data = `${QUAL[cond.qual]}${words(cond.data)}${range ? `…${words(cond.hi)}` : ''}`;
+  return [kind, ...(on === 'data' ? [] : [`ID ${patternText(cond.id, idBits(bus, cond.ext))}`]), ...(on === 'id' ? [] : [data])].join(' ');
+}
+export function trigText(tr: TekTrig, dig: TekDig, bus: TekBusTrig): string {
   if (tr.type === 'logic') return logicText(tr.logic);
   if (tr.type === 'sethold') return `${t('setup/hold')} ${srcName(tr.sethold.clk)} ${SLOPE[tr.sethold.edge]} ${tr.sethold.data}`.trim();
-  if (tr.type === 'bus') return t('bus');
+  if (tr.type === 'bus') return busText(bus);
   return tr.src === -1 ? t('other source') : `${tr.src < 0 ? t('AC line') : srcName(tr.src)} ${LOOKS[tr.type]!(tr)}${levelText(tr, dig)}`;
 }
 

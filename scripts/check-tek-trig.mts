@@ -6,6 +6,7 @@ import { until } from './fake-device.mts';
 import { localBridge, pageSocket } from './fake-net.mts';
 import { FakeTek, serveFakeTek } from './tek-fake.mts';
 import { connect, disconnect, scopeData, setRun } from '../src/tek/io/index.ts';
+import { BUS_TRIG_INITIAL } from '../src/tek/busTrig.ts';
 import { ACQ_MODES, acqOf, bytesFor, curveFrame, interpFor, preamble, settingCommands, unscaled, type TekScope } from '../src/tek/model.ts';
 import { patchTekLevel, patchTekTrig, TEK_INITIAL, useTek } from '../src/tek/store.ts';
 import { COUPLINGS, DIG_SRC, hasFields, hasUpper, LINE_SRC, LOGIC_FNS, NO_INPUTS, TRIG_INITIAL, trigAnswers, trigCommands, trigOf, trigQuery, type TekTrig, type TekTrigType, VIDEO_STDS } from '../src/tek/trig.ts';
@@ -44,7 +45,7 @@ const pattern = (at: Record<number, string>) => [...NO_INPUTS].map((x, i) => at[
   assert.deepEqual(from({ logic: { ...TRIG_INITIAL.logic, clk: 2, inputs: pattern({ 0: '1', [DIG_SRC + 3]: '0' }) } }), ['LOGIc:INPut:CLOCk:SOUrce CH3', 'LOGIc:INPut:CH1 HIGH', 'LOGIc:INPut:D3 LOW']);
   assert.deepEqual(from({ sethold: { ...TRIG_INITIAL.sethold, clk: DIG_SRC, data: 'CH2,D1' } }), ['SETHold:CLOCk:SOUrce D0', 'SETHold:DATa:SOUrce CH2,D1']);
   assert.deepEqual(from({}, { sethold: { ...TRIG_INITIAL.sethold, data: '' } }), []);
-  assert.deepEqual(from({ type: 'bus' }), [], 'a bus trigger is the scope\'s own');
+  assert.deepEqual(from({ type: 'bus' }), ['TYPe BUS'], 'its bus and condition: check-tek-bustrig');
 }
 
 // ---------------------------------------------------------------- acquisition, text and markers
@@ -69,7 +70,7 @@ const pattern = (at: Record<number, string>) => [...NO_INPUTS].map((x, i) => at[
   assert.equal(unscaled({ ...p, ymult: 1 / 256 }), true, 'no capture yet, at 2 bytes too');
 
   const dig = { ...TEK_INITIAL.scope.dig, thr: [1.4, 0.9] as [number, number] };
-  const text = (t: Partial<TekTrig>) => trigText({ ...TRIG_INITIAL, levels: [1.2, 0, 0, 0], uppers: [2, 0, 0, 0], ...t }, dig);
+  const text = (t: Partial<TekTrig>) => trigText({ ...TRIG_INITIAL, levels: [1.2, 0, 0, 0], uppers: [2, 0, 0, 0], ...t }, dig, BUS_TRIG_INITIAL);
   const g = TRIG_INITIAL;
   assert.deepEqual([
     text({}), text({ src: LINE_SRC }), text({ type: 'width', width: { ...g.width, when: 'MORE', t: 1e-6 } }), text({ type: 'width', width: { ...g.width, pol: 'NEG', when: 'WIT', lo: 1e-6, hi: 2e-6 } }),

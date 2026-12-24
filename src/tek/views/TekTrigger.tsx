@@ -9,9 +9,12 @@ import { NumField } from '../../views/NumField';
 import { PatternLine } from '../../views/PatternLine';
 import { Fold } from '../../views/ScopeCapture';
 import { LevelField } from '../../views/ScopeFields';
+import { busSources } from '../bus';
+import { startBusTrigger } from '../io/buses';
 import { digLabel, THRESHOLD, thrGroup, type TekScope } from '../model';
 import { patchTekDig, patchTekLevel, patchTekTrig, useTek } from '../store';
 import { COUPLINGS, DIG_SRC, hasFields, hasUpper, HOLD, HOLDOFF, isDigSrc, LINE_SRC, LOGIC_FNS, NO_INPUTS, SETUP, srcName, TEK_TRIG_TIME, VIDEO_STDS, type TekTrig, type TekTrigType } from '../trig';
+import { BusTriggerControls, LevelsHalfway } from './TekBusTrigger';
 import { levelRange } from './tekHandles';
 import { trigText } from './tekText';
 
@@ -27,6 +30,7 @@ const HINT: Partial<Record<TekTrigType, string>> = {
   rise: 'An edge that takes more or less than the time set from one level to the other.',
   logic: 'Channels and lines at set levels. Click one to change it: 1 high, 0 low, X either.',
   sethold: 'Data that changes too close to the clock\'s edge.',
+  bus: 'A message, or what is in it, found by the scope itself.',
 };
 const tr = <T,>(opts: readonly Opt<T>[]) => opts.map((o) => ({ ...o, label: t(o.label), title: o.title && t(o.title) }));
 const EDGE_OPTS: Opt<'RIS' | 'FALL'>[] = [{ id: 'RIS', label: '↑', title: 'Rising' }, { id: 'FALL', label: '↓', title: 'Falling' }];
@@ -38,14 +42,13 @@ const setGroup = <K extends 'width' | 'timeout' | 'runt' | 'rise' | 'logic' | 's
   patchTekTrig({ [k]: { ...useTek.getState().scope.trig[k], ...p } });
 
 export function TekTriggerFold({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  const scope = useTek((s) => s.scope), tr0 = scope.trig, [note, setNote] = useState<string | null>(null);
-  // A bus trigger is set on the scope: shown, not offered.
-  const types = [...tr(TYPES), ...(tr0.type === 'bus' ? [{ id: 'bus' as const, label: t('Bus (set on the scope)'), disabled: true }] : [])];
+  const scope = useTek((s) => s.scope), hasBus = useTek((s) => !!s.info?.busTrig.length), tr0 = scope.trig, [note, setNote] = useState<string | null>(null);
+  const types = [...tr(TYPES), ...(tr0.type === 'bus' || hasBus ? [{ id: 'bus' as const, label: t('Bus') }] : [])];
   const Controls = CONTROLS[tr0.type], hint = HINT[tr0.type];
   return (
-    <Fold title={t('Trigger')} summary={trigText(tr0, scope.dig)} {...{ open, onToggle }}>
+    <Fold title={t('Trigger')} summary={trigText(tr0, scope.dig, scope.busTrig)} {...{ open, onToggle }}>
       <div className="space-y-3">
-        <Row label={t('Type')}><Select label={t('Trigger type')} value={tr0.type} options={types} onChange={(type) => { setNote(null); patchTekTrig(typeChange(scope, type)); }} /></Row>
+        <Row label={t('Type')}><Select label={t('Trigger type')} value={tr0.type} options={types} onChange={(type) => { setNote(null); if (type === 'bus') startBusTrigger(); else patchTekTrig(typeChange(scope, type)); }} /></Row>
         {hint && <p className="text-xs text-muted">{t(hint)}</p>}
         {Controls && <Controls scope={scope} setNote={setNote} />}
         <NumField label={t('Holdoff')} value={tr0.holdoff} unit="s" {...HOLDOFF} fmt={fmtTime} onSet={(holdoff) => patchTekTrig({ holdoff })} setNote={setNote} />
@@ -63,7 +66,7 @@ function typeChange(s: TekScope, type: TekTrigType): Partial<TekTrig> {
 }
 
 type P = { scope: TekScope; setNote: (n: string | null) => void };
-const CONTROLS: Partial<Record<TekTrigType, (p: P) => React.ReactNode>> = { edge: EdgeControls, width: WidthControls, timeout: TimeoutControls, runt: RuntControls, rise: RiseControls, logic: LogicControls, sethold: SetHoldControls, video: VideoControls };
+const CONTROLS: Partial<Record<TekTrigType, (p: P) => React.ReactNode>> = { edge: EdgeControls, width: WidthControls, timeout: TimeoutControls, runt: RuntControls, rise: RiseControls, logic: LogicControls, sethold: SetHoldControls, video: VideoControls, bus: BusControls };
 
 const Time = ({ label, value, range = TEK_TRIG_TIME, onSet, setNote }: { label: string; value: number; range?: { lo: number; hi: number }; onSet: (v: number) => void; setNote: P['setNote'] }) =>
   <NumField label={label} value={value} unit="s" {...range} fmt={fmtTime} onSet={onSet} setNote={setNote} />;
@@ -170,6 +173,14 @@ function VideoControls({ scope, setNote }: P) {
     <Row label={t('Trigger on')}><Select label={t('Video sync')} value={v.sync} options={tr<TekTrig['video']['sync']>([{ id: 'ALLL', label: 'All lines' }, { id: 'NUM', label: 'Line number' }, { id: 'ALLF', label: 'All fields' }, ...(hasFields(v.std) ? [{ id: 'ODD', label: 'Odd fields' }, { id: 'EVEN', label: 'Even fields' }] as const : [])])} onChange={(sync) => set({ sync })} /></Row>
     {v.sync === 'NUM' && <NumField label={t('Line')} value={v.line} unit="" lo={1} hi={3000} fmt={String} onSet={(line) => set({ line: Math.round(line) })} setNote={setNote} />}
     <Row label={t('Sync pulse')}><Seg size="xs" value={v.pol} options={tr([{ id: 'POS', label: 'Positive' }, { id: 'NEG', label: 'Negative' }] as const)} onChange={(pol) => set({ pol })} /></Row>
+  </>;
+}
+
+function BusControls({ scope, setNote }: P) {
+  const { bus } = scope.busTrig;
+  return <>
+    <BusTriggerControls setNote={setNote} />
+    {bus && <><Thresholds scope={scope} of={busSources(bus)} /><LevelsHalfway bus={bus} /></>}
   </>;
 }
 

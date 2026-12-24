@@ -7,6 +7,7 @@ import { FakeTek, FakeUsbTek, serveFakeTek } from './tek-fake.mts';
 import { fakeWebUsb, noWebUsb } from './fake-usbtmc.mts';
 import { localBridge } from './fake-net.mts';
 import { logicAt, logicBit } from '../src/lanes.ts';
+import { BUS_TRIG_INITIAL } from '../src/tek/busTrig.ts';
 import { AFG_FUNCS, afgCommands, afgFn, afgOf, bandwidths, dvmCommands, dvmOf, dvmReadingOf, dvmReadQuery, isMeasEvent, digLogic, digOf, MATH_KEY, chOf, columns, curveFrame, preamble, preambleFits, recordWindow, scpiCut, screenWindow, settingCommands, stepIn, takenWith, TDIVS, units, vdivs, viewWindow, zoomOf, zoomRange, zoomScales, type TekAfg, type TekScope } from '../src/tek/model.ts';
 import { DIG_SRC, LINE_SRC, TRIG_INITIAL, trigAnswers, trigCommands, trigOf, trigQuery, trigSrcOf, type TekTrig } from '../src/tek/trig.ts';
 import { autoset, clearHistory, clearRef, connect, csvParts, disconnect, dvmCsv, dvmLog, dvmReset, dvmTrend, force, freezeRef, historyOn, loadRefCsv, pauseDvm, scopeData, setRun, showHistory } from '../src/tek/io/index.ts';
@@ -157,9 +158,9 @@ const cat = (...p: (string | Uint8Array)[]) => {
   assert.deepEqual([1000, 1e5, 1.25e6, 2e7].map(fmtPoints), ['1 k', '100 k', '1.25 M', '20 M']);
   assert.deepEqual([500, 2.5e6, 1.5625e9].map(fmtRate), ['500 S/s', '2.5 MS/s', '1.56 GS/s']);
   const dig = { on: Array<boolean>(16).fill(false), thr: [1.4, 0.9] as [number, number] };
-  assert.equal(trigText({ ...TRIG_INITIAL, src: 1, slope: 'FALL', levels: [0, 0.12, 0, 0] }, dig), 'CH2 ↓ 120 mV');
-  assert.equal(trigText({ ...TRIG_INITIAL, src: -1 }, dig), 'other source');
-  assert.equal(trigText({ ...TRIG_INITIAL, src: DIG_SRC + 9 }, dig), 'D9 ↑ 900 mV', 'a line: its group\'s threshold');
+  assert.equal(trigText({ ...TRIG_INITIAL, src: 1, slope: 'FALL', levels: [0, 0.12, 0, 0] }, dig, BUS_TRIG_INITIAL), 'CH2 ↓ 120 mV');
+  assert.equal(trigText({ ...TRIG_INITIAL, src: -1 }, dig, BUS_TRIG_INITIAL), 'other source');
+  assert.equal(trigText({ ...TRIG_INITIAL, src: DIG_SRC + 9 }, dig, BUS_TRIG_INITIAL), 'D9 ↑ 900 mV', 'a line: its group\'s threshold');
   // TRIGger:STATE? as the MDO3104 answered (VERBose on), and short (off).
   // The VirtualBench's words: TRIG, ARM, AUTO, STOP (long and short forms).
   assert.deepEqual(['TRIGGER', 'AUTO', 'READY', 'SAVE', 'ARMED', 'SAV', 'TRIG', 'REA'].map((x) => runState(x, 'RUN')),
@@ -405,7 +406,7 @@ globalThis.WebSocket = class extends Plain {
   // Connect: identity, headers off, the transfer format, the settings as the scope has them.
   await connect(net);
   assert.equal(tek().link, 'connected', tek().error ?? '');
-  assert.deepEqual(tek().info, { maker: 'TEKTRONIX', model: 'MDO3104', serial: 'FAKE0001', fw: 'v1.30', channels: 4, lines: 16, bandwidth: 1e9, via: 'net', link: 'VXI-11', afg: true, dvm: true, rf: 3e9 });
+  assert.deepEqual(tek().info, { maker: 'TEKTRONIX', model: 'MDO3104', serial: 'FAKE0001', fw: 'v1.30', channels: 4, lines: 16, bandwidth: 1e9, via: 'net', link: 'VXI-11', afg: true, dvm: true, rf: 3e9, busTrig: ['uart', 'lin', 'can', 'i2c', 'spi'] });
   assert.equal(fake.headerOn, false);
   assert.equal(fake.data.enc, 'RIBINARY');
   assert.equal(fake.data.stop, 20_000_000, 'the whole record, whatever its length');

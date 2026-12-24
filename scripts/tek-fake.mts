@@ -16,6 +16,7 @@ import { createServer, type Socket } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { listening, localBridge, pageSocket } from './fake-net.mts';
 import { FakeUsbTmc } from './fake-usbtmc.mts';
+import { FakeBusTrig } from './tek-fake-bustrig.mts';
 import { FakeTrig } from './tek-fake-trig.mts';
 import { FakeRf } from './tek-fake-rf.mts';
 
@@ -63,6 +64,8 @@ export class FakeTek {
   ch: Ch[] = [0, 1, 2, 3].map((k) => ({ on: k === 0, scale: k === 0 ? 1 : 0.2, pos: 0, offset: 0, coupling: 'DC', bw: FULL_BW, term: 1e6, gain: k === 0 ? 0.1 : 1, inv: false, deskew: 0, label: '' }));
   horiz = { scale: 4e-4, delayOn: true, delay: 0, pos: 50, recLen: 10_000 };
   trig = new FakeTrig(); // scripts/tek-fake-trig.mts
+  busTrig = new FakeBusTrig(); // scripts/tek-fake-bustrig.mts
+  busOpts = 'EMBD:Embedded serial bus,COMP:Computer serial bus,AUTO:Automotive serial bus,'; // '' none
   // navg: a power of two; nenv: 0 for INFINITE; fast: FastAcq, an MDO's: a 1000-point record and no CURVe? answered
   // (event 221) while on, turned off by another mode or record length. left: captures a single run still takes.
   acq = { on: true, stopAfter: 'RUNSTOP', mode: 'SAMPLE', count: 0, navg: 16, nenv: 0, fast: false, left: 0 };
@@ -341,11 +344,12 @@ export class FakeTek {
     const num = (a: string) => +a;
     const onOff = (a: string) => /^(ON|1)$/i.test(a);
     const f = (v: number) => String(+v.toPrecision(6));
+    const env = { header, f, event: (code: number, text: string) => this.event(code, text, code === 221 ? 0x10 : 0x20), long: () => this.verbose };
     return [
       [/^\*IDN$/, () => `TEKTRONIX,${this.model},FAKE0001,CF:91.1CT FV:v1.30`, null],
       [/^\*ESR$/, () => { const v = this.esr; this.esr = 0; return String(v); }, null],
       [/^\*OPC$/, () => '1', null],
-      [/^\*OPT$/, () => `MSO:Mixed Signal Oscilloscope,${this.hasAfg ? 'AFG:Arbitrary Function Generator,' : ''}${this.hasDvm ? 'DVM:Digital Voltmeter,' : ''}SA:Spectrum analyzer`, null],
+      [/^\*OPT$/, () => `MSO:Mixed Signal Oscilloscope,${this.hasAfg ? 'AFG:Arbitrary Function Generator,' : ''}${this.hasDvm ? 'DVM:Digital Voltmeter,' : ''}${this.busOpts}SA:Spectrum analyzer`, null],
       ...(this.hasAfg ? [...this.afgTable(num, onOff, f), ...this.arbTable()] : []),
       ...(this.hasDvm ? this.dvmTable(onOff) : []),
       ...(this.hasRf() ? this.rf.table(header, () => this.toRf()) : []),
@@ -385,7 +389,7 @@ export class FakeTek {
       [header('HORizontal:POSition'), () => f(this.horiz.pos), (_m, a) => { this.horiz.pos = Math.min(100, Math.max(0, num(a))); }],
       [header('HORizontal:RECOrdlength'), () => String(this.horiz.recLen), (_m, a) => { this.horiz.recLen = RECORD_LENGTHS.find((n) => n >= num(a)) ?? 10_000_000; this.acq.fast = false; }],
       [header('HORizontal:SAMPLERate'), () => f(Math.min(1 / MIN_XINCR, this.horiz.recLen / (10 * this.horiz.scale))), null],
-      ...this.trig.table({ header, f, event: (code, text) => this.event(code, text, code === 221 ? 0x10 : 0x20), long: () => this.verbose, dig: this.dig, reach: (k) => 8 * this.ch[k].scale }),
+      ...this.trig.table({ ...env, dig: this.dig, reach: (k) => 8 * this.ch[k].scale }), ...this.busTrig.table(env, !!this.busOpts),
       [header('TRIGger'), null, (_m, a) => { if (/^FORC/i.test(a)) { this.forces++; this.tick(true); } }],
       [header('TRIGger:STATE'), () => (this.acq.on ? 'TRIGGER' : 'SAVE'), null],
       [header('ACQuire:STATE'), () => (this.acq.on ? '1' : '0'), (_m, a) => { this.acq.on = /^(RUN|ON|1)$/i.test(a); const { mode, navg, nenv } = this.acq; this.acq.left = mode === 'AVERAGE' ? navg : mode === 'ENVELOPE' ? nenv || 1 : 1; }],

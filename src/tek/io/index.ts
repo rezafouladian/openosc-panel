@@ -9,6 +9,7 @@ import type { Frame } from '../../frame';
 import { lanesCsv, type Logic } from '../../lanes';
 import { acqQuery, bytesFor, acqOf, AFG_QUERY, CH_ANSWERS, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_QUERY, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, horizOf, partRange, preamble, preambleFits, settingCommands, turned, unscaled, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope } from '../model';
 import { decodedCsv } from '../bus';
+import { BUS_WHICH, busTrigOf, busTrigQuery, BUS_TRIG_INITIAL, trigKinds, whichBus, type TekBusTrig } from '../busTrig';
 import { DIG_LINES, trigAnswers, trigOf, trigQuery } from '../trig';
 import { RF_ANSWERS, RF_QUERY, RF_TRACES, rfCommands, rfOf, rfShown, rfSlack, type TekRf } from '../rf';
 import { TEK_INITIAL, tekView, useTek, type TekState } from '../store';
@@ -91,13 +92,20 @@ async function readSettings(c: TekConn): Promise<Settings> {
   let at = 0;
   const take = (len: number) => a.slice(at, (at += len)); // the answers, in the queries' order
   const scope: TekScope = {
-    ch: chans.map(() => chOf(take(CH_ANSWERS))), ...horizOf(take(5)), trig: trigOf(take(trigAnswers(n, lines)), n, lines), ...acqOf(take(hasFast() ? 6 : 5)), zoom: zoomOf(take(5)),
+    ch: chans.map(() => chOf(take(CH_ANSWERS))), ...horizOf(take(5)), trig: trigOf(take(trigAnswers(n, lines)), n, lines), busTrig: get().scope.busTrig, ...acqOf(take(hasFast() ? 6 : 5)), zoom: zoomOf(take(5)),
     dig: lines ? digOf(take(DIG_LINES + 2)) : get().scope.dig,
   };
   const out: Settings = { scope, afg: null, dvm: null, rf: null, asked };
   for (const o of has) Object.assign(out, { [o.k]: o.of(take(o.len)) });
+  if (scope.trig.type === 'bus') scope.busTrig = await readBusTrig(c);
   if (out.rf) c.slack = rfSlack(out.rf);
   return out;
+}
+// The bus trigger's own (~15 ms), only while it is on: the scope has a set a protocol a bus. One the panel does not
+// offer, or whose option is missing (its queries would go unanswered), is left as it is.
+async function readBusTrig(c: TekConn): Promise<TekBusTrig> {
+  const { n, kind } = whichBus(await c.query(BUS_WHICH));
+  return kind && get().info?.busTrig.includes(kind) ? busTrigOf(await c.query(busTrigQuery(n, kind)), n, kind) : { ...BUS_TRIG_INITIAL, n };
 }
 // FastAcq: the MDO models' (as the RF input is).
 const hasFast = () => !!get().info?.rf;
@@ -141,11 +149,12 @@ function wrote(cmds: string[]) {
 // One run at a time; edits made meanwhile go out together in one more run.
 function flush() {
   if (flushing) { again = true; return; }
+  const c = conn;
   flushing = (async () => {
     try {
       do { again = false; await flushNow(); } while (again);
     } catch (e) {
-      if (!conn?.closed) fail(errText(e));
+      if (conn === c && !c?.closed) fail(errText(e)); // not when Disconnect came in the middle
     } finally {
       flushing = null;
     }
@@ -630,7 +639,7 @@ export async function connect(to: TekTarget) {
     const afg = opts.includes('AFG'), dvm = opts.includes('DVM');
     // An MDO has the RF input (MSO and DPO models have none); its span is the analog bandwidth, or 3 GHz with option SA.
     const rf = /^MDO/i.test(model) ? +String((await c.query('CONFIGuration:RF:BANDWidth?'))[0]) || 0 : 0;
-    set({ info: { maker, model, serial, fw: fw?.replace(/^.*FV:/, '') ?? '', channels: +chans || 4, lines, bandwidth: +bw || 1e9, via: c.via, link: c.name, afg, dvm, rf } });
+    set({ info: { maker, model, serial, fw: fw?.replace(/^.*FV:/, '') ?? '', channels: +chans || 4, lines, bandwidth: +bw || 1e9, via: c.via, link: c.name, afg, dvm, rf, busTrig: trigKinds(opts) } });
     await c.errors(); // empties the queue: earlier sessions' events are not this one's
     const settings = await readSettings(c);
     if (s !== session) { c.close(); return; }
