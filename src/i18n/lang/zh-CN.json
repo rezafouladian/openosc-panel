@@ -382,7 +382,6 @@
   "No frame from the trigger channel yet": "尚无来自触发通道的帧",
   "No frame yet": "尚无帧",
   "No markers": "无标记",
-  "No MATH trace": "没有 MATH 波形",
   "No OpenOSC reply to *IDN?": "OpenOSC 未响应 *IDN?",
   "No overview of this record": "此记录没有概览",
   "No parts yet. Each settled part adds one row; lift the probes between parts.": "尚无元件。每个稳定的元件会新增一行；更换元件时请抬起表笔。",

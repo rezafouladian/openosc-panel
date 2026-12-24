@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import { IMP_R, type BodePt } from '../bodeMath';
 import type { FftSpan, FftWindow } from '../fft';
 import type { Persist } from '../device';
-import type { ChMath, Interp } from '../frame';
+import { CH_MATH_OFF, type ChMath, type Interp } from '../frame';
 import type { CursorMode, FftScale, SaveState, XyStyle } from '../store';
 import { BUS_SLOTS, type VbBus, type VbBuses } from './bus';
 import type { DevWindow } from './devFft';
@@ -75,7 +75,7 @@ export type VbState = {
   zoom: VbView | null; // a window of the record (io/scope.ts zoomScope; stopped, or deep memory), null: the whole record
   deepOk: boolean; // deep memory can run: its event session opened (io/deep.ts)
   // The spectrum under the plot (views/VbFft.tsx), as the ZOYI's: on, the channel (0–3), and its view settings.
-  // MATH: source a op source b (channels 0–3), view-only (io/scope.ts mathTrace), as the ZOYI's; mathR: its ÷ R (Ω).
+  // MATH of channels 0–3, view-only (frame.ts chMath), as the ZOYI's; mathR: its ÷ R (Ω).
   // X-Y: one source against another (0–3 a channel, model.ts MATH_KEY MATH), view-only, as the ZOYI's.
   xy: boolean; xyStyle: XyStyle; xyAxes: { x: number; y: number };
   // The readouts under the scope (`${source}:${readout}`: source 0–3 a channel, 4 MATH; meas.ts MEAS_KEYS), in the
@@ -129,7 +129,7 @@ export const VB_INITIAL = {
   persist: 0,
   refSeq: 0,
   xy: false, xyStyle: 'dots' as XyStyle, xyAxes: { x: 0, y: 1 },
-  math: { op: 'OFF', a: 0, b: 1, scale: 1, offsetDiv: 0, perR: false } as ChMath, mathR: IMP_R.initial, mathSeq: 0,
+  math: CH_MATH_OFF, mathR: IMP_R.initial, mathSeq: 0,
   fft: false, fftSrc: 0, fftWin: 'HANN' as FftWindow, fftScale: 'DBV' as FftScale, fftSpan: 'AUTO' as FftSpan, fftMarkers: false, fftHarm: false,
   fftDev: false, fftDevWin: 'Hanning' as DevWindow, fftRecord: false,
   gen: { shape: 'Sine' as VbShape, freq: 1000, amp: 1, offset: 0, duty: 50, out: false },

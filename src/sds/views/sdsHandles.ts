@@ -77,9 +77,3 @@ export function sdsWheel(s: SdsScope, over: string | null, dir: 1 | -1): Partial
   const tdiv = stepIn(TDIVS, s.tdiv, dir);
   return tdiv === s.tdiv ? null : { tdiv };
 }
-
-// Digital zoom is local to the downloaded screen. The overview and the cursor readouts use the same window.
-export function viewWindow(s: SdsScope, { center, factor }: { center: number; factor: number }) {
-  const full = DIVS_X * s.tdiv, span = full / factor;
-  return { t0: s.trdl + (center - 0.5) * full - span / 2, span };
-}

@@ -1,6 +1,6 @@
 // The VirtualBench scope's trace canvas: the ZOYI scope's grid and markers (views/scopeCanvas.ts), four channels.
 // Pure drawing from the traces and settings it is given.
-import { mathUnit, type Frame, type Interp, type XyAxisData } from '../../frame';
+import { mathUnit, perROp, xyValues, type Frame, type Interp, type XyAxisData } from '../../frame';
 import { t } from '../../i18n';
 import { colors } from '../../theme';
 import { fitCanvas } from '../../ui';
@@ -58,7 +58,7 @@ export const xySourceName = (src: number) => (src === MATH_KEY ? 'MATH' : `CH${s
 
 // An axis's samples on its scale and position; null when its source wasn't captured (a channel off, MATH off).
 function xyAxisOf(src: number, s: VbScope, traces: VbTrace[], math: Frame | null, st: XyState): XyAxisData | null {
-  if (src === MATH_KEY) return math && { v: math.volts, scale: st.math.scale, offsetDiv: st.math.offsetDiv };
+  if (src === MATH_KEY) return math && { v: xyValues(math)!, scale: st.math.scale, offsetDiv: st.math.offsetDiv };
   const f = s.ch[src]?.on ? traces.find((tr) => tr.ch === src)?.frame : undefined;
   return f ? { v: f.volts, scale: s.ch[src].vdiv, offsetDiv: s.ch[src].offsetDiv } : null;
 }
@@ -74,7 +74,7 @@ export function drawVbXy(c: HTMLCanvasElement, s: VbScope, traces: VbTrace[], ma
     return false;
   }
   const unit = (k: number) => (k === MATH_KEY ? mathUnit(st.math.op, st.math.perR) : 'V');
-  const code = Math.max(0, ...traces.map((tr) => tr.frame.scale?.yinc ?? 0)), r = st.math.perR ? st.mathR : 1;
+  const code = Math.max(0, ...traces.map((tr) => tr.frame.scale?.yinc ?? 0)), r = st.math.perR && perROp(st.math.op) ? st.mathR : 1;
   plotXy(g, W, H, X, Y, { style: st.xyStyle, pointer, ux: unit(x), uy: unit(y), floor: code / r, color: y === MATH_KEY ? colors().math : colors().ch[y] }, dpr);
   return true;
 }

@@ -784,7 +784,20 @@ await until(() => fake.autoTimeout === autoFor(tdiv0), 'timeout back with the ti
   assert.ok(Number.isFinite(scopeData.meas.get(MATH_KEY)?.vpp), 'MATH measured');
   vb().set({ math: { ...vb().math, op: 'MUL', perR: true }, mathR: 50 });
   assert.ok(same(scopeData.math?.volts, scopeData.traces[0].frame.volts, scopeData.traces[1].frame.volts, (p, q) => (p * q) / 50), 'CH1 × CH2 ÷ 50 Ω');
-  vb().set({ math: { ...vb().math, b: 2 } });
+  // The one-channel operations need their input alone; the integral is 0 where the view starts, also after a zoom of the
+  // stopped capture, and ends as the input's area over the view.
+  vb().set({ math: { ...vb().math, op: 'DIV', perR: false } });
+  const [p1, p2] = scopeData.traces.map((x) => x.frame), dv = scopeData.math!;
+  assert.ok(dv.volts.every((v, i) => dv.off?.[i] || (p2.volts[i] === 0 ? v === 0 : Math.abs(v - p1.volts[i] / p2.volts[i]) < 1e-3 * Math.abs(v) + 1e-6)), 'CH1 ÷ CH2 per sample');
+  vb().set({ run: false, math: { ...vb().math, op: 'INT', b: 2 } });
+  const zeroAt = () => { const f = scopeData.math!, w = vb().zoom ?? { t0: -(vb().scope.pos / 100) * 10 * vb().scope.tdiv }; return f.volts[Math.min(f.volts.length - 1, Math.max(0, Math.round((w.t0 - f.xorig) / f.xinc)))]; };
+  assert.equal(zeroAt(), 0, 'the integral of CH1, CH3 off: 0 at the screen\'s left');
+  const before = scopeData.math, seq = vb().mathSeq;
+  zoomScope({ step: -1, at: 0.9 });
+  assert.ok(vb().zoom && scopeData.math !== before && vb().mathSeq > seq, 'worked out again as the view moves');
+  assert.equal(zeroAt(), 0, 'and 0 at the zoom\'s left');
+  resetZoom();
+  vb().set({ run: true, math: { ...vb().math, op: 'SUB' } });
   assert.equal(scopeData.math, null, 'a source off: no MATH');
   assert.equal(scopeData.meas.has(MATH_KEY), false, 'nor its measurements');
   vb().set({ math: VB_INITIAL.math, mathR: VB_INITIAL.mathR });

@@ -158,7 +158,7 @@ function xyMath([a, b]: [Frame, Frame], m: MathSet) {
 }
 
 // X-Y has no edge to clamp to: an off-scale ratio sample is NaN, drawn nowhere and out of the hover mean.
-const xyValues = (f: Frame | null) => (f?.off ? f.volts.map((x, i) => (f.off![i] ? NaN : x)) : f?.volts ?? null);
+export const xyValues = (f: Frame | null) => (f?.off ? f.volts.map((x, i) => (f.off![i] ? NaN : x)) : f?.volts ?? null);
 
 // MATH, as the meter's (docs/SCOPE_MATH.md, ui/scope/source.cpp), from samples only: the min of a sum is not the
 // sum of the mins. Two-channel operations take CH1 and CH2 of one acquisition (xyPair), the others `input` alone.
@@ -184,9 +184,10 @@ export function mathFrame(frames: Frame[], m: MathSet): Frame | null {
   return f;
 }
 
-function removeMean({ volts: v, off }: Frame) {
+// The mean of samples from…to − 1 taken off every sample.
+function removeMean({ volts: v, off }: Frame, from = 0, to = v.length) {
   let s = 0, n = 0;
-  for (let i = 0; i < v.length; i++) if (!off?.[i]) { s += v[i]; n++; }
+  for (let i = from; i < to; i++) if (!off?.[i]) { s += v[i]; n++; }
   const mean = n ? s / n : 0;
   for (let i = 0; i < v.length; i++) if (!off?.[i]) v[i] -= mean;
 }
@@ -198,9 +199,10 @@ function rawMath(frames: Frame[], m: MathSet, recDt: number): Frame | null {
   }
   const f = frames.find((x) => x.ch === m.input);
   if (!f || f.lo) return null;
-  const volts = m.op === 'INT' ? integral(f) : m.op === 'DIFF' ? derivative(f) : movingAverage(f, m.pts, recDt);
-  return { ch: f.ch, seq: f.seq, xinc: f.xinc, xorig: f.xorig, win: f.win, volts };
+  return ofOne(f, m.op, m.pts, recDt);
 }
+const ofOne = (f: Frame, op: MathOp, pts: number, recDt: number) =>
+  withVolts(f, op === 'INT' ? integral(f) : op === 'DIFF' ? derivative(f) : movingAverage(f, pts, recDt));
 
 const withVolts = (a: Frame, volts: Float32Array, off?: Uint8Array): Frame => ({ ch: a.ch, seq: a.seq, xinc: a.xinc, xorig: a.xorig, win: a.win, volts, off });
 
@@ -211,9 +213,9 @@ function combine(a: Frame, b: Frame, op: keyof typeof COMBINE, r: number) {
 }
 
 // Off scale where |CH2| is under half a CH2 code and CH1 isn't 0 (the meter's rule); 0 ÷ 0 = 0. Without CH2's
-// scale (contract devices) only an exact 0 counts.
-function ratio(a: Frame, b: Frame) {
-  const half = (b.scale?.yinc ?? 0) / 2, n = a.volts.length, volts = new Float32Array(n);
+// scale (contract devices) only an exact 0 counts. code: one CH2 code in volts.
+function ratio(a: Frame, b: Frame, code = b.scale?.yinc ?? 0) {
+  const half = code / 2, n = a.volts.length, volts = new Float32Array(n);
   let off: Uint8Array | undefined;
   for (let i = 0; i < n; i++) {
     const x = a.volts[i], y = b.volts[i];
@@ -273,14 +275,31 @@ const UNITS: Record<MathOp | 'OFF', [string, string]> = {
 };
 export const mathUnit = (op: MathOp | 'OFF', perR: boolean) => UNITS[op][perR ? 1 : 0];
 
-// MATH of two of a scope's channels (VirtualBench, Tektronix, Siglent: a and b, 0–3), view-only; scale and offsetDiv:
-// where it is drawn. chMath: of the traces shown (`r`: the ÷ R), null when off or a source has no trace; a clip in
-// either source is MATH's.
-export type ChMath = { op: 'OFF' | keyof typeof COMBINE; a: number; b: number; scale: number; offsetDiv: number; perR: boolean };
-export function chMath(traces: readonly { ch: number; frame: Frame }[], m: ChMath, r: number): Frame | null {
-  const a = traces.find((x) => x.ch === m.a)?.frame, b = traces.find((x) => x.ch === m.b)?.frame;
+// MATH of a scope's channels (VirtualBench, Tektronix, Siglent), view-only: a and b (0–3) for the two-channel
+// operations, a alone for the others; pts and ac as MathSet's, but pts counts the trace's own samples (as read, which
+// may be thinned); scale and offsetDiv: where it is drawn.
+export type ChMath = { op: 'OFF' | MathOp; a: number; b: number; scale: number; offsetDiv: number; perR: boolean; pts: number; ac: boolean };
+export const CH_MATH_OFF: ChMath = { op: 'OFF', a: 0, b: 1, scale: 1, offsetDiv: 0, perR: false, pts: 16, ac: false };
+// The time on screen: these scopes' traces can run past it, so it says where an integral is 0, how wide a derivative
+// looks and what AC takes the mean of. code: one ADC code of a channel in volts, where its frames don't carry it.
+export type MathView = { t0: number; span: number; code?: (ch: number) => number };
+// Whether a move of the view alone changes the result.
+export const followsView = (m: ChMath) => m.op !== 'OFF' && (m.ac || m.op === 'INT' || m.op === 'DIFF');
+
+// Of the traces shown (`r`: the ÷ R); null when off or a source has no trace. A clip in a source is MATH's, and so is a
+// ratio off scale.
+export function chMath(traces: readonly { ch: number; frame: Frame }[], m: ChMath, r: number, view: MathView): Frame | null {
+  const of = (ch: number) => traces.find((x) => x.ch === ch)?.frame, a = of(m.a), b = isPairOp(m.op) ? of(m.b) : a;
   if (m.op === 'OFF' || !a || !b || a.volts.length !== b.volts.length) return null;
-  return { ...combine(a, b, m.op, m.perR ? r : 1), clipped: !!(a.clipped || b.clipped) };
+  const n = a.volts.length, start = (view.t0 - a.xorig) / a.xinc, len = view.span / a.xinc;
+  const f = m.op === 'DIV' ? ratio(a, b, view.code?.(m.b))
+    : isPairOp(m.op) ? combine(a, b, m.op as keyof typeof COMBINE, m.perR ? r : 1)
+      : ofOne({ ...a, win: { first: 0, end: n, interval: a.xinc, start, len } }, m.op, m.pts, a.xinc);
+  if (m.ac) {
+    const from = Math.max(0, Math.ceil(start - 1e-6)), to = Math.min(n, Math.floor(start + len + 1e-6) + 1);
+    if (from < to) removeMean(f, from, to); else removeMean(f); // none of the trace on screen: all of it
+  }
+  return { ...f, win: a.win, clipped: !!(a.clipped || b.clipped || f.off) };
 }
 export const mathScaleNear = (x: number) =>
   MATH_SCALES.reduce((best, s) => (Math.abs(Math.log(s / x)) < Math.abs(Math.log(best / x)) ? s : best));

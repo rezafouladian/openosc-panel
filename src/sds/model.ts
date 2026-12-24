@@ -154,3 +154,9 @@ function triggerCommands(prev: SdsScope, cur: SdsScope): string[] {
   return out;
 }
 const TRIG_MODES: Record<SdsTrigMode, string> = { AUTO: 'AUTO', NORMAL: 'NORM', SINGLE: 'SINGLE', STOPPED: 'STOP' };
+
+// Digital zoom is local to the downloaded screen. The overview and the cursor readouts use the same window.
+export function viewWindow(s: SdsScope, { center, factor }: { center: number; factor: number }) {
+  const full = DIVS_X * s.tdiv, span = full / factor;
+  return { t0: s.trdl + (center - 0.5) * full - span / 2, span };
+}

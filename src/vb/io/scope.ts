@@ -8,10 +8,11 @@
 import { PERSIST_INFINITE } from '../../device';
 import { channelRefs } from '../../lanes';
 import { clamp } from '../../format';
-import { chMath, type Frame } from '../../frame';
+import type { Frame } from '../../frame';
+import { mathStale, updateMath } from '../../scopeAnalysis';
 import { addTraces, clearPersistence, newPersistence } from '../../persist';
 import { addMeas, measure, phaseDelay, type Meas, type MeasStat } from '../../meas';
-import { BW_LIMIT, CHANNEL_NAMES, DIVS_X, MATH_KEY, MIN_PRETRIGGER, deepRescale, deepWindow, nextTdiv, nextVbZoom, pickRate, PROBES, rangeFor, readLogic, readTraces, scopeCsv, screenWindow, TARGET_POINTS, TDIVS, VDIVS, type ScopeRead, type VbLogic, type VbRefs, type VbTrace, type VbZoomAct } from '../model';
+import { BW_LIMIT, CHANNEL_NAMES, DIVS_X, MIN_PRETRIGGER, deepRescale, deepWindow, nextTdiv, nextVbZoom, pickRate, PROBES, rangeFor, readLogic, readTraces, scopeCsv, screenWindow, TARGET_POINTS, TDIVS, VDIVS, type ScopeRead, type VbLogic, type VbRefs, type VbTrace, type VbZoomAct } from '../model';
 import { withParallel, type VbDecoded } from '../bus';
 import { deepRate, mainRead, readThumb, THUMB_POINTS, zoomScopeArgs, type VbThumb } from '../deep';
 import { completed, zoomReadScope } from './deep';
@@ -73,13 +74,12 @@ function persistRecord() {
 export const { freezeRef, clearRef, loadRefCsv } = channelRefs(scopeData, () => set({ refSeq: get().refSeq + 1 }));
 
 // MATH again from the held traces on a change of its settings (a stopped scope shows it at once too).
-function remath() {
-  scopeData.math = chMath(scopeData.traces, get().math, get().mathR); // its sources: one acquisition, the same time axis
-  if (scopeData.math) scopeData.meas.set(MATH_KEY, { ...measure(scopeData.math), clipped: !!scopeData.math.clipped });
-  else scopeData.meas.delete(MATH_KEY);
-}
+// Its sources: one acquisition, the same time axis.
+const viewOf = (s: VbState) => s.zoom ?? screenWindow(s.scope);
+const remath = () => updateMath(scopeData, get(), viewOf(get()));
+const viewMoved = (s: VbState, prev: VbState) => s.zoom !== prev.zoom || s.scope.tdiv !== prev.scope.tdiv || s.scope.pos !== prev.scope.pos;
 useVb.subscribe((s, prev) => {
-  if (s.math !== prev.math || s.mathR !== prev.mathR) { remath(); set({ mathSeq: s.mathSeq + 1 }); }
+  if (mathStale(s, prev, viewMoved(s, prev))) { remath(); set({ mathSeq: s.mathSeq + 1 }); }
 });
 
 // ---- Zoom (store `zoom`): the wheel, a drag with the cursors off, the zoom buttons, the overview bar. Of a stopped
@@ -138,7 +138,6 @@ useVb.subscribe((s, prev) => {
 useVb.subscribe((s, prev) => {
   if (s.deepOk !== prev.deepOk && s.scope.deep && s.link === 'connected' && prev.link === 'connected') void stopped(fitTiming).catch((e) => fail(errText(e)));
 });
-const viewMoved = (s: VbState, prev: VbState) => s.zoom !== prev.zoom || s.scope.tdiv !== prev.scope.tdiv || s.scope.pos !== prev.scope.pos;
 useVb.subscribe((s, prev) => { if (deepOf(s) && !s.run && !s.scopeBack && viewMoved(s, prev) && s.link === 'connected') void rezoom(); });
 
 // Stopped in deep memory: the view moves over the record the device still holds (its ConfigID stays good until the
@@ -466,7 +465,7 @@ async function capture(alive: () => boolean, gen: number): Promise<ScopeRead | n
 // Deep memory's frame: the window (the screen, or the zoom) and the thumbnail of the record (no analog channel:
 // none), and the lines of the window. The record stays readable after a Stop (rezoom).
 async function readDeep() {
-  const s = get(), record = deepWindow(s.scope), view = s.zoom ?? screenWindow(s.scope), rate = s.timing?.rate ?? deepRate(record.span);
+  const s = get(), record = deepWindow(s.scope), view = viewOf(s), rate = s.timing?.rate ?? deepRate(record.span);
   const on = s.scope.ch.filter((c) => c.on).length;
   const z = on ? await zoomReadScope(zoomScopeArgs(record, view, rate, TARGET_POINTS[s.via] / Math.sqrt(on), deepBar.buckets)) : null;
   const lines = anyDigital() ? await readDeepLogic(view, TARGET_POINTS[s.via]) : { logic: null, buses: null };

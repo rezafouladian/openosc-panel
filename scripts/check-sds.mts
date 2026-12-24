@@ -7,11 +7,11 @@ import { FakeSds, FakeUsbSds, serveFakeSds } from './sds-fake.mts';
 import { fakeWebUsb, noWebUsb } from './fake-usbtmc.mts';
 import { localBridge, pageSocket } from './fake-net.mts';
 import { Inbox } from '../src/inbox.ts';
-import { realMessage, sdsCut, TDIVS, vdivs } from '../src/sds/model.ts';
+import { realMessage, sdsCut, TDIVS, vdivs, viewWindow } from '../src/sds/model.ts';
 import { blockOf, codeOf, settingCommands, settingValue, STATUS_QUERY, statusOf, textOf, timeOf, voltOf, type SdsScope } from '../src/sds/model.ts';
 import { autoset, clearHistory, clearRef, connect, csvParts, disconnect, freezeRef, loadRefCsv, resetStats, sdsData, setRun, showHistory } from '../src/sds/io/index.ts';
 import { patchSdsChannel, patchSdsTrig, SDS_INITIAL, useSds } from '../src/sds/store.ts';
-import { levelRange, sdsDragPatch, sdsHandles, sdsWheel, trigAt, viewWindow, yAt } from '../src/sds/views/sdsHandles.ts';
+import { levelRange, sdsDragPatch, sdsHandles, sdsWheel, trigAt, yAt } from '../src/sds/views/sdsHandles.ts';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const cat = (...p: Uint8Array[]) => {
@@ -256,6 +256,17 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   assert.equal(sdsData.history.length, 1);
   s().set({ math: { ...s().math, op: 'SUB' } });
   assert.ok(sdsData.meas.has(4), 'math readouts on stopped record');
+  // The view's left is the integral's 0: a zoom of the held trace works it out again. ÷ knows a channel's code.
+  s().set({ math: { ...s().math, op: 'INT' } });
+  const left = () => { const f = sdsData.math!, w = viewWindow(s().scope, s().zoom); return f.volts[Math.max(0, Math.round((w.t0 - f.xorig) / f.xinc))]; };
+  assert.equal(left(), 0, 'the integral is 0 at the screen\'s left');
+  const whole = sdsData.math;
+  s().set({ zoom: { factor: 5, center: 0.5 } });
+  assert.ok(sdsData.math !== whole && left() === 0, 'and at the zoom\'s');
+  s().set({ zoom: { factor: 1, center: 0.5 }, math: { ...s().math, op: 'DIV' } });
+  const den = sdsData.traces.find((x) => x.ch === 1)!.frame, half = s().scope.ch[1].vdiv / 50;
+  assert.ok(den.volts.every((v, i) => !!sdsData.math!.off?.[i] === (Math.abs(v) < half && sdsData.traces.find((x) => x.ch === 0)!.frame.volts[i] !== 0)), '÷: off scale under half a code of CH2');
+  s().set({ math: { ...s().math, op: 'SUB' } });
   resetStats();
   await new Promise((r) => setTimeout(r, 130));
   assert.equal(s().frameSeq, held, 'no repeated stopped capture');

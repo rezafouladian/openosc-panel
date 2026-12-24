@@ -467,7 +467,7 @@ globalThis.WebSocket = class extends Plain {
 
   // MATH, the panel's own: CH1 + CH2 (the square and the sine), then CH1 − CH2; a readout source of its own, its
   // marker a handle; a change of it starts the statistics over and shows at once.
-  const math = { op: 'ADD', a: 0, b: 1, scale: 1, offsetDiv: -1, perR: false } as const;
+  const math = { ...tek().math, op: 'ADD', offsetDiv: -1 } as const;
   tek().set({ math });
   assert.ok(scopeData.math, 'MATH at once, from the traces held');
   await until(() => (scopeData.stats.get(`${MATH_KEY}:vpp`)?.run.n ?? 0) >= 2, 'MATH\'s readouts and statistics');
@@ -480,7 +480,19 @@ globalThis.WebSocket = class extends Plain {
   tek().set({ math: { ...math, op: 'SUB' } });
   assert.equal(scopeData.stats.get(`${MATH_KEY}:vpp`)?.run.n ?? 0, 0, 'another operation starts the statistics over');
   near(scopeData.meas.get(MATH_KEY)!.mean, 1.25, 0.05, 'CH1 − CH2');
+  // The square's integral over the screen: its mean (1.25 V) by the time, 0 at the screen's left; AC: level around 0.
+  tek().set({ math: { ...math, op: 'INT' } });
+  const area = () => { const f = scopeData.math!, scr = screenWindow(tek().scope), i = (tm: number) => Math.round((tm - f.xorig) / f.xinc); return [f.volts[Math.max(0, i(scr.t0))], f.volts[Math.min(f.volts.length - 1, i(scr.t0 + scr.span))], scr.span]; };
+  assert.equal(area()[0], 0, 'the integral starts at 0 at the screen\'s left');
+  near(area()[1] / area()[2], 1.25, 0.05, 'and ends at the mean × the time');
+  tek().set({ math: { ...math, op: 'INT', ac: true } });
+  const ig = scopeData.math!, scr = screenWindow(tek().scope), shown = ig.volts.filter((_, i) => { const tm = ig.xorig + i * ig.xinc; return tm >= scr.t0 - ig.xinc / 2 && tm <= scr.t0 + scr.span + ig.xinc / 2; });
+  near(shown.reduce((k, v) => k + v, 0) / shown.length / scr.span, 0, 1e-3, 'AC: its mean on screen is 0');
+  assert.ok(shown[0] < 0 && shown.at(-1)! > 0, 'so it runs from below 0 to above');
   patchTekChannel(1, { on: false });
+  await until(() => scopeData.traces.length === 1, 'CH2 off');
+  assert.ok(scopeData.math, 'CH1\'s integral needs CH1 alone');
+  tek().set({ math: { ...math, op: 'SUB' } });
   await until(() => scopeData.math === null && !scopeData.meas.has(MATH_KEY), 'MATH needs both sources');
   tek().set({ math: { ...math, op: 'OFF' } });
   patchTekChannel(1, { on: true });

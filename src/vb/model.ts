@@ -301,7 +301,7 @@ export function nextVbZoom(record: VbView, cur: VbView | null, act: VbZoomAct, l
 }
 
 // MATH among the channels 0–3: its measurements' key, and its id as an X-Y axis source.
-export const MATH_KEY = 4;
+export { MATH_KEY } from '../scopeAnalysis';
 
 // ---- Reference waveforms R1–R4: a channel's trace kept, drawn on that channel's scale; from the panel's own scope
 // CSV too (scopeCsv: time (s), CHn (V) columns, line columns skipped). Times stay trigger-relative, as captured.

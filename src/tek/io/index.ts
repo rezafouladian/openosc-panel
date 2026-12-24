@@ -221,21 +221,20 @@ export const scopeData = {
 // acquisitions, so it holds for a stable triggered signal (Single: one acquisition, exact).
 let statsAcq = '';
 function measureTraces(acq: string, current: boolean) {
-  analyze(scopeData, get());
+  analyze(scopeData, get(), viewOf());
   if (!current || acq === statsAcq) return;
   statsAcq = acq;
   for (const [ch, m] of scopeData.meas) addMeas(scopeData.stats, ch, m);
 }
-function remath() {
-  updateMath(scopeData, get());
-}
+// The time on screen, which MATH may follow: a zoom's move reads the capture again, stopped too (`wake`).
+const viewOf = () => viewWindow(get().scope, scopeData.record);
 export const resetStats = () => scopeData.stats.clear();
 const settingsOf = ({ run: _, ...rest }: TekScope) => JSON.stringify(rest);
 useTek.subscribe((s, prev) => {
   const mathMoved = s.math !== prev.math || s.mathR !== prev.mathR;
   if (mathMoved || (s.scope !== prev.scope && settingsOf(s.scope) !== settingsOf(prev.scope))) resetStats();
   // A stopped scope shows MATH's change at once too: worked out again from the traces held.
-  if (mathMoved) { remath(); set({ mathSeq: s.mathSeq + 1 }); }
+  if (mathMoved) { updateMath(scopeData, s, viewOf()); set({ mathSeq: s.mathSeq + 1 }); }
 });
 
 // The preamble per channel and the settings it was read under (channel scale, position, offset; timebase and record

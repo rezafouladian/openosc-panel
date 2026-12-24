@@ -382,7 +382,6 @@
   "No frame from the trigger channel yet": "Пока нет кадра от канала синхронизации",
   "No frame yet": "Пока нет кадра",
   "No markers": "Нет маркеров",
-  "No MATH trace": "Нет трассы MATH",
   "No OpenOSC reply to *IDN?": "OpenOSC не ответила на *IDN?",
   "No overview of this record": "Нет обзора этой записи",
   "No parts yet. Each settled part adds one row; lift the probes between parts.": "Деталей пока нет. Каждая деталь с установившимся показанием добавляет строку; между деталями поднимайте щупы.",

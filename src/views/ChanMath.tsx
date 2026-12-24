@@ -1,59 +1,63 @@
-// MATH of two of a scope's channels (VirtualBench, Tektronix, Siglent; frame.ts chMath), worked out in the browser: +, −
-// or × of a choice of sources, with the ZOYI's scale and ÷ R (ScopeMath.tsx). The panels give their settings and how
-// to change them.
-import { Sigma } from 'lucide-react';
-import { mathScaleNear, type ChMath } from '../frame';
+// MATH of a scope's channels (VirtualBench, Tektronix, Siglent; frame.ts chMath), worked out in the browser: the ZOYI's
+// operations (ScopeMath.tsx, whose menu and controls these are) on a choice of sources. The panels give their settings
+// and how to change them.
+import { isPairOp, perROp, type ChMath, type MathOp } from '../frame';
 import { t } from '../i18n';
-import { Refusal, Row, SegOrSelect, Select } from '../ui';
+import { Refusal, Row, Select } from '../ui';
 import { Fold } from './ScopeCapture';
-import { MATH_COLOR, MathScale, ohm, PerR, scaleText } from './ScopeMath';
+import { MATH_COLOR, MathCoupling, MathMenu, MathPoints, MathScale, mathText, PAIR_SYMBOL, PerR, scaleText, startScale } from './ScopeMath';
 
-type ChOp = Exclude<ChMath['op'], 'OFF'>;
-const SYMBOL: Record<ChOp, string> = { ADD: '+', SUB: '−', MUL: '×' };
-
-// The panel's: MATH and its ÷ R now, and the channels' V/div (where a new operation starts its scale).
+// The panel's: MATH and its ÷ R now, and the channels and time/div (where a new operation starts its scale).
+type Axes = { tdiv: number; ch: { on: boolean; vdiv: number }[] };
 type ChanMathApi = {
-  math: () => ChMath; r: () => number; vdiv: (i: number) => number;
+  math: () => ChMath; r: () => number; axes: () => Axes;
   set: (p: Partial<ChMath>) => void; setR: (r: number, math?: ChMath) => void;
 };
-// For a panel's store holding `math` and `mathR`; vdiv: a channel's V/div there.
+// For a panel's store holding `math` and `mathR`; axes: its time/div and channels.
 type MathStore = { math: ChMath; mathR: number; set: (p: { math?: ChMath; mathR?: number }) => void };
-export const chanMathApi = <S extends MathStore>(get: () => S, vdiv: (s: S, i: number) => number): ChanMathApi => ({
-  math: () => get().math, r: () => get().mathR, vdiv: (i) => vdiv(get(), i),
+export const chanMathApi = <S extends MathStore>(get: () => S, axes: (s: S) => Axes): ChanMathApi => ({
+  math: () => get().math, r: () => get().mathR, axes: () => axes(get()),
   set: (p) => get().set({ math: { ...get().math, ...p } }),
   setR: (mathR, math) => get().set({ mathR, ...(math && { math }) }),
 });
 
 type Srcs = Pick<ChMath, 'a' | 'b'>;
-const opLabel = (op: ChOp, m: Srcs) => `CH${m.a + 1}${SYMBOL[op]}CH${m.b + 1}`;
-const opText = (m: ChMath, op: ChOp, r: number) => `${opLabel(op, m)}${m.perR ? ` ÷${ohm(r)}` : ''}`;
-// Where a new operation, source, ÷ R or R starts its scale: the step nearest the first source's V/div (both's product
-// for ×), ÷ R when on.
-const start = (api: ChanMathApi, m: Srcs, op: ChOp, perR: boolean, r = api.r()): Pick<ChMath, 'scale' | 'offsetDiv'> => {
-  const a = api.vdiv(m.a);
-  return { offsetDiv: 0, scale: mathScaleNear((op === 'MUL' ? a * api.vdiv(m.b) : a) / (perR ? r : 1)) };
+// Where a new operation, source, ÷ R or R starts its scale.
+const start = (api: ChanMathApi, { a, b }: Srcs, op: MathOp, perR: boolean, r = api.r()) => {
+  const { ch, tdiv } = api.axes();
+  return startScale(op, ch[a].vdiv, ch[b].vdiv, tdiv, perR ? r : 1);
 };
+// The sources of an operation picked: a one-channel one whose input is off takes the first channel on; two-channel after
+// a one-channel one that left both the same: another second one, on if any is.
+function sourcesFor(op: MathOp, m: ChMath, ch: Axes['ch']): Srcs {
+  const first = (not: number) => ch.findIndex((c, i) => c.on && i !== not);
+  if (!isPairOp(op)) return { a: ch[m.a].on ? m.a : Math.max(0, first(-1)), b: m.b };
+  if ((m.op !== 'OFF' && isPairOp(m.op)) || m.a !== m.b) return { a: m.a, b: m.b };
+  const b = first(m.a);
+  return { a: m.a, b: b >= 0 ? b : m.a ? 0 : 1 };
+}
 
-export const chanMathLabel = (m: ChMath, r: number) => (m.op === 'OFF' ? '' : `M ${opText(m, m.op, r)} ${scaleText(m)}/div`);
+export const chanMathLabel = (m: ChMath, r: number) => (m.op === 'OFF' ? '' : `M ${mathText(m, r)} ${scaleText(m)}/div`);
 // What keeps MATH from showing: a source that is off.
 export function chanMathMissing(m: ChMath, on: (i: number) => boolean): string | null {
   if (m.op === 'OFF') return null;
-  const off = [m.a, m.b].filter((i, k, all) => all.indexOf(i) === k && !on(i));
+  const off = (isPairOp(m.op) ? [m.a, m.b] : [m.a]).filter((i, k, all) => all.indexOf(i) === k && !on(i));
   return off.length ? t('MATH needs {ch} on.', { ch: off.map((i) => `CH${i + 1}`).join(' and ') }) : null;
 }
 
-// The toolbar's operation pick; hint: each operation's title.
-export function ChanMathPick({ m, api, hint }: { m: ChMath; api: ChanMathApi; hint: (op: string) => string }) {
-  const choose = (op: ChMath['op']) => { if (op !== m.op) api.set(op === 'OFF' ? { op } : { op, ...start(api, m, op, m.perR) }); };
-  return (
-    <span className="flex items-center gap-1.5 text-xs text-muted" title={m.op === 'OFF' ? undefined : hint(opLabel(m.op, m))}>
-      <Sigma size={13} aria-label="MATH" />
-      <SegOrSelect<ChMath['op']> label="MATH" value={m.op} onChange={choose} options={[
-        { id: 'OFF', label: t('Off'), title: t('No MATH trace') },
-        ...(['ADD', 'SUB', 'MUL'] as const).map((id) => ({ id, label: SYMBOL[id], title: hint(opLabel(id, m)) })),
-      ]} />
-    </span>
-  );
+// The toolbar's operation pick. apart: the scope's channels are read an acquisition each, so an operation of two holds
+// for a signal that repeats.
+export function ChanMathPick({ m, r, api, apart }: { m: ChMath; r: number; api: ChanMathApi; apart?: boolean }) {
+  const choose = (op: ChMath['op']) => {
+    if (op === m.op) return;
+    if (op === 'OFF') return api.set({ op });
+    const srcs = sourcesFor(op, m, api.axes().ch);
+    api.set({ op, ...srcs, ...start(api, srcs, op, m.perR) });
+  };
+  const name = mathText(m, r);
+  return <MathMenu op={m.op} srcs={m} name={name} choose={choose} title={m.op === 'OFF' ? t('A trace computed from the channels in the browser')
+    : apart && isPairOp(m.op) ? t('{op}, worked out in the browser: each channel is its own acquisition, so a stable triggered signal (or Single).', { op: name })
+      : t('{op}, worked out in the browser from the capture.', { op: name })} />;
 }
 
 export function ChanMathFold({ m, r, n, missing, api, open, onToggle }: {
@@ -62,20 +66,25 @@ export function ChanMathFold({ m, r, n, missing, api, open, onToggle }: {
   if (m.op === 'OFF') return null;
   const op = m.op, sources = Array.from({ length: n }, (_, i) => ({ id: i, label: `CH${i + 1}` }));
   const source = (k: 'a' | 'b') => (v: number) => api.set({ [k]: v, ...start(api, { ...m, [k]: v }, op, m.perR) });
+  const set = (p: Partial<ChMath>) => api.set(p);
   return (
-    <Fold title="MATH" color={MATH_COLOR} summary={`${opText(m, op, r)} · ${scaleText(m)}/div · ${m.offsetDiv.toFixed(2)} div`} open={open} onToggle={onToggle}>
+    <Fold title="MATH" color={MATH_COLOR} summary={`${mathText(m, r)} · ${scaleText(m)}/div · ${m.offsetDiv.toFixed(2)} div`} open={open} onToggle={onToggle}>
       <div className="space-y-3">
-        <Row label={t('Sources')}>
-          <span className="flex items-center gap-1.5 text-xs">
-            <Select label={t('First source')} value={m.a} options={sources} onChange={source('a')} />
-            <span className="text-muted">{SYMBOL[op]}</span>
-            <Select label={t('Second source')} value={m.b} options={sources} onChange={source('b')} />
-          </span>
-        </Row>
+        {isPairOp(op) ? (
+          <Row label={t('Sources')}>
+            <span className="flex items-center gap-1.5 text-xs">
+              <Select label={t('First source')} value={m.a} options={sources} onChange={source('a')} />
+              <span className="text-muted">{PAIR_SYMBOL[op]}</span>
+              <Select label={t('Second source')} value={m.b} options={sources} onChange={source('b')} />
+            </span>
+          </Row>
+        ) : <Row label={t('Input')}><Select label={t('Input')} value={m.a} options={sources} onChange={source('a')} /></Row>}
         <Refusal text={missing} />
-        <MathScale m={m} set={(p) => api.set(p as Partial<ChMath>)} />
-        <PerR m={m} r={r} set={(p) => api.set(p as Partial<ChMath>)} start={(perR) => start(api, m, op, perR)}
-          setR={(v) => api.setR(v, m.perR ? { ...m, ...start(api, m, op, true, v) } : undefined)} />
+        {op === 'AVG' && <MathPoints pts={m.pts} set={(pts) => set({ pts })} />}
+        <MathCoupling ac={m.ac} set={(ac) => set({ ac })} title={t('AC: the result less its mean on screen (an integral then stays level)')} />
+        <MathScale m={m} set={set} />
+        {perROp(op) && <PerR m={m} r={r} set={set} start={(perR) => start(api, m, op, perR)}
+          setR={(v) => api.setR(v, m.perR ? { ...m, ...start(api, m, op, true, v) } : undefined)} />}
       </div>
     </Fold>
   );

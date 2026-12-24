@@ -9,7 +9,7 @@ import { dbLevel, dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable,
 import { addMeas, approxFreq, hasMarks, measure, measureWithMarks, phaseDelay, type MeasStat } from '../src/meas.ts';
 import { addStat, emptyStats, fitLevels, histogram, spanAtLeast, stdDev, windowExtent, heldIdx, fitTrendZoom, stepTrendZoom } from '../src/stats.ts';
 import { harmonics, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, peakIn, peakNear, spectrum, spectrumOf, type FftWindow, type Thd } from '../src/fft.ts';
-import { AutoChoice, autoInputs, shownAs, pointTime, triggered, avgThin, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, OFF_SCALE, type MathOp, type MathSet, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame } from '../src/frame.ts';
+import { CH_MATH_OFF, chMath, followsView, AutoChoice, autoInputs, shownAs, pointTime, triggered, avgThin, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, OFF_SCALE, type MathOp, type MathSet, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame } from '../src/frame.ts';
 import { bodeResults, impedance, normalise, rHint, zResonance, bodeTone, unwrapPhase, wrap180, type ZPt } from '../src/bodeMath.ts';
 import { NO_SAVED, parseSaved, refFromCsv, savedJson, type BodeSaved } from '../src/bodeRefs.ts';
 import { clearBodeRef, keepBodeRef, loadBodeSaved, restoreLast } from '../src/bodeSaved.ts';
@@ -799,6 +799,29 @@ assert.deepEqual(unwrapPhase([42]), [42]);
   assert.equal(tri.volts[0], Math.fround(0.07 + 1), 'the input frame is not changed');
   const acD = mathFrame([zero, ch2], ms('DIV', 1, 0, 16, true))!;
   assert.deepEqual([acD.volts[0], acD.volts[4], acD.volts[1] / Math.fround(OFF_SCALE)], [1, -1, 1], 'AC ratio: mean of the on-scale 2 and 0 removed, off-scale kept');
+  // The other scopes' MATH (chMath): the same results from their traces, by the time on screen where the trace runs past it.
+  const chTrace = (volts: number[], xorig = 0): Frame => ({ ch: 0, seq: 1, xinc: 1e-6, xorig, volts: Float32Array.from(volts) });
+  const cm = (p: Partial<typeof CH_MATH_OFF>, traces: { ch: number; frame: Frame }[], view: { t0: number; span: number; code?: () => number }, r2 = 1) => chMath(traces, { ...CH_MATH_OFF, ...p }, r2, view);
+  const long = chTrace(Array(41).fill(1), -20e-6), on = { t0: -5e-6, span: 10e-6 }, ch3 = [{ ch: 2, frame: long }];
+  const ci = cm({ op: 'INT', a: 2, b: 3 }, ch3, on)!;
+  assert.deepEqual([ci.volts[15], +ci.volts[25].toPrecision(6), +ci.volts[0].toPrecision(6)], [0, 1e-5, -1.5e-5], 'CH3\'s integral alone (CH4 off): 0 at the screen\'s left, 15 samples into the record');
+  near(cm({ op: 'INT', a: 2, ac: true }, ch3, on)!.volts[20], 0, 1e-12, 'AC: the mean on screen off (the ramp 0 at the screen\'s middle), not the record\'s');
+  assert.equal(cm({ op: 'INT', a: 1 }, ch3, on), null, 'its input off: none');
+  near(cm({ op: 'INT', a: 2, ac: true }, ch3, { t0: 1, span: 1 })!.volts.reduce((a, x) => a + x, 0), 0, 1e-9, 'no trace on screen: the mean of all of it');
+  const pulse = [{ ch: 0, frame: chTrace(Array.from({ length: 6001 }, (_, i) => (i === 3000 ? 1 : 0))) }];
+  const wide = (span: number) => cm({ op: 'DIFF' }, pulse, { t0: 0, span })!.volts.reduce((k, x) => k + (x !== 0 ? 1 : 0), 0);
+  assert.deepEqual([wide(6000e-6), wide(600e-6)], [2, 2], 'a derivative of a 1-sample pulse: its two sides');
+  const reach = (span: number) => cm({ op: 'DIFF' }, pulse, { t0: 0, span })!.volts.findIndex((x) => x !== 0);
+  assert.deepEqual([reach(6000e-6), reach(600e-6)], [2990, 2999], 'over a 300th of the screen: narrower as the view does');
+  const st = Array.from({ length: 64 }, (_, i) => (i < 32 ? 0 : 1));
+  assert.deepEqual([...cm({ op: 'AVG', pts: 4 }, [{ ch: 0, frame: chTrace(st) }], on)!.volts.slice(30, 35)], [0, 0.25, 0.5, 0.75, 1], 'the average counts the trace\'s own samples');
+  const pq = [{ ch: 0, frame: chTrace([1, 1, 0]) }, { ch: 1, frame: chTrace([0.5, 0.01, 0]) }], full = { t0: 0, span: 2e-6 };
+  const q = (code?: number) => cm({ op: 'DIV', perR: true }, pq, { ...full, ...(code && { code: () => code }) }, 50)!;
+  assert.deepEqual([q(0.04).volts[0], [...q(0.04).off!], q(0.04).clipped], [2, [0, 1, 0], true], '÷: under half a code off scale (clipped); ÷ R is not its');
+  assert.deepEqual([q().off, Math.round(q().volts[1])], [undefined, 100], 'without a code only an exact 0 is off scale');
+  near(cm({ op: 'SUB', perR: true, ac: true }, pq, full, 50)!.volts.reduce((a, x) => a + x, 0), 0, 1e-7, '÷ R and AC together');
+  assert.deepEqual((['OFF', 'SUB', 'DIV', 'AVG', 'INT', 'DIFF'] as const).map((op) => followsView({ ...CH_MATH_OFF, op })), [false, false, false, false, true, true], 'which follow a move of the view');
+  assert.deepEqual([followsView({ ...CH_MATH_OFF, op: 'SUB', ac: true }), followsView({ ...CH_MATH_OFF, ac: true })], [true, false], 'any does with AC');
   // X-Y: an off-scale ratio sample is NaN there (no edge to clamp to; out of the hover mean).
   const xyDiv = xySource([zero, ch2], 'MATH', chs, { ...ms('DIV'), scale: 1, offsetDiv: 0 })!.v;
   assert.deepEqual([xyDiv[0], ...[1, 2, 3].map((i) => Number.isNaN(xyDiv[i])), xyDiv[4]], [2, true, true, true, 0], 'X-Y ratio: off-scale samples NaN');

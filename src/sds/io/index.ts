@@ -1,7 +1,7 @@
 // One owner of the SDS socket for setup and captures. An edit interrupts a pass between channels.
 // No pass is published across an edit, and scaling always comes from the device's readback.
 import { download } from '../../download';
-import type { Frame } from '../../frame';
+import type { Frame, MathView } from '../../frame';
 import { bridgeWsUrl, ScpiConn, wsScpiLink } from '../../io/scpi';
 import { pickUsb, usbLink, type UsbTmcKind } from '../../io/usbtmc';
 import { errText, errorToast } from '../../io/errors';
@@ -10,8 +10,8 @@ import { addTraces, clearPersistence, newPersistence } from '../../persist';
 import { channelRefs, lanesCsv } from '../../lanes';
 import { sleep } from '../../link';
 import { addMeas, type Meas, type MeasStat } from '../../meas';
-import { analyze, updateMath } from '../../scopeAnalysis';
-import { blockOf, CLIP_CODE, codeOf, DIVS_X, settingCommands, sdsCut, STATUS_QUERY, statusOf, textOf, timeOf, voltOf, type SdsScope } from '../model';
+import { analyze, mathStale, updateMath } from '../../scopeAnalysis';
+import { blockOf, CLIP_CODE, codeOf, DIVS_X, settingCommands, sdsCut, STATUS_QUERY, statusOf, textOf, timeOf, viewWindow, voltOf, type SdsScope } from '../model';
 import { SDS_INITIAL, useSds, type SdsInfo, type SdsState } from '../store';
 
 const get = useSds.getState;
@@ -32,9 +32,11 @@ let rearm = false;
 const redraw = () => set({ historySeq: get().historySeq + 1 });
 export const { freezeRef, clearRef, loadRefCsv } = channelRefs(sdsData, redraw);
 
+// The time on screen, and a channel's code in volts (25 a division) for MATH's ÷.
+const viewOf = ({ scope, zoom }: SdsState): MathView => ({ ...viewWindow(scope, zoom), code: (k) => scope.ch[k].vdiv / 25 });
 function show(traces: Trace[]) {
   sdsData.traces = traces;
-  analyze(sdsData, get());
+  analyze(sdsData, get(), viewOf(get()));
 }
 export function showHistory(back: number) {
   const history = sdsData.history;
@@ -83,8 +85,8 @@ useSds.subscribe((s, prev) => {
   if (s.back && (changed || s.scope.trigMode !== 'STOPPED')) showHistory(0);
   if (changed) sdsData.history = [];
   if (changed || s.persist !== prev.persist || s.interp !== prev.interp) clearPersist();
-  if (math) {
-    updateMath(sdsData, s);
+  if (mathStale(s, prev, changed || s.zoom !== prev.zoom)) {
+    updateMath(sdsData, s, viewOf(s));
     set({ mathSeq: s.mathSeq + 1 });
   }
 });

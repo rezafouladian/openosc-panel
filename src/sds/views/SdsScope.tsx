@@ -25,14 +25,14 @@ import { MATH_COLOR } from '../../views/ScopeMath';
 import { ScopeExportMenu, FftToggle, RunButtons, StateBadge, SweepPick, useRunKeys, ZoomToggle } from '../../views/ScopeRun';
 import { useWheelSteps } from '../../views/wheelSteps';
 import { autoset, exportCsv, force, resetStats, sdsData, setRun } from '../io';
-import { DIVS_X, DIVS_Y, type SdsChannel, type SdsScope } from '../model';
+import { DIVS_X, DIVS_Y, viewWindow, type SdsChannel, type SdsScope } from '../model';
 import { useSds, type SdsState } from '../store';
-import { markerLeft, sdsDragPatch, sdsHandles, sdsWheel, trigAt, viewWindow, type SdsHandleId } from './sdsHandles';
+import { markerLeft, sdsDragPatch, sdsHandles, sdsWheel, trigAt, type SdsHandleId } from './sdsHandles';
 import { HistoryMenu, HistoryButtons, historyKey } from './SdsHistory';
 import { Sidebar, triggerText, ZOOMS, setZoom } from './SdsSettings';
 
 const get = useSds.getState;
-const mathApi = chanMathApi(get, (s, i) => s.scope.ch[i].vdiv);
+const mathApi = chanMathApi(get, (s) => s.scope);
 const readouts = channelReadouts(useSds, get, sdsData);
 const fft = chanSpectrum({
   use: useSds, get, set: (p) => get().set(p),
@@ -110,7 +110,7 @@ function Toolbar({ save }: { save: () => void }) {
         auto={autoset} autoTitle={t("The scope's Autoset: it changes the vertical, timebase and trigger settings")} />
       <StateBadge state={!running ? 'STOP' : s.triggered ? 'TRIG' : mode === 'AUTO' ? 'AUTO' : 'ARM'} />
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-        <ChanMathPick m={s.math} api={mathApi} hint={(op) => t('{op}, worked out in the browser: each channel is its own acquisition, so a stable triggered signal (or Single).', { op })} />
+        <ChanMathPick m={s.math} r={s.mathR} api={mathApi} apart />
         <ZoomToggle on={zoom} onChange={(on) => setZoom(on ? 2 : 1, 0.5)} title={t('Magnify the downloaded samples. Drag the window above the plot to pan.')} />
         <CursorPick value={s.cursors} onChange={(cursors) => s.set({ cursors })} />
         <FftToggle on={s.fft} onChange={(on) => s.set({ fft: on })} />
