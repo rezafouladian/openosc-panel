@@ -24,7 +24,7 @@ export type VbI2c = { kind: 'i2c'; sda: number; scl: number };
 type ClockEdge = 'Rising' | 'Falling' | 'Either';
 export type VbParallel = { kind: 'par'; lines: number[]; order: 'MSBFirst' | 'LSBFirst'; clk: number | null; clkEdge: ClockEdge };
 export type VbBus = VbSpi | VbI2c | VbParallel;
-export type VbBusKind = VbBus['kind'];
+type VbBusKind = VbBus['kind'];
 export type VbBuses = (VbBus | null)[]; // slot i: mso/bus<i>
 
 // On the lines the VirtualBench's own SPI and I2C instruments drive (dig/0 SCLK, dig/1 MOSI, dig/3 CS; dig/6 SCL,
@@ -39,6 +39,8 @@ export const PAR_LINES = 32;
 export const SPI_BITS = { min: 4, max: 32 } as const;
 // The SPI decoder takes a chip-select line in either framing (an empty one: −375902, live VB-8034).
 export const busLines = (b: VbBus) => (b.kind === 'spi' ? [b.clk, b.data, b.cs] : b.kind === 'i2c' ? [b.sda, b.scl] : b.clk === null ? b.lines : [...b.lines, b.clk]);
+const TAG: Record<VbBusKind, string> = { spi: 'SPI', i2c: 'I2C', par: 'PAR' };
+export const busTag = (kind: VbBusKind, slot: number) => `${TAG[kind]} ${slot + 1}`; // as the panel names a slot
 export const busName = (i: number) => `mso/bus${i}`;
 
 // The Configure call for a slot's bus: method and arguments (the handle and slot added by the caller).

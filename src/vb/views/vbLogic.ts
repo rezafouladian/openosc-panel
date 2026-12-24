@@ -12,8 +12,8 @@ import { BUS_LANE, drawBusLanes } from '../../views/busLanes';
 import { busCount, vbLanes } from './vbBus';
 import { trigX, viewWindow } from './vbCanvas';
 
-// view: the plot's A/B cursors (their time lines cross the lanes too) and zoom.
-export function drawLogic(c: HTMLCanvasElement, s: VbScope, lg: VbLogic | null, dec: VbDecoded[] | null, view: Pick<VbState, 'cursors' | 'cur' | 'zoom'>) {
+// view: the plot's A/B cursors (their time lines cross the lanes too), zoom, and the message picked in the table (a band).
+export function drawLogic(c: HTMLCanvasElement, s: VbScope, lg: VbLogic | null, dec: VbDecoded[] | null, view: Pick<VbState, 'cursors' | 'cur' | 'zoom' | 'busPick'>) {
   const { g, W, H, dpr } = fitCanvas(c);
   const col = colors(), lines = s.dig.on.flatMap((on, k) => (on ? [k] : [])), buses = busCount(s.buses);
   g.fillStyle = col.plot;
@@ -22,6 +22,11 @@ export function drawLogic(c: HTMLCanvasElement, s: VbScope, lg: VbLogic | null, 
   const busTop = H - buses * BUS_LANE * dpr, lane = lines.length ? busTop / lines.length : 0;
   laneGrid(g, W, H, [...lines.map((_, i) => i * lane), ...Array.from({ length: buses }, (_, i) => busTop + i * BUS_LANE * dpr)].slice(1), DIVS_X, dpr);
   const win = viewWindow(s, view.zoom), { t0, span } = win, X = (x: number) => ((x - t0) / span) * W;
+  if (view.busPick) {
+    const a = X(view.busPick.t);
+    g.fillStyle = `${col.accent}40`;
+    g.fillRect(a, 0, Math.max(X(view.busPick.end) - a, 2 * dpr), H);
+  }
   trigLine(g, trigX(win, W), H, dpr);
   drawLines(g, W, lines, lane, lg, X, digLabel, dpr);
   drawBusLanes(g, W, busTop, vbLanes(s.buses, dec), X, dpr);

@@ -12,8 +12,10 @@ import type { Frame } from '../../frame';
 import { analyze, mathStale, updateMath } from '../../scopeAnalysis';
 import { addTraces, clearPersistence, newPersistence } from '../../persist';
 import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
-import { BW_LIMIT, CHANNEL_NAMES, DIVS_X, MIN_PRETRIGGER, deepRescale, deepWindow, nextTdiv, nextVbZoom, pickRate, PROBES, rangeFor, readLogic, readTraces, scopeCsv, screenWindow, TARGET_POINTS, TDIVS, VDIVS, type ScopeRead, type VbLogic, type VbRefs, type VbTrace, type VbZoomAct } from '../model';
-import { withParallel, type VbDecoded } from '../bus';
+import { BW_LIMIT, CHANNEL_NAMES, DIVS_X, MIN_PRETRIGGER, deepRescale, deepWindow, nextTdiv, nextVbZoom, pickRate, PROBES, rangeFor, readLogic, readTraces, scopeCsv, screenWindow, viewOn, TARGET_POINTS, TDIVS, VDIVS, type ScopeRead, type VbLogic, type VbRefs, type VbTrace, type VbZoomAct } from '../model';
+import { messagesCsv } from '../../busRows';
+import { busTag, withParallel, type VbDecoded } from '../bus';
+import { vbMessages } from '../busRows';
 import { deepRate, mainRead, readThumb, THUMB_POINTS, zoomScopeArgs, type VbThumb } from '../deep';
 import type { VbPhosphor } from '../phosphor';
 import { completed, zoomReadScope } from './deep';
@@ -92,10 +94,24 @@ useVb.subscribe((s, prev) => {
 export function zoomScope(act: VbZoomAct) {
   const st = get();
   if (deepOf(st)) return deepZoom(act);
-  if (st.run) return;
-  const dt = Math.min(...scopeData.traces.map((tr) => tr.frame.xinc), scopeData.logic?.dt ?? Infinity);
-  set({ zoom: nextVbZoom(screenWindow(st.scope), st.zoom, act, Number.isFinite(dt) ? 10 * dt : 0) });
+  if (!st.run) set({ zoom: nextVbZoom(screenWindow(st.scope), st.zoom, act, leastSpan()) });
 }
+function leastSpan() {
+  const dt = Math.min(...scopeData.traces.map((tr) => tr.frame.xinc), scopeData.logic?.dt ?? Infinity);
+  return Number.isFinite(dt) ? 10 * dt : 0;
+}
+
+// Stopped: a message of the decoded table marked on the lanes, and zoomed to; the marked one again: unmarked. In deep
+// memory only the view is decoded, so the messages are all on screen: the view stays (moving it would change the table).
+export function pickMessage(m: { slot: number; t: number; end: number }) {
+  const st = get();
+  if (st.run) return;
+  if (st.busPick?.slot === m.slot && st.busPick.t === m.t) return set({ busPick: null });
+  set({ busPick: { slot: m.slot, t: m.t, end: m.end }, ...(deepOf(st) ? {} : { zoom: viewOn(screenWindow(st.scope), m, leastSpan()) }) });
+}
+useVb.subscribe((s, prev) => {
+  if (s.busPick && (s.run || s.link !== 'connected' || s.scopeBack !== prev.scopeBack || s.scope.buses !== prev.scope.buses)) set({ busPick: null });
+});
 function deepZoom(act: VbZoomAct) {
   const st = get();
   if ('pan' in act) return set({ zoom: nextVbZoom(deepWindow(st.scope), st.zoom, act, 0, screenWindow(st.scope)) });
@@ -460,6 +476,13 @@ let statsFresh = false;
 export function exportScopeCsv() {
   const parts = scopeCsv(scopeData.traces, scopeData.logic);
   if (parts) download(`virtualbench-scope-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));
+}
+
+// The decoded messages of the capture shown (../busRows.ts), and those as CSV.
+export const shownMessages = () => vbMessages(get().scope.buses, scopeData.buses, scopeData.logic);
+export function exportDecoded() {
+  const { buses } = get().scope, parts = messagesCsv(shownMessages(), (slot) => busTag(buses[slot]!.kind, slot));
+  if (parts) download(`virtualbench-decoded-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));
 }
 
 // Ends an armed acquisition the panel no longer wants, unless a reconfiguration is stopping it itself.

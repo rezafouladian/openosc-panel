@@ -1,16 +1,17 @@
 // The VirtualBench's bus decoders (../bus.ts): up to four, each SPI or I2C on logic lines, decoded by the device, or
 // parallel (values built from the lines), drawn as lanes under the logic lanes (vbBus.ts). A bus turns its lines on:
 // only lines the device records decode.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { fmtTime } from '../../format';
 import { t } from '../../i18n';
 import { Refusal, Row, Seg, Select } from '../../ui';
 import { BusFold } from '../../views/BusFold';
-import { BUS_DEFAULTS, busLines, PAR_LINES, SPI_BITS, type VbBus, type VbI2c, type VbParallel, type VbSpi } from '../bus';
+import { BusTable } from '../../views/BusTable';
+import { BUS_DEFAULTS, busLines, busTag, PAR_LINES, SPI_BITS, type VbBus, type VbI2c, type VbParallel, type VbSpi } from '../bus';
+import { pickMessage, shownMessages } from '../io';
 import { DIG_LINES, digLabel } from '../model';
 import { useVb } from '../store';
 import { NumField } from '../../views/NumField';
-import { busTag } from './vbBus';
 import { ARROW } from './vbText';
 
 const get = useVb.getState;
@@ -39,6 +40,24 @@ export function DecodeFold({ open, onToggle }: { open: boolean; onToggle: () => 
       {off.length > 0 && <Refusal className="text-xs" text={t('{lines} off: the device decodes only lines that are on.', { lines: off.map(digLabel).join(', ') })} />}
     </BusFold>
   );
+}
+
+// The messages of the capture shown. While running a few looks a second are enough; stopped, a row finds its message.
+const LOOK_MS = 300, SHOWN = { running: 100, stopped: 500 };
+export function DecodedMessages() {
+  return useVb((s) => s.scope.buses.some(Boolean)) ? <Messages /> : null;
+}
+
+function Messages() {
+  const buses = useVb((s) => s.scope.buses), run = useVb((s) => s.run), picked = useVb((s) => s.busPick), [, look] = useState(0);
+  useVb((s) => (s.run ? -1 : s.frameSeq)); // the decodes live in io
+  useEffect(() => {
+    if (!run) return;
+    const id = setInterval(() => look((n) => n + 1), LOOK_MS);
+    return () => clearInterval(id);
+  }, [run]);
+  return <BusTable rows={shownMessages()} tag={(slot) => busTag(buses[slot]!.kind, slot)} shown={run ? SHOWN.running : SHOWN.stopped} picked={picked} onPick={run ? undefined : pickMessage}
+    empty={t('No message in this capture. Check the lines and settings, or show a longer time.')} />;
 }
 
 function LinePick({ label, value, onChange, count = DIG_LINES }: { label: string; value: number; onChange: (k: number) => void; count?: number }) {

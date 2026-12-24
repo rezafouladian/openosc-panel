@@ -22,7 +22,7 @@ import { closeMonitor, openMonitor } from './deep';
 import { deepOf, fitTiming, flushScope, openScope, scopeLoop, zoomStart } from './scope';
 
 export { clearTrend, discardDmm, dmmLog, exportDmmCsv, pauseDmm, recFull, restoreDmm, trend } from './dmm';
-export { clearHistory, clearPersist, clearRef, deepBar, deepOf, exportScopeCsv, freezeRef, historyOn, loadRefCsv, resetScopeStats, showHistory, stepHistory, resetZoom, scopeAuto, scopeData, scopeForce, zoomScope } from './scope';
+export { exportDecoded, pickMessage, shownMessages, clearHistory, clearPersist, clearRef, deepBar, deepOf, exportScopeCsv, freezeRef, historyOn, loadRefCsv, resetScopeStats, showHistory, stepHistory, resetZoom, scopeAuto, scopeData, scopeForce, zoomScope } from './scope';
 export { hid } from './pipes';
 export { devFft, type DevFft } from './fft';
 export { phosphor, phosphorOk, phosphorOn } from './phosphor';

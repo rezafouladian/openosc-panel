@@ -1,7 +1,8 @@
 // The Tektronix panel's bus decoders: up to four, each UART, LIN, CAN, I2C or SPI on channels or digital lines, decoded
 // by the panel from the traces and lines shown (../decode.ts). The scope's own decoder (its bus options) hands its
 // results over only as a file on a USB drive (SAVe:EVENTtable, live MDO3104), so it is not used.
-import { can, frameWave, halfway, i2c, lin, logicWave, spi, uart, type BadRow, type CanSetup, type Decoded, type LinSetup, type SpiSetup, type UartSetup, type Wave } from '../decode';
+import { can, frameWave, halfway, i2c, lin, logicWave, spi, uart, type CanSetup, type Decoded, type LinSetup, type SpiSetup, type UartSetup, type Wave } from '../decode';
+import { messagesCsv } from '../busRows';
 import { t } from '../i18n';
 import type { Frame } from '../frame';
 import type { Logic } from '../lanes';
@@ -98,17 +99,7 @@ function noteOf(b: TekBus, src: number[], dt: number, state: TekScope['run']) {
   return reads > 1 && state !== 'STOP' ? t('While running, each channel comes from its own capture, so changing data can decode wrong. Press Single, or use digital lines.') : '';
 }
 
-// ---------------------------------------------------------------- the messages as text
-export const badText = (bad: BadRow): string => ({
-  '': '', framing: t('framing error'), parity: t('parity error'), checksum: t('wrong checksum'), noResponse: t('no response'), crc: t('wrong CRC'), stuff: t('bit stuffing error'),
-  noAck: t('not acknowledged'), nack: t('data not acknowledged'), partial: t('incomplete'), fd: t('CAN FD: not decoded'), sync: t('no sync byte'),
-})[bad];
-
-const quoted = (s: string) => `"${s.replaceAll('"', '""')}"`;
-// Every message of every bus, in time order; null without one.
-export function decodedCsv(buses: TekBuses, dec: BusDecode[]): string[] | null {
-  const rows = messages(dec);
-  if (!rows.length) return null;
-  return ['time (s),bus,ID,data (hex),text,error\n', ...rows.map((r) => `${r.t.toExponential(9)},${busTag(buses[r.slot]!, r.slot)},${r.id},${r.data},${quoted(r.text)},${badText(r.bad)}\n`)];
-}
+// ---------------------------------------------------------------- the messages (../busRows.ts)
+// Every message of every bus, in time order.
 export const messages = (dec: BusDecode[]) => dec.flatMap((d) => d.rows.map((r) => ({ ...r, slot: d.slot }))).sort((a, b) => a.t - b.t);
+export const decodedCsv = (buses: TekBuses, dec: BusDecode[]) => messagesCsv(messages(dec), (slot) => busTag(buses[slot]!, slot));

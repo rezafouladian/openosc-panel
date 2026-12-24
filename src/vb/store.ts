@@ -84,6 +84,7 @@ export type VbState = BodeKept & {
   // The readouts under the scope (`${source}:${readout}`: source 0–3 a channel, 4 MATH; meas.ts MEAS_KEYS), in the
   // picker's order, at most VB_MEAS_MAX; measPicking: the picker is open.
   measPicks: string[]; measPicking: boolean;
+  busPick: { slot: number; t: number; end: number } | null; // the decoded message marked on the lanes (io/scope.ts pickMessage)
   measMark: string | null; // the pick whose markers the trace shows (scopeAnalysis.ts)
   interp: Interp; // how traces are drawn between samples wider apart than a pixel column (view-only)
   persist: Persist; // persistence in ms, 0 Off, the ZOYI's settings (view-only: io/scope.ts persistRecord)
@@ -138,6 +139,7 @@ export const VB_INITIAL = {
   deepOk: false,
   measPicks: ['0:freq', '0:vpp', '0:mean', '0:rms', '1:freq', '1:vpp', '2:freq', '2:vpp', '3:freq', '3:vpp', '4:vpp', '4:mean'],
   measPicking: false,
+  busPick: null,
   measMark: null,
   interp: 'sinc',
   persist: 0,

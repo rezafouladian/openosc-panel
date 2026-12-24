@@ -53,6 +53,7 @@
     "check:vb": "node --import ./scripts/ts-resolve.mjs scripts/check-vb.mts",
     "check:vb-arb": "node --import ./scripts/ts-resolve.mjs scripts/check-vb-arb.mts",
     "check:vb-dig": "node --import ./scripts/ts-resolve.mjs scripts/check-vb-dig.mts",
+    "check:vb-words": "node --import ./scripts/ts-resolve.mjs scripts/check-vb-words.mts",
     "check:vb-phos": "node --import ./scripts/ts-resolve.mjs scripts/check-vb-phos.mts",
     "check:tek": "node --import ./scripts/ts-resolve.mjs scripts/check-tek.mts",
     "check:tek-arb": "node --import ./scripts/ts-resolve.mjs scripts/check-tek-arb.mts",

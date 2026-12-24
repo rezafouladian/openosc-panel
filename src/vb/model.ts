@@ -332,6 +332,14 @@ export function nextVbZoom(record: VbView, cur: VbView | null, act: VbZoomAct, l
   return { t0: clamp(t0, record.t0, record.t0 + record.span - span), span };
 }
 
+// The view that shows a message (t to end): about a quarter of it, in the middle, on a 1-2-5 time/div no narrower than
+// `least` (s across); null: the whole record is no wider.
+export function viewOn(record: VbView, m: { t: number; end: number }, least: number): VbView | null {
+  const want = Math.max(4 * (m.end - m.t), least), span = DIVS_X * (TDIVS.find((d) => DIVS_X * d >= want * (1 - 1e-9)) ?? Infinity);
+  if (span >= record.span * (1 - 1e-9)) return null;
+  return { t0: clamp((m.t + m.end) / 2 - span / 2, record.t0, record.t0 + record.span - span), span };
+}
+
 // MATH among the channels 0–3: its measurements' key, and its id as an X-Y axis source.
 export { MATH_KEY } from '../scopeAnalysis';
 

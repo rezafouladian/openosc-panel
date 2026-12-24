@@ -7,13 +7,13 @@ import { logicBit, type BusWord, type Logic } from './lanes';
 // Level `first` (0 / 1) from t0, turned over at each of `edges`, to `end`.
 export type Wave = { t0: number; end: number; first: number; edges: number[] };
 // A message: its address or ID, its bytes in hex and as text, and what was wrong with it ('' nothing).
-type BusRow = { t: number; id: string; data: string; text: string; bad: BadRow };
+export type BusRow = { t: number; id: string; data: string; text: string; bad: BadRow };
 export type BadRow = '' | 'framing' | 'parity' | 'checksum' | 'noResponse' | 'crc' | 'stuff' | 'noAck' | 'nack' | 'partial' | 'fd' | 'sync';
 export type Decoded = { words: BusWord[]; rows: BusRow[] };
 
 const hex = (v: number, digits = 2) => v.toString(16).toUpperCase().padStart(digits, '0');
 const ascii = (bytes: number[]) => bytes.map((b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : '·')).join('');
-const row = (t: number, id: string, bytes: number[], bad: BadRow, digits = 2, text = digits === 2 ? ascii(bytes) : ''): BusRow =>
+export const busRow = (t: number, id: string, bytes: number[], bad: BadRow, digits = 2, text = digits === 2 ? ascii(bytes) : ''): BusRow =>
   ({ t, id, data: bytes.map((b) => hex(b, digits)).join(' '), text, bad });
 
 function span({ volts }: Frame) {
@@ -50,7 +50,7 @@ export function logicWave(lg: Logic, k: number): Wave | null {
 }
 
 // How many of the edges come before t (or at it).
-function countTo(edges: number[], t: number, at = true) {
+export function countTo(edges: number[], t: number, at = true) {
   let a = 0, b = edges.length;
   while (a < b) { const m = (a + b) >> 1; if (edges[m] < t || (at && edges[m] === t)) a = m + 1; else b = m; }
   return a;
@@ -115,7 +115,7 @@ export function uart(w: Wave, o: UartSetup): Decoded {
   const rows: BusRow[] = [];
   let run: Char[] = [];
   const close = () => {
-    if (run.length) rows.push(row(run[0].t, '', run.map((c) => c.v), run.find((c) => c.bad)?.bad ?? '', digits, ascii(run.map((c) => c.v))));
+    if (run.length) rows.push(busRow(run[0].t, '', run.map((c) => c.v), run.find((c) => c.bad)?.bad ?? '', digits, ascii(run.map((c) => c.v))));
     run = [];
   };
   for (const c of list) {
@@ -162,7 +162,7 @@ function linFrame(w: Wave, o: LinSetup, brk: { t: number; end: number }, until: 
   const quiet = (Math.min(until, w.end) - (body.at(-1) ?? pid).end) / tb;
   const whole = quiet > LIN_GAP || until < Infinity || body.length === 9 || (sumOk && quiet > 12);
   linBody(whole ? body.slice(0, -1) : body, whole ? body.at(-1) : undefined, sumOk, out);
-  out.rows.push(row(brk.t, hex(id), whole ? got.slice(0, -1) : got, linBad(synced, idOk, body, sumOk, whole), 2, ''));
+  out.rows.push(busRow(brk.t, hex(id), whole ? got.slice(0, -1) : got, linBad(synced, idOk, body, sumOk, whole), 2, ''));
 }
 
 // The sync byte 55 gives the sender's own bit time: its five falling edges span 8 bits. The nominal one when it is far off.
@@ -255,7 +255,7 @@ function canFrame(w: Wave, sof: number, o: CanSetup, out: Decoded) {
     bad = e.bad;
     if (bad !== 'partial') put({ t: e.t, end: e.t + 6 / o.baud }, bad === 'fd' ? 'FD' : '!', 'bad');
   }
-  if (msg.id) out.rows.push(row(sof, msg.id, msg.data, bad, 2, '')); // cut off before its ID: nothing to list
+  if (msg.id) out.rows.push(busRow(sof, msg.id, msg.data, bad, 2, '')); // cut off before its ID: nothing to list
 }
 
 // The start and the ID, 11 or 29 bits; whether it only asks for data (a remote frame: no data in it).
@@ -309,7 +309,7 @@ export function i2c(scl: Wave, sda: Wave): Decoded {
 const order = (e: { clock: boolean; v: number }) => (!e.clock ? 1 : e.v ? 2 : 0);
 
 function i2cClose(s: I2cState, out: Decoded, cut = false) {
-  if (s.msg) out.rows.push(row(s.msg.t, s.msg.id, s.msg.data, s.msg.bad || (cut ? 'partial' : '')));
+  if (s.msg) out.rows.push(busRow(s.msg.t, s.msg.id, s.msg.data, s.msg.bad || (cut ? 'partial' : '')));
   s.msg = null;
 }
 
@@ -396,5 +396,5 @@ function spiWords({ ticks, cut }: Burst, data: Wave, o: SpiSetup, out: Decoded) 
     out.words.push({ t: ticks[i], end: ticks[i + o.bits - 1], text: hex(v, digits), kind: 'data' });
   }
   if (left && !cut) out.words.push({ t: ticks[ticks.length - left], end: ticks.at(-1)!, text: '?', kind: 'bad' });
-  out.rows.push(row(ticks[0], '', got, left || cut ? 'partial' : '', digits));
+  out.rows.push(busRow(ticks[0], '', got, left || cut ? 'partial' : '', digits));
 }

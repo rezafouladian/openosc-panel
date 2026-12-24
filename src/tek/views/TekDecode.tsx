@@ -6,11 +6,12 @@ import { useShallow } from 'zustand/react/shallow';
 import { fmtTime, fmtVolt } from '../../format';
 import { t } from '../../i18n';
 import { useDev } from '../../store';
-import { Panel, Refusal, Row, Seg, Select, useChangedDraw } from '../../ui';
+import { Refusal, Row, Seg, Select, useChangedDraw } from '../../ui';
 import { BusFold } from '../../views/BusFold';
+import { BusTable } from '../../views/BusTable';
 import { CURSOR_CLASS, hasT, useCursorPointer } from '../../views/cursors';
 import { NumField } from '../../views/NumField';
-import { badText, BAUDS, BUS_DEFAULTS, BUS_KINDS, busSources, busTag, LIMITS, messages, type TekBus, type TekCan, type TekI2c, type TekLin, type TekSpi, type TekUart } from '../bus';
+import { BAUDS, BUS_DEFAULTS, BUS_KINDS, busSources, busTag, LIMITS, messages, type TekBus, type TekCan, type TekI2c, type TekLin, type TekSpi, type TekUart } from '../bus';
 import { scopeData } from '../io';
 import { setBus } from '../io/buses';
 import { viewWindow } from '../model';
@@ -197,7 +198,6 @@ function Lanes() {
   );
 }
 
-const ROWS_SHOWN = 100;
 export function DecodedMessages() {
   return useTek((s) => s.buses.some(Boolean)) ? <Messages /> : null;
 }
@@ -205,32 +205,7 @@ export function DecodedMessages() {
 function Messages() {
   const buses = useTek((s) => s.buses);
   useTek((s) => s.frameSeq + s.mathSeq); // the decodes live in io
-  const dec = scopeData.decoded.filter((d) => buses[d.slot]), rows = messages(dec), notes = dec.filter((d) => d.note);
-  return (
-    <Panel title={t('Decoded')} right={<span className="text-xs text-muted">{t('messages: {n}', { n: rows.length })}</span>}>
-      {notes.map((d) => <p key={d.slot} className="mb-1.5 text-xs text-amber">{busTag(buses[d.slot]!, d.slot)}: {d.note}</p>)}
-      {!rows.length && !notes.length && <p className="text-xs text-muted">{t('No message in this capture. Check the bit rate and levels, or show a longer time.')}</p>}
-      {rows.length > 0 && (
-        <div className="max-h-72 overflow-auto">
-          <table className="w-full text-left font-mono text-xs">
-            <thead className="sticky top-0 bg-panel text-muted">
-              <tr>{[t('Time'), t('Bus'), 'ID', t('Data'), t('Text')].map((h) => <th key={h} className="py-1 pr-3 font-normal">{h}</th>)}</tr>
-            </thead>
-            <tbody>
-              {rows.slice(0, ROWS_SHOWN).map((r, i) => (
-                <tr key={i} className="border-t border-border align-top">
-                  <td className="whitespace-nowrap py-1 pr-3 text-muted">{fmtTime(r.t)}</td>
-                  <td className="whitespace-nowrap py-1 pr-3">{busTag(buses[r.slot]!, r.slot)}</td>
-                  <td className="whitespace-nowrap py-1 pr-3 text-accent">{r.id}</td>
-                  <td className="py-1 pr-3 break-words">{r.data}{r.bad && <span className="text-danger"> {badText(r.bad)}</span>}</td>
-                  <td className="py-1 break-all text-muted">{r.text}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {rows.length > ROWS_SHOWN && <p className="mt-1.5 text-xs text-muted">{t('The first {n} are listed; the CSV export has them all.', { n: ROWS_SHOWN })}</p>}
-    </Panel>
-  );
+  const dec = scopeData.decoded.filter((d) => buses[d.slot]);
+  return <BusTable rows={messages(dec)} tag={(slot) => busTag(buses[slot]!, slot)} notes={dec.filter((d) => d.note)}
+    empty={t('No message in this capture. Check the bit rate and levels, or show a longer time.')} />;
 }

@@ -40,7 +40,7 @@ import { PatternLine } from '../../views/PatternLine';
 import { DIG_COLOR, LineGroup, ThresholdControls, TriggerLine } from '../../views/DigLines';
 import { BUS_LANE } from '../../views/busLanes';
 import { busCount } from './vbBus';
-import { DecodeFold } from './VbDecode';
+import { DecodedMessages, DecodeFold } from './VbDecode';
 import { VbOverview } from './VbOverview';
 import { dragOffset, levelRange, OFFSET_RANGE, offScreen, vbDragPatch, vbHandles, type VbHandleId } from './vbHandles';
 
@@ -82,6 +82,7 @@ export function VbScope() {
         {/* X-Y: the point at the pointer, written by the draw loop. */}
         {xy && <p ref={xyp.line} className="min-h-4 font-mono text-[11px] text-muted" aria-live="off" />}
         <LogicLanes />
+        <DecodedMessages />
         <Spectrum />
         <Measurements />
       </div>
@@ -191,9 +192,11 @@ function Toolbar() {
 
 // The capture as CSV (every sample of the channels and lines) or the plot as PNG, as the ZOYI's Export menu.
 function VbExport() {
+  const decoding = useVb((s) => s.scope.buses.some(Boolean));
   return (
     <ScopeExportMenu id="vb-scope-export">
       <MenuItem onClick={vb.exportScopeCsv}><ItemText Icon={FileSpreadsheet} label="CSV" hint={t('The whole capture: every sample of the channels and lines on')} /></MenuItem>
+      {decoding && <MenuItem onClick={vb.exportDecoded}><ItemText Icon={FileSpreadsheet} label={t('Decoded CSV')} hint={t('The decoded messages of the capture shown, as CSV')} /></MenuItem>}
       <MenuItem onClick={saveVbPng}><ItemText Icon={ImageDown} label="PNG" hint={t('Plot image, as shown, with the settings and readouts')} /></MenuItem>
     </ScopeExportMenu>
   );
@@ -256,7 +259,7 @@ function Lanes({ lines, buses }: { lines: number; buses: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useChangedDraw(() => {
     const s = get();
-    return { key: [s.frameSeq, s.scope, s.cursors, s.cur, s.zoom, useDev.getState().theme, lines, buses],
+    return { key: [s.frameSeq, s.scope, s.cursors, s.cur, s.zoom, s.busPick, useDev.getState().theme, lines, buses],
       draw: () => canvas.current && drawLogic(canvas.current, s.scope, vb.scopeData.logic, vb.scopeData.buses, s) };
   }, [lines, buses]);
   const cursors = useVb((s) => s.cursors), time = hasT(cursors);
