@@ -19,9 +19,10 @@ import { Inbox } from '../src/inbox.ts';
 import { VbConn } from '../src/vb/io/conn.ts';
 import { logicAt, logicBit } from '../src/lanes.ts';
 import { DIG_SRC, EXT_SRC, genMaxHz, jackOf, leastRange, MIN_PRETRIGGER, psLimits, isDigSrc, isLineSrc, productOf, dmmLsd, dmmReads, logicPeriod, MAX_POINTS, MAX_RATE, parseLines, PATTERN_ANY, patternOf, patternTerms, pickRate, readLogic, readTraces, refsFromCsv, scopeCsv, TARGET_POINTS, TDIVS, DIVS_X, trigSourceLabel, trigSourceName, trigSourceOf, widthLimits, nextVbZoom, screenWindow, deepWindow, deepRescale, nextTdiv, MATH_KEY } from '../src/vb/model.ts';
-import { benchResults, benchText, clearHistory, clearTrend, discardDmm, dmmLog, pauseDmm, recFull, clearPersist, clearRef, connect, disconnect, freezeRef, historyOn, loadRefCsv, showHistory, stepHistory, resetScopeStats, resetZoom, runBench, scopeAuto, scopeData, scopeForce, setTab, trend, zoomScope } from '../src/vb/io/index.ts';
+import { readDetails, readHealth, benchResults, benchText, clearHistory, clearTrend, discardDmm, dmmLog, pauseDmm, recFull, clearPersist, clearRef, connect, disconnect, freezeRef, historyOn, loadRefCsv, showHistory, stepHistory, resetScopeStats, resetZoom, runBench, scopeAuto, scopeData, scopeForce, setTab, trend, zoomScope } from '../src/vb/io/index.ts';
 import { patchPsOut, patchVbChannel, useVb, VB_INITIAL } from '../src/vb/store.ts';
 import { levelRange, vbDragPatch, vbHandles } from '../src/vb/views/vbHandles.ts';
+import { calDue } from '../src/vb/info.ts';
 import { BUS_DEFAULTS, BUS_TYPE, busArgs, busLines, busMark, busOf, parallelOf, readBusBlob, sameOnDevice, withPanelSide, withParallel, type VbBus, STATE, zoomWindow, type VbBus, type VbDecoded } from '../src/vb/bus.ts';
 import { ENUMS } from '../src/vb/schema.ts';
 import { dataReady, deepRate, joinedSpans, mainRead, readThumb, THUMB_POINTS, zoomLogic, zoomScopeArgs } from '../src/vb/deep.ts';
@@ -466,6 +467,16 @@ globalThis.WebSocket = Page;
 await connect({ via: 'net', host: '127.0.0.1', bridge });
 assert.equal(vb().link, 'connected', vb().error ?? 'connected');
 assert.equal(vb().info?.model, 'VB-8034');
+// Device info: the addresses, calibration, temperatures, fan and saved setups.
+assert.deepEqual([vb().info?.addrs, vb().info?.mac, vb().info?.iface], [['127.0.0.1', 'fd18::1'], '00:80:2f:00:00:01', 'Ethernet'], 'no link-local address');
+{
+  const d = await readDetails(), h = await readHealth();
+  assert.deepEqual(d.cals.map((c) => [c.inst, c.at, c.months, c.temp]), [['MSO', 1445629884, 12, 48.0625], ['DMM', 1445632325, 12, 47.9375], ['FGEN', 1468540691, 12, 48.0625], ['PS', 1445629978, 12, 48.0625]]);
+  assert.deepEqual(d.saved, { names: ['demo.vbconfig', 'bench.vbconfig'], capacity: 12 });
+  assert.deepEqual([h.temps.map((x) => [x.id, x.c]), h.fan], [[['ZynqCore', 70.9], ['KintexCore', 70.2], ['Scope', 56], ['DMM', 48], ['FGEN', 50], ['VPSNonIsolated', 35.8125]], 1628.2]);
+  const due = (y: number, m: number, day: number, months: number) => { const x = calDue({ at: new Date(y, m, day, 12).getTime() / 1000, months }); return [x.getFullYear(), x.getMonth(), x.getDate()]; };
+  assert.deepEqual([due(2015, 9, 23, 12), due(2024, 0, 31, 1), due(2024, 1, 29, 12), due(2024, 10, 30, 3)], [[2016, 9, 23], [2024, 1, 29], [2025, 1, 28], [2025, 1, 28]], 'the same day, or the month\'s last');
+}
 // Each model's supply and generator limits (NI's specifications).
 assert.deepEqual([30454, 30686, 30900, 31417, 31418, 31419].map((id) => psLimits(productOf(id).model).map((l) => l.i[1])), [[1, 0.5, 0.5], [3, 1, 1], [3, 1, 1], [1, 0.5, 0.5], [3, 1, 1], [3, 1, 1]]);
 assert.deepEqual(psLimits('VB-8034').map((l) => l.i[0]), [0.03, 0.01, 0.01], 'the least current limit: 1 % of the range');

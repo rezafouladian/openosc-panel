@@ -51,7 +51,7 @@ export type VbState = BodeKept & {
   link: VbLinkState;
   via: VbVia;
   error: string | null;
-  info: { name: string; model: VbModel; serial: string; fw: string; channels: number; iface: string } | null;
+  info: { name: string; model: VbModel; serial: string; fw: string; channels: number; iface: string; addrs: string[]; mac: string } | null;
   // Instruments whose session opened (another program may hold one: −375903).
   open: Record<VbTab, boolean>;
   tab: VbPage;

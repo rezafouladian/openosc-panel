@@ -2,10 +2,13 @@
 // All five instruments run at once on the device (no mode switch as on the ZOYI); the panel reads the meter and the
 // supply all the time, and acquires with the scope while its view is shown.
 import { productOf } from '../model';
+import { addressesOf } from '../info';
+import { ENUMS } from '../schema';
 import { useVb, VB_INITIAL, vbView, type VbPage, type VbState, type VbTab } from '../store';
 import { VbError } from '../thrift';
 import { VbConn } from './conn';
 
+const WIRELESS = ENUMS.LCI_InterfaceClass.Wireless; // GetDeviceInfo: what the connection came in on
 const RESERVED = -375915; // MSO_Initialize: another SFP client holds the instrument
 import { applying, conns, errText, fail, get, handles, type Key, KEYS, lastSent, remote, set, sleep } from './core';
 import { bodeKept } from './bode';
@@ -24,6 +27,7 @@ export { hid } from './pipes';
 export { devFft, type DevFft } from './fft';
 export { MATH_KEY } from '../model';
 export { benchResults, benchRows, benchText, runBench } from './bench';
+export { readDetails, readHealth } from './info';
 export { allInputs, busSend } from './dig';
 export { bodeKept, vbBodeStop, vbBodeSweep } from './bode';
 
@@ -127,6 +131,16 @@ async function openInstruments() {
   if (problems.length) fail(`Not available: ${problems.join('; ')}`);
 }
 
+type DeviceInfo = { DeviceName: string; SerialNumber: number; ProductID: number; FirmwareVersion: string; InterfaceClass: number; TCPAddresses: string; PrimaryMACAddress: string };
+async function readInfo(c: VbConn, via: 'usb' | 'net') {
+  const d = await c.call<DeviceInfo>('LCI_GetDeviceInfo', { TrafficType: 0 }), product = productOf(d.ProductID);
+  const net = d.InterfaceClass === WIRELESS ? 'Wi-Fi' : 'Ethernet';
+  return {
+    name: d.DeviceName, model: product.model, serial: (d.SerialNumber >>> 0).toString(16).toUpperCase(), fw: d.FirmwareVersion, channels: product.channels,
+    iface: via === 'usb' ? 'USB' : net, addrs: addressesOf(d.TCPAddresses), mac: d.PrimaryMACAddress,
+  };
+}
+
 export async function connect(t: VbTarget) {
   const s = ++session;
   for (const k of KEYS) delete lastSent[k];
@@ -139,10 +153,7 @@ export async function connect(t: VbTarget) {
     conns.dmm = c[1] ?? c[0];
     conns.aux = c[2] ?? c[1] ?? c[0];
     for (const p of inst) p.onClose = (why) => lost(s, why);
-    const info = await conns.aux.call<{ DeviceName: string; SerialNumber: number; ProductID: number; FirmwareVersion: string; InterfaceClass: number }>(
-      'LCI_GetDeviceInfo', { TrafficType: 0 });
-    const product = productOf(info.ProductID);
-    set({ info: { name: info.DeviceName, model: product.model, serial: (info.SerialNumber >>> 0).toString(16).toUpperCase(), fw: info.FirmwareVersion, channels: product.channels, iface: t.via === 'usb' ? 'USB' : 'Ethernet' } });
+    set({ info: await readInfo(conns.aux, t.via) });
     await openInstruments();
     await openEvents(t, s, pipes[3]); // first: with zoom on (the default), the record fitted next is deep memory's
     // The zoom's last view (scope.ts zoomStart), as a readback: what was sent follows, so the next edit is diffed from it.

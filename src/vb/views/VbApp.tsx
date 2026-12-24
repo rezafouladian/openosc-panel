@@ -19,6 +19,7 @@ import { VbBench } from './VbBench';
 import { drivenText, VbDig } from './VbDig';
 import { VbDmm } from './VbDmm';
 import { SHAPE_LABEL, VbGen } from './VbGen';
+import { VbInfo } from './VbInfo';
 import { VbPower } from './VbPower';
 import { VbScope } from './VbScope';
 
@@ -102,7 +103,8 @@ function VbMore() {
       <MoreMenu id="vb-more-menu" onDisconnect={() => void vb.disconnect()} rows={[
         [t('Model'), info?.model], [t('Name'), info?.name], [t('Serial'), info?.serial], [t('Firmware'), info?.fw],
         [t('Link'), via === 'usb' ? t('USB (HID)') : t('Network, through the bridge')], [t('Scope channels'), info?.channels],
-      ]}>
+        [t('Address'), info?.addrs.join(' ')], [t('MAC address'), info?.mac],
+      ]} details={<VbInfo />}>
         <MenuItem onClick={() => setBench(true)}><Timer size={14} /> {t('Link benchmark')}</MenuItem>
       </MoreMenu>
       {bench && <VbBench onClose={() => setBench(false)} />}

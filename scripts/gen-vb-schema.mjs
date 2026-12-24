@@ -36,6 +36,10 @@ const METHODS = [
   'LCI_SPI_Initialize', 'LCI_SPI_ConfigureBus', 'LCI_SPI_QueryBusConfiguration', 'LCI_SPI_WriteRead', 'LCI_SPI_PollTransfer', 'LCI_SPI_Close',
   'LCI_I2C_Initialize', 'LCI_I2C_ConfigureBus', 'LCI_I2C_QueryBusConfiguration', 'LCI_I2C_Read', 'LCI_I2C_Write', 'LCI_I2C_WriteRead',
   'LCI_I2C_PollTransfer', 'LCI_I2C_Close',
+  // Device info: calibration dates, temperatures, fan, saved setups (reads only).
+  'LCI_MSO_GetCalibrationInformation', 'LCI_MSO_GetCalibrationAdjustmentInformation', 'LCI_DMM_GetCalibrationInformation', 'LCI_DMM_GetCalibrationAdjustmentInformation',
+  'LCI_FGEN_GetCalibrationInformation', 'LCI_FGEN_GetCalibrationAdjustmentInformation', 'LCI_PS_GetCalibrationInformation', 'LCI_PS_GetCalibrationAdjustmentInformation',
+  'LCI_Cal_ReadTempSensor', 'LCI_Cal_GetFanSpeed', 'LCI_ConfigStorage_GetConfigurationCapacity', 'LCI_ConfigStorage_ListSavedConfigurations',
 ];
 
 if (!process.argv[2]) {

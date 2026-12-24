@@ -14,6 +14,7 @@ import { decodeCall, encodeReply, type Value } from '../src/vb/thrift.ts';
 import { framed, framedCut } from '../src/vb/io/pipes.ts';
 import { Inbox } from '../src/inbox.ts';
 import { listening } from './fake-net.mts';
+import { FakeInfo } from './vb-fake-info.mts';
 import { DigError, FakeDig } from './vb-fake-dig.mts';
 import { BusError, busLine, busPeriod, FakeBuses, type Rec } from './vb-fake-bus.mts';
 
@@ -89,6 +90,7 @@ export class FakeVb {
   current = { jack: 0, amps: 0 }; // a current into one of the two inputs
   product = 30686; // another model's ID, for its limits
   gen = { shape: 0, freq: 1000, duty: 50, amp: 2, offset: 0, running: false };
+  about = new FakeInfo(); // Device info's calibration, temperatures, saved setups
   pins = new FakeDig(); // digital I/O, SPI and I2C
   ps = { v: [0, 0, 0], i: [0.5, 0.5, 0.5], on: false, tracking: false };
 
@@ -104,7 +106,10 @@ export class FakeVb {
     const inst = method.match(/^LCI_(MSO|DMM|FGEN|PS)_/)?.[1].toLowerCase();
     if (method.endsWith('_Initialize')) return this.init(conn, inst!, a);
     if (method === 'LCI_GetNextEvent') return this.nextEvent(a.InstrumentHandleIn as number);
-    if (method === 'LCI_GetDeviceInfo') return { DeviceName: 'VB8034-Fake', SerialNumber: 0x30a881f, ProductID: this.product, TCPAddresses: '127.0.0.1', PrimaryMACAddress: '00:80:2f:00:00:01', FirmwareVersion: '18.0.0f0', InterfaceClass: 4, InUseBySFP: false };
+    if (method === 'LCI_GetDeviceInfo') return { DeviceName: 'VB8034-Fake', SerialNumber: 0x30a881f, ProductID: this.product, TCPAddresses: '127.0.0.1:9090;[fd18::1]:9090;[fe80::1]:9090', PrimaryMACAddress: '00:80:2f:00:00:01', FirmwareVersion: '18.0.0f0', InterfaceClass: 4, InUseBySFP: false };
+    const known = this.about.answer(method, a);
+    if (known === null) throw new LciError(-375905, '{}');
+    if (known !== undefined) return known;
     const h = (a.InstrumentHandle ?? a.InstrumentHandleIn) as number;
     const s = this.handles.get(h);
     if (!s || s.inst !== inst) throw new LciError(-375906, '{}');
