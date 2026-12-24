@@ -1,8 +1,10 @@
 // A simulated Siglent SDM3055 on its SCPI socket (TCP 5025), for the checks and for trying the panel without the
 // meter. Models what the SDM3055 (fw 1.02.01.29) did on the bench: CONF:<function> sets the function and resets
 // range (auto on), NPLC (10) and NULL (off); CONF? answers "VOLT <range>" (VOLT:AC for AC), "RES <range>", "FREQ
-// <vrange>,<aper>", "TEMP", ...; CONT:THR:VAL sets the continuity threshold (0–2000 Ω, 50 after CONF: from the
-// programming guide, not yet checked on the meter); READ? takes a measurement (blocking ~20 ms) and answers it; 9.9E+37 is an overload.
+// <vrange>,<aper>", "TEMP", ...; CONT:THR:VAL sets the continuity threshold (0–2000 Ω, kept over
+// CONF); READ? takes a measurement (blocking ~20 ms) and answers it; 9.9E+37 is an overload.
+// Live, 2026-12-24: NULL's STAT ON takes the next reading as its value (VAL:AUTO 1 until then), VAL after it a given one, and the value
+// outlives CONF, as the DC filter does; CONF:TEMP alone means type B; while the trigger is external a READ? blocks every connection.
 // Only the commands the panel sends are known; any other leaves an undefined-header error in the queue (SYST:ERR?).
 // Standalone: node --import ./scripts/ts-resolve.mjs scripts/sdm-fake.mts   (listens on 127.0.0.1:5025)
 import { pathToFileURL } from 'node:url';
@@ -25,6 +27,13 @@ export class FakeSdm {
   auto = true;
   nplc = 10;
   nul = false;
+  nulAt: Record<string, number> = {}; // by function
+  nulNext = false; // the next reading becomes it
+  filter = { VOLT: false, CURR: false };
+  sensor = 'MANU DEFINE,THER,KITS90';
+  trig = { src: 'IMM', count: 1, samples: 1, auto: true, delay: 0 };
+  begun = 'IMM'; // the trigger source as the message came: a reading under way is not held by a change
+  stuck = false; // a READ? waits for a trigger that never comes: nothing is answered any more
   impedance = '10M';
   unit = 'C';
   cont = 50; // the continuity threshold, Ω
@@ -50,6 +59,46 @@ export class FakeSdm {
     return '0.0';
   }
 
+  private nulled(v: string): string {
+    if (!this.nul) return v;
+    if (this.nulNext) { this.nulAt[this.func] = +v; this.nulNext = false; }
+    return (+v - (this.nulAt[this.func] ?? 0)).toExponential(8);
+  }
+
+  private trigger(u: string): string | null {
+    const g = this.trig;
+    switch (u) {
+      case 'TRIG:SOUR?': return g.src;
+      case 'TRIG:COUN?': return String(g.count);
+      case 'SAMP:COUN?': return `+${g.samples}`;
+      case 'TRIG:DEL:AUTO?': return g.auto ? '1' : '0';
+      case 'TRIG:DEL?': return `+${g.delay.toExponential(8).toUpperCase()}`;
+      case 'TRIG:SOUR IMM': g.src = 'IMM'; return '';
+      case 'TRIG:COUN 1': g.count = 1; return '';
+      case 'SAMP:COUN 1': g.samples = 1; return '';
+      case 'TRIG:DEL:AUTO ON': g.auto = true; return '';
+    }
+    return null;
+  }
+
+  // NULL's value, the filter and the temperature sensor.
+  private sense(u: string): string | null {
+    let m: RegExpExecArray | null;
+    if ((m = /^([A-Z:]+):NULL:VAL\?$/.exec(u))) { const v = this.nulAt[key(m[1])] ?? 0; return `${v < 0 ? '' : '+'}${v.toExponential(8).toUpperCase()}`; }
+    if (/^[A-Z:]+:NULL:VAL:AUTO\?$/.test(u)) return this.nulNext ? '1' : '0';
+    if ((m = /^([A-Z:]+):NULL:VAL (\S+)$/.exec(u))) { this.nulAt[key(m[1])] = +m[2]; this.nulNext = false; return ''; }
+    if ((m = /^(VOLT|CURR):DC:FILT(\?| ON| OFF)$/.exec(u))) {
+      const k = m[1] as 'VOLT' | 'CURR';
+      if (m[2] === '?') return this.filter[k] ? '1' : '0';
+      this.filter[k] = m[2] === ' ON';
+      return '';
+    }
+    if (u === 'TEMP:TRAN?') return this.sensor;
+    if ((m = /^TEMP:MDEF:(THER|RTD):TRAN (\w+)$/.exec(u))) { this.sensor = `MANU DEFINE,${m[1]},${m[2]}`; return ''; }
+    if (u === 'FUNC "TEMP"') { this.func = 'TEMP'; return ''; }
+    return null;
+  }
+
   private conf(): string {
     const f = FUNCS[this.func];
     if (this.func === 'FREQ' || this.func === 'PER') return `${f.name} +${f.range.toExponential(8).toUpperCase()},+3.00000000E-05`;
@@ -63,7 +112,12 @@ export class FakeSdm {
     this.got.push(c);
     if (u === '*IDN?') return 'Siglent Technologies,SDM3055,SDM35GBD4R0953,1.02.01.29R1';
     if (u === 'CONF?') return `"${this.conf()}"`;
-    if (u === 'READ?') return Array.from({ length: this.batch }, () => this.value()).join(',');
+    if (u === 'READ?') {
+      if (this.begun !== 'IMM') { this.stuck = true; return ''; }
+      return Array.from({ length: this.batch * this.trig.count * this.trig.samples }, () => this.nulled(this.value())).join(',');
+    }
+    const more = this.trigger(u) ?? this.sense(u);
+    if (more !== null) return more;
     if (u === 'VOLT:DC:IMP?') return this.impedance;
     if (u.startsWith('VOLT:DC:IMP ')) { this.impedance = u.split(' ')[1]; return ''; }
     if (u === 'UNIT:TEMP?') return this.unit;
@@ -78,15 +132,16 @@ export class FakeSdm {
     }
     if (u === 'FREQ:VOLT:RANG?' || u === 'PER:VOLT:RANG?') return String(this.range);
     if (u === 'SYST:ERR?') return this.errors.length ? this.errors.shift()! : '0,"No error"';
-    const conf = /^CONF(?:IGURE)?:([A-Z:]+)$/.exec(u);
+    const conf = /^CONF(?:IGURE)?:([A-Z:]+)(?: (THER|RTD),(\w+))?$/.exec(u);
     if (conf) {
       const f = key(conf[1]);
       if (!(f in FUNCS)) { this.errors.push(`-113,"Undefined header;${c}"`); return ''; }
       this.func = f;
+      if (f === 'TEMP') this.sensor = `MANU DEFINE,${conf[2] ?? 'THER'},${conf[3] ?? 'BITS90'}`;
       this.auto = true;
       this.nplc = 10;
       this.nul = false;
-      this.cont = 50;
+      this.trig = { ...this.trig, src: 'IMM', count: 1, samples: 1, auto: true };
       this.range = FUNCS[f].range;
       return '';
     }
@@ -94,7 +149,7 @@ export class FakeSdm {
     if ((m = /^(VOLT:DC|VOLT:AC|CURR:DC|CURR:AC|RES|FRES|CAP|FREQ:VOLT|PER:VOLT):RANG:AUTO (\S+)$/.exec(u))) { this.auto = m[2] === 'ON'; return ''; }
     if ((m = /^(VOLT:DC|VOLT:AC|CURR:DC|CURR:AC|RES|FRES|CAP|FREQ:VOLT|PER:VOLT):RANG (\S+)$/.exec(u))) { this.range = +m[2]; this.auto = false; return ''; }
     if ((m = /^(VOLT:DC|CURR:DC|RES|FRES):NPLC (\S+)$/.exec(u))) { this.nplc = +m[2]; return ''; }
-    if ((m = /^([A-Z:]+):NULL:STAT (\S+)$/.exec(u))) { this.nul = m[2] === 'ON'; return ''; }
+    if ((m = /^([A-Z:]+):NULL:STAT (\S+)$/.exec(u))) { this.nul = this.nulNext = m[2] === 'ON'; return ''; }
     if ((m = /^(VOLT:DC|VOLT:AC|CURR:DC|CURR:AC|RES|FRES|CAP|FREQ:VOLT|PER:VOLT):RANG:AUTO\?$/.exec(u))) return this.auto ? '1' : '0';
     if ((m = /^(VOLT:DC|CURR:DC|RES|FRES):NPLC\?$/.exec(u))) return `+${this.nplc.toExponential(8).toUpperCase()}`;
     if ((m = /^([A-Z:]+):NULL:STAT\?$/.exec(u))) {
@@ -109,15 +164,17 @@ export class FakeSdm {
 
 // A message of commands and queries (joined by ';'): the queries' answers joined by ';' and ended by one '\n'.
 function message(fake: FakeSdm, msg: string): string {
+  if (fake.stuck) return '';
   const parts = msg.split(';').map((p) => (p.startsWith(':') ? p.slice(1) : p)).filter((p) => p.trim() !== '');
   const answers = parts.map((p) => fake.line(p)).filter((a) => a !== '');
+  if (fake.stuck) return ''; // not even what came before READ?
   return answers.length ? answers.join(';') + '\n' : '';
 }
 
 // Serves `fake` on 127.0.0.1:5025 (0: any free port).
 export async function serveFakeSdm(fake = new FakeSdm(), port = 5025) {
   const answer = (cmd: string) => message(fake, cmd);
-  return serveOn(port, (s) => serveLines(s, answer, (cmd) => (cmd.toUpperCase().includes('READ?') ? 20 : 0)));
+  return serveOn(port, (s) => serveLines(s, answer, (cmd) => { fake.begun = fake.trig.src; return cmd.toUpperCase().includes('READ?') ? 20 : 0; }));
 }
 
 // The meter over USB, as WebUSB shows it (scripts/fake-usbtmc.mts): Siglent's vendor ID; the product ID and name are
@@ -136,6 +193,7 @@ export class FakeUsbSdm extends FakeUsbTmc {
       push: (line: string) => {
         this.longest = Math.max(this.longest, line.length);
         this.messages++;
+        fake.begun = fake.trig.src;
         const g = gen, a = message(fake, line);
         if (a) setTimeout(() => g === gen && this.answered(Buffer.from(a)), line.toUpperCase().includes('READ?') ? 20 : 0);
       },

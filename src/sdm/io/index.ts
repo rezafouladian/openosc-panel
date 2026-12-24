@@ -3,6 +3,7 @@
 // The panel reads with READ? (one measurement, blocking: ~200 ms at 10 NPLC, ~6 ms at 0.3, Seconds on AC auto
 // range): the meter's own statistics (CALCulate:AVERage) are cleared by every READ?, so the panel keeps them.
 import { download } from '../../download';
+import { t } from '../../i18n';
 import { meterSaving } from '../../meterSave';
 import { meterLog } from '../../meterLog';
 import { Recording, REC_MAX } from '../../recording';
@@ -12,7 +13,7 @@ import { pickUsb, usbLink, type UsbTmcKind } from '../../io/usbtmc';
 import { sleep } from '../../link';
 import { debouncedFlush } from '../../io/flush';
 import { errText, errorToast } from '../../io/errors';
-import { CONT_OHMS, SDM_FUNCS, confFunc, confRange, readingUnit, readingsOf, voltageInput, scpiCut, sdmSpec, type SdmFunc, type SdmReading } from '../model';
+import { CONT_OHMS, FREE_RUN, heldBy, SDM_FUNCS, sensorCommands, sensorOf, tempCommand, TRIG_QUERY, confFunc, confRange, readingUnit, readingsOf, voltageInput, scpiCut, sdmSpec, type SdmFunc, type SdmReading } from '../model';
 import { SDM_INITIAL, useSdm, type SdmSetup, type SdmState } from '../store';
 
 const get = useSdm.getState;
@@ -24,8 +25,8 @@ const fail = errorToast('sdm', (error) => set({ error }));
 // Every reading since the function changed (or Clear), for the trend, statistics and CSV (as the other meters').
 export const trend = { rec: new Recording(), stats: emptyStats() as DmmStats };
 export const recFull = () => trend.rec.length >= REC_MAX;
-// What a recording is of: a reading under NULL is a difference, and temperature has its unit.
-const keyOf = (s: SdmSetup) => `${s.func} ${readingUnit(s)}${s.null ? ' NULL' : ''}`;
+// What a recording is of: a reading under NULL is a difference, and temperature has its unit and sensor.
+const keyOf = (s: SdmSetup) => `${s.func} ${readingUnit(s)}${s.func === 'TEMP' ? ` ${s.sensor}` : ''}${s.null ? ' NULL' : ''}`;
 export const meterLogging = meterLog({
   rec: trend.rec, get: () => get().log, set: (log) => set({ log }),
   key: () => keyOf(get().setup), full: recFull, held: () => get().savedOffer !== null,
@@ -33,7 +34,7 @@ export const meterLogging = meterLog({
 // Separate the recordings of different meters. A reload can resume without changing the instrument.
 const saving = meterSaving<SdmSetup>({
   panel: 'sdm', rec: trend.rec, meta: () => ({ setup: get().setup, stats: trend.stats }), get, set, fail,
-  same: (of) => compatible(of, get().setup),
+  same: (of) => compatible(of, get().setup) && !newNull(of, get().setup),
   restored: (m, settings) => {
     trend.stats = m.stats;
     meterLogging.restored(m);
@@ -90,15 +91,16 @@ const rangeCmd = (f: SdmFunc) => (f === 'FREQ' ? 'FREQ:VOLT:RANG' : f === 'PER' 
 const autoCmd = (f: SdmFunc) => `${rangeCmd(f)}:AUTO`;
 const nullCmd = (f: SdmFunc) => `${sdmSpec(f).conf}:NULL`;
 const hasRange = (f: SdmFunc) => sdmSpec(f).ranges.length > 0;
-// Continuity and diode have no NULL (the manual's NULL commands: voltage, current, resistance, frequency, period,
-// capacitance, temperature).
-const hasNull = (f: SdmFunc) => f !== 'CONT' && f !== 'DIOD';
+const hasNull = (f: SdmFunc) => sdmSpec(f).nullMax !== undefined;
+// Turning NULL on takes the next reading as its value, unless one is given after it (live).
+const nullOn = (s: SdmSetup) => [`${nullCmd(s.func)}:STAT ON`, ...nullValue(s)];
+const nullValue = (s: SdmSetup) => (s.nullAt === null ? [] : [`${nullCmd(s.func)}:VAL ${s.nullAt}`]);
 
 // A function change: CONFigure resets range (auto on) and NULL at the meter, so the panel shows that too (NPLC kept).
 export const setFunc = (func: SdmFunc) => {
   const s = get().setup, ranges = sdmSpec(func).ranges;
   if (s.func === func) return;
-  get().patch({ func, auto: true, null: false, range: ranges.includes(s.range) ? s.range : (ranges[0] ?? 0) });
+  get().patch({ func, auto: true, null: false, nullAt: null, range: ranges.includes(s.range) ? s.range : (ranges[0] ?? 0) });
 };
 
 // Only query the active function's settings. CONF? alone reports a nominal value for FREQ/PER.
@@ -107,9 +109,10 @@ function setupQuery(f: SdmFunc) {
   if (hasRange(f)) q.push(autoCmd(f) + '?');
   if (voltageInput(f)) q.push(rangeCmd(f) + '?');
   if (plc) q.push(plc + '?');
-  if (hasNull(f)) q.push(nullCmd(f) + ':STAT?');
+  if (hasNull(f)) q.push(nullCmd(f) + ':STAT?', nullCmd(f) + ':VAL?', nullCmd(f) + ':VAL:AUTO?');
+  if (sdmSpec(f).filter) q.push(sdmSpec(f).filter + '?');
   if (f === 'VDC') q.push('VOLT:DC:IMP?');
-  if (f === 'TEMP') q.push('UNIT:TEMP?');
+  if (f === 'TEMP') q.push('UNIT:TEMP?', 'TEMP:TRAN?');
   if (f === 'CONT') q.push('CONT:THR:VAL?');
   return q.join(';:');
 }
@@ -122,29 +125,39 @@ function funcOf(reply: string): SdmFunc {
   return f;
 }
 
+// setupQuery's answers, in its order.
 function setupOf(a: string[], func: SdmFunc): SdmSetup {
-  let at = 1;
-  const auto = hasRange(func) && a[at++] === '1';
-  const range = voltageInput(func) ? +a[at++] : confRange(a[0]) ?? 0;
-  const nplc = sdmSpec(func).nplc ? +a[at++] : get().setup.nplc;
-  const nul = hasNull(func) && a[at++] === '1';
-  const hiZ = func === 'VDC' && a[at++] === '10G';
-  const temp = func === 'TEMP' ? a[at++] : get().setup.temp;
-  if (temp !== 'C' && temp !== 'F' && temp !== 'K') throw new Error('Unknown SDM temperature unit');
-  // The continuity threshold: the manual's default when the meter leaves the query unanswered (not yet tried on one).
-  const cont = func !== 'CONT' ? get().setup.cont : a.length > at ? +a[at++] : CONT_OHMS.default;
-  if (!Number.isFinite(range + nplc + cont) || a.length !== at) throw new Error('Incomplete SDM settings');
-  return { func, auto, range, nplc, null: nul, hiZ, temp, cont };
+  const was = get().setup, spec = sdmSpec(func), rest = a.slice(1), next = () => rest.shift() ?? '';
+  const auto = hasRange(func) && next() === '1';
+  const range = voltageInput(func) ? +next() : confRange(a[0]) ?? 0;
+  const nplc = spec.nplc ? +next() : was.nplc;
+  const [nul, nullAt] = hasNull(func) ? nullOf(rest.splice(0, 3)) : [false, null];
+  const filter = spec.filter ? next() === '1' : was.filter;
+  const own = ownOf(func, was, next);
+  if (!Number.isFinite(range + nplc + own.cont + (nullAt ?? 0)) || rest.length) throw new Error('Incomplete SDM settings');
+  return { func, auto, range, nplc, null: nul, nullAt, filter, ...own };
 }
+// The settings only one function has, the others' kept.
+function ownOf(func: SdmFunc, was: SdmSetup, next: () => string): Pick<SdmSetup, 'hiZ' | 'temp' | 'sensor' | 'cont'> {
+  const own = { hiZ: false, temp: was.temp, sensor: was.sensor, cont: was.cont };
+  if (func === 'VDC') return { ...own, hiZ: next() === '10G' };
+  if (func === 'CONT') return { ...own, cont: +(next() || CONT_OHMS.default) }; // a meter that leaves the query unanswered: the default
+  if (func !== 'TEMP') return own;
+  const temp = next();
+  if (temp !== 'C' && temp !== 'F' && temp !== 'K') throw new Error('Unknown SDM temperature unit');
+  return { ...own, temp, sensor: sensorOf(next()) };
+}
+// STATe?, VALue?, VALue:AUTO?: on, and what it subtracts (none while it waits for the next reading, or off).
+const nullOf = ([state, value, auto]: string[]): [boolean, number | null] => [state === '1', state === '1' && auto === '0' ? +value : null];
 
-// A function change: CONFigure resets range (auto on), NPLC, NULL and the continuity threshold at the meter, so the
-// panel's are sent again.
-function functionCommands(cur: SdmSetup): string[] {
-  const out = [`CONF:${sdmSpec(cur.func).conf}`];
+// A function change: CONFigure resets range (auto on), NPLC and NULL at the meter, so the panel's are sent
+// again; the filter and the continuity threshold stay (live, whatever the manual says) and are read back.
+function functionCommands(prev: SdmSetup, cur: SdmSetup): string[] {
+  const out = [cur.func === 'TEMP' ? tempCommand(cur.sensor) : `CONF:${sdmSpec(cur.func).conf}`];
   if (hasRange(cur.func)) out.push(`${autoCmd(cur.func)} ${cur.auto ? 'ON' : 'OFF'}`, ...(!cur.auto ? [`${rangeCmd(cur.func)} ${cur.range}`] : []));
   if (sdmSpec(cur.func).nplc) out.push(`${sdmSpec(cur.func).nplc} ${cur.nplc}`);
-  if (hasNull(cur.func)) out.push(`${nullCmd(cur.func)}:STAT ${cur.null ? 'ON' : 'OFF'}`);
-  if (cur.func === 'CONT') out.push(`CONT:THR:VAL ${cur.cont}`);
+  if (hasNull(cur.func)) out.push(...(cur.null ? nullOn(cur) : [`${nullCmd(cur.func)}:STAT OFF`]));
+  if (cur.func === 'CONT' && cur.cont !== prev.cont) out.push(`CONT:THR:VAL ${cur.cont}`);
   return out;
 }
 
@@ -153,9 +166,17 @@ function settingCommandsOf(prev: SdmSetup, cur: SdmSetup): string[] {
   return [
     ...rangeCommands(prev, cur),
     ...(sdmSpec(cur.func).nplc && cur.nplc !== prev.nplc ? [`${sdmSpec(cur.func).nplc} ${cur.nplc}`] : []),
-    ...(hasNull(cur.func) && cur.null !== prev.null ? [`${nullCmd(cur.func)}:STAT ${cur.null ? 'ON' : 'OFF'}`] : []),
+    ...nullCommands(prev, cur),
+    ...(sdmSpec(cur.func).filter && cur.filter !== prev.filter ? [`${sdmSpec(cur.func).filter} ${cur.filter ? 'ON' : 'OFF'}`] : []),
+    ...(cur.func === 'TEMP' && cur.sensor !== prev.sensor ? sensorCommands(cur.sensor) : []),
     ...(cur.func === 'CONT' && cur.cont !== prev.cont ? [`CONT:THR:VAL ${cur.cont}`] : []),
   ];
+}
+
+function nullCommands(prev: SdmSetup, cur: SdmSetup): string[] {
+  if (!hasNull(cur.func)) return [];
+  if (cur.null !== prev.null) return cur.null ? nullOn(cur) : [`${nullCmd(cur.func)}:STAT OFF`];
+  return cur.null && cur.nullAt !== prev.nullAt ? nullValue(cur) : [];
 }
 
 // Ranging: auto on or off, and the range itself when a fixed one was picked (the range command disables auto too).
@@ -170,7 +191,7 @@ function rangeCommands(prev: SdmSetup, cur: SdmSetup): string[] {
 // The commands an edit makes.
 export function setupCommands(prev: SdmSetup, cur: SdmSetup) {
   const changed = cur.func !== prev.func;
-  const out = changed ? functionCommands(cur) : settingCommandsOf(prev, cur);
+  const out = changed ? functionCommands(prev, cur) : settingCommandsOf(prev, cur);
   if (cur.func === 'VDC' && (changed || cur.hiZ !== prev.hiZ)) out.push('VOLT:DC:IMP ' + (cur.hiZ ? '10G' : '10M'));
   if (cur.func === 'TEMP' && cur.temp !== prev.temp) out.push('UNIT:TEMP ' + cur.temp);
   return out;
@@ -195,6 +216,22 @@ async function readSetup(c: ScpiConn, expected: SdmSetup, f = expected.func) {
     if (JSON.stringify(setup) !== JSON.stringify(expected)) set({ setup });
     lastSent = get().setup;
   } finally { applying = false; }
+  await readTrig(c);
+}
+async function readTrig(c: ScpiConn) {
+  const held = heldBy((await c.answers(TRIG_QUERY)).map(String));
+  if (conn !== c || JSON.stringify(held) === JSON.stringify(get().held)) return;
+  if (held && !get().held) meterLogging.pause(); // the line is not drawn across it
+  set({ held });
+}
+// The meter back to reading by itself, which the panel needs.
+export async function freeRun() {
+  const c = conn;
+  if (!c) return;
+  try {
+    await c.write(FREE_RUN);
+    if (conn === c) await readTrig(c);
+  } catch (e) { if (conn === c) fail(errText(e)); }
 }
 
 async function flushNow() {
@@ -209,10 +246,12 @@ async function flushNow() {
   } finally { writing = false; }
 }
 const flush = debouncedFlush(flushNow, (e) => { if (conn && !conn.closed) fail(errText(e)); });
+// NULL subtracts another value: the readings before it don't compare.
+const newNull = (a: SdmSetup, b: SdmSetup) => b.null && a.nullAt !== null && a.nullAt !== b.nullAt;
 useSdm.subscribe((s, prev) => {
   if (s.setup === prev.setup || s.link !== 'connected') return;
   if (s.setup.temp !== prev.setup.temp && s.trendY?.func === 'TEMP') set({ trendY: null });
-  if (!s.savedOffer && !compatible(s.setup, prev.setup)) clearTrend();
+  if (!s.savedOffer && (!compatible(s.setup, prev.setup) || newNull(prev.setup, s.setup))) clearTrend();
   if (!applying) {
     set({ reading: null });
     flush();
@@ -220,7 +259,7 @@ useSdm.subscribe((s, prev) => {
 });
 
 async function loop(c: ScpiConn) {
-  let poll = performance.now();
+  let poll = performance.now(), rested = false;
   while (c === conn) {
     const setup = get().setup;
     if (writing || setup !== lastSent) { await sleep(15); continue; }
@@ -229,15 +268,23 @@ async function loop(c: ScpiConn) {
       poll = performance.now();
       continue;
     }
-    if (get().paused) { await sleep(80); continue; }
-    // Tag the batch with the meter's actual function, including changes made on its front panel.
-    const generation = trend.rec.gen;
-    const [conf, values] = (await c.answers('CONF?;:READ?', 12_000)).map(String);
-    if (c !== conn || get().paused || setup !== get().setup || generation !== trend.rec.gen) continue;
+    if (get().paused || get().held) { rested = true; await sleep(80); continue; }
+    if (rested) { rested = false; await readTrig(c); continue; } // the trigger may have been changed at the meter meanwhile
+    await readOnce(c, setup);
+  }
+}
+
+// The trigger source is asked for last: an external one set at the meter must stop the panel before its next READ?.
+async function readOnce(c: ScpiConn, setup: SdmSetup) {
+  const generation = trend.rec.gen;
+  const [conf, values, src] = (await c.answers('CONF?;:READ?;:TRIG:SOUR?', 12_000)).map(String);
+  if (c === conn && !get().paused && setup === get().setup && generation === trend.rec.gen) {
+    // The batch goes with the meter's actual function, including changes made on its front panel.
     const f = funcOf(conf);
     if (f !== setup.func) await readSetup(c, setup, f);
     else take(readingsOf(values));
   }
+  if (src && src !== 'IMM') await readTrig(c);
 }
 
 async function identify(c: ScpiConn) {
@@ -273,9 +320,10 @@ export async function connect(to: SdmTarget) {
     const [maker, model, serial, fw] = await identify(c);
     if (s !== session) { c.close(); return; }
     conn = c;
-    c.onClose = (why) => end(c!, why);
-    const [conf] = await c.answers('CONF?');
-    await readSetup(c, get().setup, funcOf(String(conf)));
+    c.onClose = (why) => end(c!, /READ\?/.test(why) ? `${why}. ${t('It may be waiting for an external trigger.')}` : why);
+    const [conf, sensor] = (await c.answers('CONF?;:TEMP:TRAN?')).map(String);
+    if (sensor) set({ setup: { ...get().setup, sensor: sensorOf(sensor) } });
+    await readSetup(c, get().setup, funcOf(conf));
     if (conn !== c) return;
     const via = linkOf(to);
     await saving.start(serial || via.key);
