@@ -9,7 +9,7 @@ import { MATH_COLOR, MathCoupling, MathMenu, MathPoints, MathScale, mathText, PA
 
 // The panel's: MATH and its ÷ R now, and the channels and time/div (where a new operation starts its scale).
 type Axes = { tdiv: number; ch: { on: boolean; vdiv: number }[] };
-type ChanMathApi = {
+export type ChanMathApi = {
   math: () => ChMath; r: () => number; axes: () => Axes;
   set: (p: Partial<ChMath>) => void; setR: (r: number, math?: ChMath) => void;
 };
@@ -23,7 +23,7 @@ export const chanMathApi = <S extends MathStore>(get: () => S, axes: (s: S) => A
 
 type Srcs = Pick<ChMath, 'a' | 'b'>;
 // Where a new operation, source, ÷ R or R starts its scale.
-const start = (api: ChanMathApi, { a, b }: Srcs, op: MathOp, perR: boolean, r = api.r()) => {
+export const chanMathStart = (api: ChanMathApi, { a, b }: Srcs, op: MathOp, perR: boolean, r = api.r()) => {
   const { ch, tdiv } = api.axes();
   return startScale(op, ch[a].vdiv, ch[b].vdiv, tdiv, perR ? r : 1);
 };
@@ -46,31 +46,33 @@ export function chanMathMissing(m: ChMath, on: (i: number) => boolean): string |
 }
 
 // The toolbar's operation pick. apart: the scope's channels are read an acquisition each, so an operation of two holds
-// for a signal that repeats.
-export function ChanMathPick({ m, r, api, apart }: { m: ChMath; r: number; api: ChanMathApi; apart?: boolean }) {
+// for a signal that repeats. other: the instrument's own MATH is none of the operations.
+export function ChanMathPick({ m, r, api, apart, other }: { m: ChMath; r: number; api: ChanMathApi; apart?: boolean; other?: boolean }) {
   const choose = (op: ChMath['op']) => {
-    if (op === m.op) return;
+    if (op === m.op && !other) return;
     if (op === 'OFF') return api.set({ op });
     const srcs = sourcesFor(op, m, api.axes().ch);
-    api.set({ op, ...srcs, ...start(api, srcs, op, m.perR) });
+    api.set({ op, ...srcs, ...chanMathStart(api, srcs, op, m.perR) });
   };
   const name = mathText(m, r);
-  return <MathMenu op={m.op} srcs={m} name={name} choose={choose} title={m.op === 'OFF' ? t('A trace computed from the channels in the browser')
-    : apart && isPairOp(m.op) ? t('{op}, worked out in the browser: each channel is its own acquisition, so a stable triggered signal (or Single).', { op: name })
+  return <MathMenu op={m.op} other={other} srcs={m} name={name} choose={choose} title={m.op === 'OFF' ? t('A trace computed from the channels in the browser')
+    : m.own ? t('{op}, worked out by the scope, of one acquisition.', { op: m.own.expr }) : apart && isPairOp(m.op) ? t('{op}, worked out in the browser: each channel is its own acquisition, so a stable triggered signal (or Single).', { op: name })
       : t('{op}, worked out in the browser from the capture.', { op: name })} />;
 }
 
-export function ChanMathFold({ m, r, n, missing, api, open, onToggle }: {
-  m: ChMath; r: number; n: number; missing: string | null; api: ChanMathApi; open: boolean; onToggle: () => void;
+// engine: a choice of who works it out, with what is the instrument's own when it does (m.own).
+export function ChanMathFold({ m, r, n, missing, api, engine, open, onToggle }: {
+  m: ChMath; r: number; n: number; missing: string | null; api: ChanMathApi; engine?: React.ReactNode; open: boolean; onToggle: () => void;
 }) {
   if (m.op === 'OFF') return null;
-  const op = m.op, sources = Array.from({ length: n }, (_, i) => ({ id: i, label: `CH${i + 1}` }));
-  const source = (k: 'a' | 'b') => (v: number) => api.set({ [k]: v, ...start(api, { ...m, [k]: v }, op, m.perR) });
+  const op = m.op, own = !!m.own, sources = Array.from({ length: n }, (_, i) => ({ id: i, label: `CH${i + 1}` }));
+  const source = (k: 'a' | 'b') => (v: number) => api.set({ [k]: v, ...chanMathStart(api, { ...m, [k]: v }, op, m.perR) });
   const set = (p: Partial<ChMath>) => api.set(p);
   return (
     <Fold title="MATH" color={MATH_COLOR} summary={`${mathText(m, r)} · ${scaleText(m)}/div · ${m.offsetDiv.toFixed(2)} div`} open={open} onToggle={onToggle}>
       <div className="space-y-3">
-        {isPairOp(op) ? (
+        {engine}
+        {own ? null : isPairOp(op) ? (
           <Row label={t('Sources')}>
             <span className="flex items-center gap-1.5 text-xs">
               <Select label={t('First source')} value={m.a} options={sources} onChange={source('a')} />
@@ -80,11 +82,11 @@ export function ChanMathFold({ m, r, n, missing, api, open, onToggle }: {
           </Row>
         ) : <Row label={t('Input')}><Select label={t('Input')} value={m.a} options={sources} onChange={source('a')} /></Row>}
         <Refusal text={missing} />
-        {op === 'AVG' && <MathPoints pts={m.pts} set={(pts) => set({ pts })} />}
-        <MathCoupling ac={m.ac} set={(ac) => set({ ac })} title={t('AC: the result less its mean on screen (an integral then stays level)')} />
+        {op === 'AVG' && !own && <MathPoints pts={m.pts} set={(pts) => set({ pts })} />}
+        {!own && <MathCoupling ac={m.ac} set={(ac) => set({ ac })} title={t('AC: the result less its mean on screen (an integral then stays level)')} />}
         <MathScale m={m} set={set} />
-        {perROp(op) && <PerR m={m} r={r} set={set} start={(perR) => start(api, m, op, perR)}
-          setR={(v) => api.setR(v, m.perR ? { ...m, ...start(api, m, op, true, v) } : undefined)} />}
+        {perROp(op) && !own && <PerR m={m} r={r} set={set} start={(perR) => chanMathStart(api, m, op, perR)}
+          setR={(v) => api.setR(v, m.perR ? { ...m, ...chanMathStart(api, m, op, true, v) } : undefined)} />}
       </div>
     </Fold>
   );

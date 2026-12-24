@@ -7,6 +7,7 @@ import { logicRuns, type Logic } from '../lanes';
 import { N_ } from '../i18n';
 import { changed, onOff, type Field } from './commands';
 import { busTrigCommands, type TekBusTrig } from './busTrig';
+import { mathCommands, type TekMathSet } from './math';
 import { DIG_LINES, trigCommands, type TekTrig } from './trig';
 
 // ---------------------------------------------------------------- SCPI responses (IEEE 488.2)
@@ -190,6 +191,7 @@ export type TekScope = {
   navg: number; nenv: number; // acquisitions an average or an envelope takes (nenv 0: no end)
   fast: boolean; // FastAcq (MDO models): while on the scope answers no CURVe?
   zoom: TekZoom;
+  math: TekMathSet; // the scope's own MATH
 };
 // The scope's own zoom (ZOOm:MODe, ZOOm:ZOOM1:SCAle / POSition): its window's s/div, and its centre in % of the record
 // (0: the record's first point, 100: its last; ZOOm:ZOOM1:TRIGPOS? gives that time). The scope's upper window then
@@ -268,7 +270,7 @@ const busCommands = (a: TekScope, b: TekScope) => (b.trig.type === 'bus' ? busTr
 
 export function settingCommands(a: TekScope, b: TekScope): string[] {
   const chans = b.ch.flatMap((c, k) => (a.ch[k] ? changed(a.ch[k], c, chFields(`CH${k + 1}`)) : []));
-  return [...chans, ...digCommands(a.dig, b.dig), ...changed(a, b, SCOPE_FIELDS), ...busCommands(a, b), ...trigCommands(a.trig, b.trig), ...(b.run !== a.run ? runCommands(b.run) : []), ...zoomCommands(a.zoom, b.zoom)];
+  return [...chans, ...digCommands(a.dig, b.dig), ...changed(a, b, SCOPE_FIELDS), ...busCommands(a, b), ...trigCommands(a.trig, b.trig), ...(b.run !== a.run ? runCommands(b.run) : []), ...mathCommands(a.math, b.math), ...zoomCommands(a.zoom, b.zoom)];
 }
 
 const runCommands = (r: TekRunMode) =>
@@ -439,7 +441,8 @@ export function dvmReadingOf(u: readonly (string | Uint8Array)[], d: TekDvm): Te
 // each DVM query without a value raises 2224 "WAIT calculating", a FREQuency? without a signal 552, so they can fill
 // the queue (350 "Queue overflow"). The panel shows them on the DVM's readout, not as errors.
 export const eventCode = (e: string) => parseInt(e, 10);
-export const isMeasEvent = (e: string) => { const k = eventCode(e); return (k >= 540 && k < 560) || (k >= 2200 && k < 2240) || k === 350; };
+export const isMeasEvent = (e: string) => { const k = eventCode(e); return (k >= 540 && k < 560) || (k >= 2200 && k < 2240 && k !== MATH_REFUSED) || k === 350; };
+export const MATH_REFUSED = 2235; // "invalid math description"
 
 // ---------------------------------------------------------------- Bode (io/bode.ts)
 // A point's timebase: at least four periods on the screen's 10 divisions (4 to 10 with the 1-2-4 steps).

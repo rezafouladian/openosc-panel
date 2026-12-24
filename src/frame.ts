@@ -277,16 +277,18 @@ export const mathUnit = (op: MathOp | 'OFF', perR: boolean) => UNITS[op][perR ? 
 
 // MATH of a scope's channels (VirtualBench, Tektronix, Siglent), view-only: a and b (0–3) for the two-channel
 // operations, a alone for the others; pts and ac as MathSet's, but pts counts the trace's own samples (as read, which
-// may be thinned); scale and offsetDiv: where it is drawn.
-export type ChMath = { op: 'OFF' | MathOp; a: number; b: number; scale: number; offsetDiv: number; perR: boolean; pts: number; ac: boolean };
+// may be thinned); scale and offsetDiv: where it is drawn. own: the instrument works it out instead (the Tektronix scope's
+// MATH): its expression and unit; the operation is then only the one to go back to.
+export type ChMath = { op: 'OFF' | MathOp; a: number; b: number; scale: number; offsetDiv: number; perR: boolean; pts: number; ac: boolean; own?: { expr: string; unit: string } };
 export const CH_MATH_OFF: ChMath = { op: 'OFF', a: 0, b: 1, scale: 1, offsetDiv: 0, perR: false, pts: 16, ac: false };
 // The time on screen: these scopes' traces can run past it, so it says where an integral is 0, how wide a derivative
 // looks and what AC takes the mean of. code: one ADC code of a channel in volts, where its frames don't carry it.
 export type MathView = { t0: number; span: number; code?: (ch: number) => number };
-// The channels it is of.
-export const mathInputs = (m: Pick<ChMath, 'op' | 'a' | 'b'>) => (isPairOp(m.op) ? [m.a, m.b] : [m.a]);
+export const chMathUnit = (m: Pick<ChMath, 'op' | 'perR' | 'own'>) => m.own?.unit ?? mathUnit(m.op, m.perR);
+// The channels it needs a trace of.
+export const mathInputs = (m: Pick<ChMath, 'op' | 'a' | 'b' | 'own'>) => (m.own ? [] : isPairOp(m.op) ? [m.a, m.b] : [m.a]);
 // Whether a move of the view alone changes the result.
-export const followsView = (m: ChMath) => m.op !== 'OFF' && (m.ac || m.op === 'INT' || m.op === 'DIFF');
+export const followsView = (m: ChMath) => m.op !== 'OFF' && !m.own && (m.ac || m.op === 'INT' || m.op === 'DIFF');
 
 // Of the traces shown (`r`: the ÷ R); null when off or a source has no trace. A clip in a source is MATH's, and so is a
 // ratio off scale.

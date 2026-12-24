@@ -73,5 +73,5 @@ export function chanSpectrum<S extends FftFields>(spec: Spec<S>) {
   // Its row in the measurements panel.
   const Cells = () => <FftCells m={useSpectrum(useView())} />;
 
-  return { Spectrum, Cells, canvas, model, notes };
+  return { Spectrum, Cells, canvas, model, notes, shownCh };
 }

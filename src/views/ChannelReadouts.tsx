@@ -5,7 +5,7 @@ import { CH_COLOR } from '../ui';
 import { MeasureButton, PickDialog, PickedRows } from './MeasPanel';
 import type { MeasSrc } from './ScopeMeas';
 import { MATH_KEY, type AnalysisState } from '../scopeAnalysis';
-import { mathUnit, type Frame } from '../frame';
+import { chMathUnit, type Frame } from '../frame';
 import { MATH_COLOR } from './ScopeMath';
 
 // More than the ZOYI's 8: four channels and MATH, 18 readouts each (a source that is off keeps its picks, which count).
@@ -27,7 +27,7 @@ export function channelReadouts<S extends State>(usePanel: <T>(select: (s: S) =>
     usePanel((s) => s.frameSeq + s.mathSeq);
     return [
       ...ch.slice(0, n).map((c, i) => ({ id: i, name: `CH${i + 1}`, color: CH_COLOR[i], on: c.on && scopeData.meas.has(i) })),
-      { id: MATH_KEY, name: 'M', color: MATH_COLOR, on: scopeData.math !== null, unit: mathUnit(m.op, m.perR) },
+      { id: MATH_KEY, name: 'M', color: MATH_COLOR, on: scopeData.math !== null, unit: chMathUnit(m) },
     ];
   }
 

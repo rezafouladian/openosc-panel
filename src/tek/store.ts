@@ -15,6 +15,7 @@ import { NO_BUSES, savedBuses, type TekBus, type TekBuses } from './bus';
 import { BUS_TRIG_INITIAL } from './busTrig';
 import { type TekAfg, type TekChannel, type TekDig, type TekDvm, type TekDvmReading, type TekScope, type TekVia } from './model';
 import { DIG_LINES, TRIG_INITIAL, type TekTrig } from './trig';
+import { MATH_INITIAL } from './math';
 import { RF_INITIAL, type TekRf } from './rf';
 
 type TekLink = 'disconnected' | 'connecting' | 'connected';
@@ -70,7 +71,7 @@ export const TEK_INITIAL = {
     trig: TRIG_INITIAL, busTrig: BUS_TRIG_INITIAL,
     run: 'RUN',
     acqMode: 'SAM', navg: 16, nenv: 0, fast: false,
-    zoom: { on: false, scale: 1e-4, pos: 50 },
+    zoom: { on: false, scale: 1e-4, pos: 50 }, math: MATH_INITIAL,
     dig: { on: Array<boolean>(DIG_LINES).fill(false), thr: [1.4, 1.4] },
   } satisfies TekScope as TekScope,
   afg: { out: false, fn: 'SINE', freq: 100e3, amp: 0.5, offset: 0, duty: 50, width: 1e-6, sym: 50, noise: false, noisePct: 0, load: 'HIGHZ', aux: 'ATRIGGER' } satisfies TekAfg as TekAfg,

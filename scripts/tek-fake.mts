@@ -17,6 +17,7 @@ import { pathToFileURL } from 'node:url';
 import { listening, localBridge, pageSocket } from './fake-net.mts';
 import { FakeUsbTmc } from './fake-usbtmc.mts';
 import { FakeBusTrig } from './tek-fake-bustrig.mts';
+import { FakeMath } from './tek-fake-math.mts';
 import { FakeTrig } from './tek-fake-trig.mts';
 import { FakeRf } from './tek-fake-rf.mts';
 
@@ -98,6 +99,11 @@ export class FakeTek {
   // the traces. A channel's preamble then has YMULT 1 until its first capture (unscaled).
   rf = new FakeRf();
   private unscaled = false;
+  // Its MATH (scripts/tek-fake-math.mts), of the last acquisition's channels as they come in.
+  math = new FakeMath(() => {
+    const n = this.held.horiz.recLen, dx = this.xincr(), x0 = this.xzero();
+    return { n, dx, x0, vdivs: this.ch.map((c) => c.scale).join(), volts: (k) => Float64Array.from({ length: n }, (_, i) => this.signal(k, x0 + i * dx)) };
+  }, () => this.rf.shown());
   private hasRf() { return this.model.startsWith('MDO'); }
   private toRf() { for (const c of this.ch) c.on = false; this.dig.on.fill(false); this.unscaled = true; }
   dvm = { mode: 'OFF', src: 0, auto: false, style: 'FULL' };
@@ -352,6 +358,7 @@ export class FakeTek {
       [/^\*OPT$/, () => `MSO:Mixed Signal Oscilloscope,${this.hasAfg ? 'AFG:Arbitrary Function Generator,' : ''}${this.hasDvm ? 'DVM:Digital Voltmeter,' : ''}${this.busOpts}SA:Spectrum analyzer`, null],
       ...(this.hasAfg ? [...this.afgTable(num, onOff, f), ...this.arbTable()] : []),
       ...(this.hasDvm ? this.dvmTable(onOff) : []),
+      ...this.math.table(header, (code, text) => this.event(code, text, 0x10)),
       ...(this.hasRf() ? this.rf.table(header, () => this.toRf()) : []),
       [header('ALLEv'), () => {
         const e = this.events.splice(0);
@@ -446,6 +453,7 @@ export class FakeTek {
   private preamble() {
     this.preambles++;
     if (this.data.source === 'DIGITAL') return this.digPreamble();
+    if (this.data.source === 'MATH') return this.math.preamble(this.points(), (s, unit, r) => `"Math, unknown coupling, ${eng(s)}${unit}/div, ${eng(this.recSpan() / 10)}s/div, ${r.n} points, Sample mode"`) ?? this.inactive();
     const k = this.source();
     if (k < 0 || !this.ch[k].on) return this.inactive();
     const c = this.held.ch[k];
@@ -495,6 +503,7 @@ export class FakeTek {
       this.acq.count++; // the read moves the count (live)
       return this.rf.curve(this.data.source) ?? this.inactive();
     }
+    if (this.data.source === 'MATH') { if (this.data.start > 1) this.parts++; return this.math.curve(this.data.start, this.data.stop) ?? this.inactive(); }
     const k = this.source();
     if (k < 0 || !this.ch[k].on) return this.inactive();
     const c = this.held.ch[k], n = this.points(), y = this.ymult(c), dx = this.xincr(), x0 = this.xzero() + (this.data.start - 1) * dx;

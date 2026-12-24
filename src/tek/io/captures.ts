@@ -9,6 +9,7 @@ import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { addTraces, clearPersistence, newPersistence } from '../../persist';
 import { analyze, mathStale, updateMath } from '../../scopeAnalysis';
 import { decodeBuses, type BusDecode } from '../bus';
+import type { OwnMath, OwnSpectrum } from './math';
 import { asSeen, interpFor, offsetDivOf, viewWindow, type TekRecord, type TekScope } from '../model';
 import { useTek, type TekState } from '../store';
 
@@ -19,17 +20,19 @@ const set = (p: Partial<TekState>) => get().set(p);
 export type TekTrace = { ch: number; frame: Frame };
 // A pass as kept in the history; overview: the whole record's traces as it was read, for the zoom's overview bar (a
 // zoomed long record: the last whole read, shared by the passes after it), overviewSeq: which read.
-type Capture = { traces: TekTrace[]; logic: Logic | null; overview: TekTrace[]; overviewSeq: number };
+// own: the scope's own MATH or FFT (null: off).
+type Capture = { traces: TekTrace[]; logic: Logic | null; own: OwnMath | null; overview: TekTrace[]; overviewSeq: number };
 // traces: what the plot draws (zoomed into a long record: its window's part alone); record: the whole record's time
 // span (from the preamble), of the scope's capture also while an older one is shown (the zoom's reads go by it).
 // math: MATH of the traces (null when off or a source is missing); meas: each trace's readouts (by channel, MATH's at
 // MATH_KEY); stats: their statistics (by pick, `${source}:${readout}`).
+// own, ownFft: the scope's own MATH and FFT of the pass (null: off, or not there yet).
 // logic: the digital lines on, of the same pass (null when none is).
 // refs: R1–R4, kept for the page session, across connections; history: newest last (the scope's own capture).
 export const scopeData = {
   logic: null as Logic | null,
   traces: [] as TekTrace[], readMs: 0, record: null as TekRecord | null, overview: [] as TekTrace[], overviewSeq: 0,
-  math: null as Frame | null, meas: new Map<number, Meas>(), marks: new Map<number, Marks>(), stats: new Map<string, MeasStat>(),
+  math: null as Frame | null, own: null as Frame | null, ownFft: null as OwnSpectrum | null, meas: new Map<number, Meas>(), marks: new Map<number, Marks>(), stats: new Map<string, MeasStat>(),
   refs: [null, null, null, null] as readonly (Frame | null)[], persist: newPersistence(4), history: [] as Capture[],
   decoded: [] as BusDecode[], // the buses that are on, of the traces and lines shown
 };
@@ -50,8 +53,8 @@ export const resetStats = () => scopeData.stats.clear();
 // stopped: one acquisition, exact).
 // acq: the scope's acquisition count at the pass ('0': none since a setting change, the waveform is still the last's).
 let lastAcq = '', counted = '';
-export function recordPass(pass: Pick<Capture, 'traces' | 'logic'>, acq: string, current: boolean) {
-  const again = acq === lastAcq || acq === '0' || !(pass.traces.length || pass.logic); // nothing on: no capture
+export function recordPass(pass: Pick<Capture, 'traces' | 'logic' | 'own'>, acq: string, current: boolean) {
+  const again = acq === lastAcq || acq === '0' || !(pass.traces.length || pass.logic || pass.own); // nothing on: no capture
   lastAcq = acq;
   // The same acquisition read again (a pan or a setting while stopped) takes its own place, an older one shown stays.
   const kept = keep({ ...pass, overview: scopeData.overview, overviewSeq: scopeData.overviewSeq }, again);
@@ -67,6 +70,8 @@ export function recordPass(pass: Pick<Capture, 'traces' | 'logic'>, acq: string,
 function show(c: Capture) {
   scopeData.traces = c.traces;
   scopeData.logic = c.logic;
+  scopeData.own = c.own?.frame ?? null;
+  scopeData.ownFft = c.own?.spectrum ?? null;
   scopeData.overview = c.overview;
   scopeData.overviewSeq = c.overviewSeq;
   analyze(scopeData, get(), viewOf());
@@ -80,9 +85,10 @@ const decode = () => { scopeData.decoded = decodeBuses(get().buses, scopeData, g
 // a long record, a capture kept only the part that was read. The bytes are of the buffers (a part cut from a whole
 // record keeps it, passes share an overview): one capture of 10 M points alone is over the limit and stays, alone.
 const HISTORY_N = 100, HISTORY_BYTES = 64 * 2 ** 20;
-const buffersOf = (c: Capture) => [...[...c.traces, ...c.overview].map((t) => t.frame.volts.buffer), ...(c.logic ? [c.logic.stamps.buffer, c.logic.lo.buffer, c.logic.hi.buffer] : [])];
+const buffersOf = (c: Capture) => [...[...c.traces, ...c.overview].map((t) => t.frame.volts.buffer), ...(c.logic ? [c.logic.stamps.buffer, c.logic.lo.buffer, c.logic.hi.buffer] : []),
+  ...(c.own?.frame ? [c.own.frame.volts.buffer] : []), ...(c.own?.spectrum ? [c.own.spectrum.sp.amp.buffer] : [])];
 const bytesOf = (h: Capture[]) => [...new Set(h.flatMap(buffersOf))].reduce((n, b) => n + b.byteLength, 0);
-const shapeOf = (c: Capture) => `${c.traces.map((t) => t.ch)} ${c.logic?.lines ?? ''}`;
+const shapeOf = (c: Capture) => `${c.traces.map((t) => t.ch)} ${c.logic?.lines ?? ''} ${c.own?.expr ?? ''}`;
 
 // True when the capture took the last one's place.
 function keep(c: Capture, again: boolean) {
@@ -130,7 +136,7 @@ function persistPass() {
 // Another connection: only the references stay.
 export function dropCaptures() {
   lastAcq = counted = '';
-  Object.assign(scopeData, { traces: [], logic: null, math: null, meas: new Map(), marks: new Map(), history: [], decoded: [] });
+  Object.assign(scopeData, { traces: [], logic: null, math: null, own: null, ownFft: null, meas: new Map(), marks: new Map(), history: [], decoded: [] });
   resetStats();
   clearPersist();
 }

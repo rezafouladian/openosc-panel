@@ -46,7 +46,7 @@ type BodeChan = { i: number; steps: number[]; scale: number };
 // the circuit's) and 1 V/div at the BNC to begin with, as the VirtualBench's.
 function sweepScope(s: TekScope, b: ChanBode, bw: number, chans: BodeChan[]): TekScope {
   const ch = s.ch.map((c, k) => { const x = chans.find((y) => y.i === k); return x ? { ...c, on: true, scale: x.scale, pos: 0, offset: 0, coupling: b.coup, bw } : { ...c, on: false }; });
-  return { ...s, ch, recLen: POINTS, delayOn: true, delay: 0, acqMode: 'HIR', fast: false, run: 'STOP', trig: { ...s.trig, type: 'edge', src: LINE_SRC, mode: 'NORM', coup: 'DC', holdoff: 20e-9 } };
+  return { ...s, ch, math: { ...s.math, on: false }, recLen: POINTS, delayOn: true, delay: 0, acqMode: 'HIR', fast: false, run: 'STOP', trig: { ...s.trig, type: 'edge', src: LINE_SRC, mode: 'NORM', coup: 'DC', holdoff: 20e-9 } };
 }
 
 async function recorder(c: TekConn, f: number, chans: BodeChan[]): Promise<BodeRecorder> {

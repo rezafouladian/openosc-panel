@@ -1,6 +1,6 @@
 // X-Y on the four-channel scopes (VirtualBench, Tektronix, Siglent): any of CH1–CH4 or MATH on each axis, drawn by the
 // ZOYI's plot (ScopeXy.tsx plotXy) from the traces held. View-only: nothing goes to the scope.
-import { mathUnit, perROp, type ChMath, type Frame } from '../frame';
+import { chMathUnit, perROp, type ChMath, type Frame } from '../frame';
 import { t } from '../i18n';
 import { MATH_KEY, xyAxisOf, xySourceName, type XyState } from '../scopeAnalysis';
 import { colors } from '../theme';
@@ -54,8 +54,8 @@ export function drawChanXy(c: HTMLCanvasElement, ch: readonly PlotChannel[], dat
     waiting(g, W, H, dpr, t('X-Y needs {src} on', { src: off.map(xySourceName).join(' and ') }));
     return false;
   }
-  const unit = (k: number) => (k === MATH_KEY ? mathUnit(st.math.op, st.math.perR) : 'V');
-  const code = Math.max(0, ...data.traces.map((tr) => tr.frame.scale?.yinc ?? ch[tr.ch].scale / 25)), r = st.math.perR && perROp(st.math.op) ? st.mathR : 1;
+  const unit = (k: number) => (k === MATH_KEY ? chMathUnit(st.math) : 'V');
+  const code = Math.max(0, ...data.traces.map((tr) => tr.frame.scale?.yinc ?? ch[tr.ch].scale / 25)), r = st.math.perR && !st.math.own && perROp(st.math.op) ? st.mathR : 1;
   plotXy(g, W, H, X, Y, { style: st.xyStyle, pointer, ux: unit(x), uy: unit(y), floor: code / r, color: y === MATH_KEY ? colors().math : colors().ch[y] }, dpr);
   return true;
 }

@@ -31,7 +31,8 @@ export const analysisDefaults = (): AnalysisState => ({
 
 type Trace = { ch: number; frame: Frame };
 // marks: where each readout in meas was measured.
-type Data = { traces: Trace[]; meas: Map<number, Meas>; marks: Map<number, Marks>; math: Frame | null };
+// own: the instrument's own MATH of the same traces (ChMath.own).
+type Data = { traces: Trace[]; meas: Map<number, Meas>; marks: Map<number, Marks>; math: Frame | null; own?: Frame | null };
 
 // win: the time on screen (MATH's integral, derivative and AC depend on it).
 export function analyze(data: Data, view: MathSetup, win: MathView) {
@@ -72,7 +73,7 @@ export const mathStale = (s: MathSetup, prev: MathSetup, moved: boolean) => s.ma
 
 // A change of operation also works on a stopped trace.
 export function updateMath(data: Omit<Data, 'traces'> & { traces: readonly Trace[] }, view: MathSetup, win: MathView) {
-  const { math, mathR } = view, m = (data.math = chMath(data.traces, math, mathR, win));
+  const { math, mathR } = view, m = (data.math = math.own ? data.own ?? null : chMath(data.traces, math, mathR, win));
   if (m) readouts(data, MATH_KEY, m);
   else data.meas.delete(MATH_KEY);
 }

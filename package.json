@@ -62,6 +62,7 @@
     "check:tek-bus": "node --import ./scripts/ts-resolve.mjs scripts/check-tek-bus.mts",
     "check:tek-bustrig": "node --import ./scripts/ts-resolve.mjs scripts/check-tek-bustrig.mts",
     "check:tek-chan": "node --import ./scripts/ts-resolve.mjs scripts/check-tek-chan.mts",
+    "check:tek-math": "node --import ./scripts/ts-resolve.mjs scripts/check-tek-math.mts",
     "check:tek-rf": "node --import ./scripts/ts-resolve.mjs scripts/check-tek-rf.mts",
     "check:tek-trig": "node --import ./scripts/ts-resolve.mjs scripts/check-tek-trig.mts",
     "check:sdm": "node --import ./scripts/ts-resolve.mjs scripts/check-sdm.mts",
