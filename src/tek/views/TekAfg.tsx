@@ -15,7 +15,7 @@ import { useTek } from '../store';
 
 const setAfg = (p: Partial<TekAfg>) => useTek.getState().patch('afg', p);
 
-const FN_LABEL: Record<TekAfgFn, string> = {
+export const AFG_LABEL: Record<TekAfgFn, string> = {
   SINE: N_('Sine'), SQUARE: N_('Square'), PULSE: N_('Pulse'), RAMP: N_('Ramp'), NOISE: N_('Noise'), DC: N_('DC'), SINC: N_('Sin(x)/x'),
   GAUSSIAN: N_('Gaussian'), LORENTZ: N_('Lorentz'), ERISE: N_('Exponential rise'), EDECAY: N_('Exponential decay'),
   HAVERSINE: N_('Haversine'), CARDIAC: N_('Cardiac'), ARBITRARY: N_('Arbitrary'),
@@ -35,7 +35,7 @@ export function TekAfgView() {
         <Panel title={t('Waveform')} right={<OutputButton on={g.out} />}>
           <Row label={t('Function')}>
             <Select label={t('AFG function')} value={g.fn} onChange={(id) => setAfg(fnChange(g, id))}
-              options={AFG_FUNCS.map((f) => ({ id: f.id, label: t(FN_LABEL[f.id]) }))} />
+              options={AFG_FUNCS.map((f) => ({ id: f.id, label: t(AFG_LABEL[f.id]) }))} />
           </Row>
           {fn.maxHz ? <Frequency g={g} setNote={setNote} /> : <Level g={g} />}
           <Refusal text={note} className="text-center text-xs" />
@@ -73,7 +73,7 @@ function Frequency({ g, setNote }: { g: TekAfg; setNote: (n: string | null) => v
   const commit = (text: string) => {
     const f = parseSI(text, 'Hz');
     if (f === null || f <= 0) return setNote(t('"{text}" is not a frequency: try 1k, 2.5 MHz or 500 mHz.', { text: text.trim() }));
-    setNote(f > max || f < AFG_MIN_HZ ? t('{shape} is limited to {lo} … {max}.', { shape: t(FN_LABEL[g.fn]), lo: fmtHz(AFG_MIN_HZ), max: fmtHz(max) }) : null);
+    setNote(f > max || f < AFG_MIN_HZ ? t('{shape} is limited to {lo} … {max}.', { shape: t(AFG_LABEL[g.fn]), lo: fmtHz(AFG_MIN_HZ), max: fmtHz(max) }) : null);
     setAfg({ freq: clamp(f, AFG_MIN_HZ, max) });
   };
   return <FreqDial value={g.freq} on={g.out} lo={AFG_MIN_HZ} max={max} onCommit={commit} onSet={(freq) => setAfg({ freq })} />;

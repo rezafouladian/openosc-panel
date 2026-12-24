@@ -1,13 +1,13 @@
-// The VirtualBench panel's frame: the same header, tabs, status bar and toast as the ZOYI panel (App.tsx), over the
+// The VirtualBench panel's frame: the ZOYI panel's header, tabs and status bar (views/PanelHeader.tsx) and toast, over the
 // VirtualBench's four instruments, which all run at once.
-import { clsx } from 'clsx';
 import { Activity, AudioWaveform, BatteryCharging, ChartSpline, Gauge, Info, LogOut, MoreVertical, Timer, X } from 'lucide-react';
 import { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import version from '../../../VERSION?raw';
 import { fmtHz } from '../../format';
 import { N_, t } from '../../i18n';
 import { Btn, ErrorNote, Menu, MenuItem, Modal } from '../../ui';
+import { instrumentText } from '../../views/InstrumentApp';
+import { HeaderTabs, LinkUp, OutputBadge, PanelHeader, RecBadge, StatusLine } from '../../views/PanelHeader';
 import { LanguagePicker, ReadoutFonts, ThemePicker } from '../../views/Pickers';
 import { FrameRate } from '../../views/ScopeRun';
 import { ViewCatch } from '../../views/ViewCatch';
@@ -58,69 +58,34 @@ function Unavailable() {
 }
 
 function Header() {
+  const info = useVb((s) => s.info);
   return (
-    <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-panel px-4 py-2">
-      <div className="flex items-center gap-2 font-semibold">
-        <Activity size={18} className="text-accent" />
-        <span>OpenOSC Panel</span>
-        <span className="rounded border border-border px-1.5 py-0.5 text-[11px] font-medium text-muted">VirtualBench</span>
-      </div>
+    <PanelHeader maker="VirtualBench" right={<>
+      <LinkUp details={info ? `${info.model} · ${info.name} · ${info.iface}` : ''} serial={info?.serial} />
+      <LanguagePicker />
+      <ThemePicker><ReadoutFonts /></ThemePicker>
+      <MoreMenu />
+    </>}>
       <Tabs />
-      <OutputBadges />
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-        <LinkStatus />
-        <LanguagePicker />
-        <ThemePicker><ReadoutFonts /></ThemePicker>
-        <MoreMenu />
-      </div>
-    </header>
+      <Badges />
+    </PanelHeader>
   );
 }
 
 function Tabs() {
   const tab = useVb((s) => s.tab), sweeping = useVb((s) => s.bode.running); // a sweep keeps its page
-  return (
-    <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label={t('Instrument')}>
-      {TABS.map((x) => (
-        <button
-          key={x.id}
-          onClick={() => vb.setTab(x.id)}
-          disabled={sweeping && tab !== x.id}
-          aria-current={tab === x.id}
-          aria-label={t(x.label)}
-          className={clsx('flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-40', tab === x.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg')}
-        >
-          {x.icon}
-          <span className="max-sm:hidden">{t(x.label)}</span>
-        </button>
-      ))}
-    </nav>
-  );
+  return <HeaderTabs tabs={TABS.map((x) => ({ ...x, label: t(x.label), off: sweeping && tab !== x.id }))} current={tab} onPick={vb.setTab} />;
 }
 
-// Outputs that are live while another view is shown: a click leads to their view.
-function OutputBadges() {
-  const { tab, gen, ps } = useVb(useShallow((s) => ({ tab: s.tab, gen: s.gen, ps: s.ps.on })));
-  const badge = 'flex items-center gap-1.5 rounded border border-success/40 px-2 py-0.5 font-mono text-xs text-success';
-  const dot = <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />;
+// What goes on while another tab is shown: a logging session (the meter always reads), outputs that are on.
+function Badges() {
+  const { tab, gen, ps, phase } = useVb(useShallow((s) => ({ tab: s.tab, gen: s.gen, ps: s.ps.on, phase: s.dmmLog.phase })));
   return (
     <>
-      {gen.out && tab !== 'gen' && (
-        <button onClick={() => vb.setTab('gen')} className={badge} title={t('Generator output is on')}>{dot} FGEN {gen.shape === 'DC' ? 'DC' : `${gen.shape} ${fmtHz(gen.freq, true)}`}</button>
-      )}
-      {ps && tab !== 'ps' && <button onClick={() => vb.setTab('ps')} className={badge} title={t('Supply outputs are on')}>{dot} PSU</button>}
+      {(phase === 'armed' || phase === 'logging') && tab !== 'dmm' && <RecBadge rec={phase === 'logging'} onClick={() => vb.setTab('dmm')} />}
+      {gen.out && tab !== 'gen' && <OutputBadge name="FGEN" settings={gen.shape === 'DC' ? 'DC' : `${gen.shape} ${fmtHz(gen.freq, true)}`} title={t('Generator output is on')} onClick={() => vb.setTab('gen')} />}
+      {ps && tab !== 'ps' && <OutputBadge name="PSU" title={t('Supply outputs are on')} onClick={() => vb.setTab('ps')} />}
     </>
-  );
-}
-
-function LinkStatus() {
-  const info = useVb((s) => s.info);
-  return (
-    <span className="flex items-center gap-1.5 text-xs">
-      <span className="h-2 w-2 rounded-full bg-success" />
-      <span className="text-success">{t('Connected')}</span>
-      <span className="text-muted max-md:hidden" title={info ? t('Serial {serial}', { serial: info.serial }) : undefined}>{info?.model} · {info?.name} · {info?.iface}</span>
-    </span>
   );
 }
 
@@ -167,12 +132,7 @@ const capturesRead = () => vb.scopeData.captures;
 function StatusBar() {
   const info = useVb((s) => s.info);
   const via = useVb((s) => s.via), scope = useVb((s) => s.tab === 'scope');
-  return (
-    <footer className="flex items-center justify-between border-t border-border bg-panel px-4 py-1 font-mono text-[11px] text-muted">
-      <span>{via === 'usb' ? 'USB HID' : t('Network (bridge)')}{scope && <> · <FrameRate count={capturesRead} /></>}</span>
-      <span className="max-sm:hidden">{info ? `${info.model} ${info.serial} · ${t('firmware {fw}', { fw: info.fw })}` : ''} · {t('panel v{version}', { version: version.trim() })}</span>
-    </footer>
-  );
+  return <StatusLine left={<>{via === 'usb' ? 'USB HID' : t('Network (bridge)')}{scope && <> · <FrameRate count={capturesRead} /></>}</>} details={instrumentText(info)} />;
 }
 
 export function VbErrorToast() {

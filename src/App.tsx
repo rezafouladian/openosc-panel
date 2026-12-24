@@ -3,7 +3,7 @@ import {
   Activity, AudioWaveform, Binary, Camera, ChartSpline, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
   Bluetooth, FolderOpen, Heart, MoreVertical, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
 } from 'lucide-react';
-import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { genSummary, LINK_LABEL, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
 import { connectTexts, MODULE_BUILD, msgText } from './caps';
@@ -14,6 +14,7 @@ import { set, setWorkspace, unsavedData, useDev, type State } from './store';
 import { boardLabel, cmdOff, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
 import { Btn, ErrorNote, Menu, MenuItem, Modal, Seg, Toggle } from './ui';
 import { ConnectFrame, saveFamily, savedFamily, VB_BUILT_IN, type Family } from './views/ConnectFrame';
+import { HeaderTabs, OutputBadge, PanelHeader, panelVersion, RecBadge, StatusLine } from './views/PanelHeader';
 import { LanguagePicker, ReadoutFonts, ThemePicker } from './views/Pickers';
 import { ViewCatch } from './views/ViewCatch';
 
@@ -26,7 +27,6 @@ const SdmRoot = VB_BUILT_IN ? lazy(() => import('./sdm/views/SdmRoot')) : null;
 const SdsRoot = VB_BUILT_IN ? lazy(() => import('./sds/views/SdsRoot')) : null;
 import { FilesDialog } from './views/Files';
 import { CalDialog } from './views/ScopeCal';
-import version from '../VERSION?raw';
 import { Dmm } from './views/Dmm';
 import { DmmTest } from './views/DmmTest';
 import { Scope } from './views/Scope';
@@ -119,83 +119,33 @@ export function App() {
   );
 }
 
-// One header row where it can be: data-fit1…6 on the header shorten its items in this order, as few as fit.
-// 1 device details (the status bar has them), 2 app name, 3 Keys label, 4 GEN settings, 5 tab names,
-// 6 "Not isolated" text. Each item hides its part with `group-data-[fitN]/hdr:hidden`.
-const FIT_STEPS = 6;
-// One row: every item overlaps every other vertically. Open menus (popovers, in the top layer) don't count.
-function oneRow(h: HTMLElement) {
-  const rects = [...h.children]
-    .flatMap((c) => (c instanceof HTMLElement && c.dataset.fitGroup !== undefined ? [...c.children] : [c]))
-    .filter((c) => !c.matches('[popover]')).map((c) => c.getBoundingClientRect()).filter((r) => r.height > 0);
-  return Math.max(...rects.map((r) => r.top)) < Math.min(...rects.map((r) => r.bottom));
-}
-
-function useHeaderFit(ref: RefObject<HTMLElement | null>) {
-  useLayoutEffect(() => {
-    const h = ref.current;
-    if (!h) return;
-    const fit = () => {
-      let k = 0;
-      for (; ; k++) {
-        for (let i = 1; i <= FIT_STEPS; i++) h.toggleAttribute(`data-fit${i}`, i <= k);
-        if (k === FIT_STEPS || oneRow(h)) break;
-      }
-    };
-    fit();
-    // Width and late fonts resize the header; a badge or text coming or going (REC, GEN, link, language) changes its
-    // subtree, even when one row keeps its size. Fitting only sets the header's own attributes, which neither
-    // observer watches, and re-fitting to the same level keeps the size, so both settle.
-    const ro = new ResizeObserver(fit), mo = new MutationObserver(fit);
-    ro.observe(h);
-    mo.observe(h, { subtree: true, childList: true, characterData: true });
-    return () => { ro.disconnect(); mo.disconnect(); };
-  }, [ref]);
-}
-
 function Header() {
   const { mode, remote, set, console: con } = useDev(useShallow((s) => ({ mode: s.mode, remote: s.remote, set: s.set, console: s.console })));
   const gen = useDev((s) => s.gen);
   const genBusy = useDev(linkBusy);
-  const ref = useRef<HTMLElement>(null);
-  useHeaderFit(ref);
   const keys = remote ? t('Keys locked') : t('Keys unlocked');
   const dev = useDevice(), remOff = cmdOff(dev, 'SYST:REM'), shotOff = cmdOff(dev, 'DISP:DATA?');
 
   return (
-    <header ref={ref} className="group/hdr flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-panel px-4 py-2">
-      <div className="flex items-center gap-2 font-semibold" title="OpenOSC Panel">
-        <Activity size={18} className="text-accent" />
-        <span className="group-data-[fit2]/hdr:hidden">OpenOSC Panel</span>
-      </div>
-
+    <PanelHeader right={<>
+      <span className="flex items-center gap-1.5 rounded border border-amber/40 px-2 py-0.5 text-xs font-medium text-amber" title={t('USB ground is tied to probe ground. Never measure mains while tethered.')}>
+        <ShieldAlert size={13} /> <span className="whitespace-nowrap group-data-[fit6]/hdr:hidden">{t('Not isolated')}</span>
+      </span>
+      <LinkStatus />
+      <DevShows />
+      <Btn active={remote} tone={remote ? 'amber' : 'neutral'} disabled={!!remOff} onClick={() => void io.setRemote(!remote)} title={remOff ?? `${keys} · ${t('SYST:REM — lock the device keys')}`}>
+        {remote ? <Lock size={13} /> : <LockOpen size={13} />}<span className="group-data-[fit3]/hdr:hidden">{keys}</span>
+      </Btn>
+      <Btn onClick={() => set({ shot: true })} disabled={!!shotOff} title={shotOff ?? t('Device screenshot (DISP:DATA?)')}><Camera size={14} /></Btn>
+      <Btn active={con} onClick={() => set({ console: !con })} title={t('SCPI console')}><SquareTerminal size={14} /></Btn>
+      <LanguagePicker />
+      <ThemePicker><ReadoutFonts /></ThemePicker>
+      <MoreMenu />
+    </>}>
       <ModeTabs />
-
       <RecButton />
-
-      {gen.out && mode !== 'gen' && (
-        <button onClick={() => void io.setMode('gen')} disabled={!!genBusy} className="flex items-center gap-1.5 rounded border border-success/40 px-2 py-0.5 font-mono text-xs text-success disabled:opacity-50" title={genBusy ?? `${t('Generator output is on')}: ${genSummary(gen)}`}>
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
-          GEN<span className="group-data-[fit4]/hdr:hidden"> {genSummary(gen)}</span>
-        </button>
-      )}
-
-      <div data-fit-group className="ml-auto flex flex-wrap items-center justify-end gap-2">
-        <span className="flex items-center gap-1.5 rounded border border-amber/40 px-2 py-0.5 text-xs font-medium text-amber" title={t('USB ground is tied to probe ground. Never measure mains while tethered.')}>
-          <ShieldAlert size={13} /> <span className="whitespace-nowrap group-data-[fit6]/hdr:hidden">{t('Not isolated')}</span>
-        </span>
-        <LinkStatus />
-        <DevShows />
-        <Btn active={remote} tone={remote ? 'amber' : 'neutral'} disabled={!!remOff} onClick={() => void io.setRemote(!remote)} title={remOff ?? `${keys} · ${t('SYST:REM — lock the device keys')}`}>
-          {remote ? <Lock size={13} /> : <LockOpen size={13} />}<span className="group-data-[fit3]/hdr:hidden">{keys}</span>
-        </Btn>
-        <Btn onClick={() => set({ shot: true })} disabled={!!shotOff} title={shotOff ?? t('Device screenshot (DISP:DATA?)')}><Camera size={14} /></Btn>
-        <Btn active={con} onClick={() => set({ console: !con })} title={t('SCPI console')}><SquareTerminal size={14} /></Btn>
-        <LanguagePicker />
-        <ThemePicker><ReadoutFonts /></ThemePicker>
-        <MoreMenu />
-      </div>
-    </header>
+      {gen.out && mode !== 'gen' && <OutputBadge name="GEN" settings={genSummary(gen)} title={genBusy ?? `${t('Generator output is on')}: ${genSummary(gen)}`} disabled={!!genBusy} onClick={() => void io.setMode('gen')} />}
+    </PanelHeader>
   );
 }
 
@@ -206,30 +156,11 @@ function ModeTabs() {
   const { mode, lease } = useDev(useShallow((s) => ({ mode: s.mode, lease: s.lease })));
   const busy = useDev(linkBusy);
   const dev = useDevice();
-  return (
-    <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label={t('Instrument')}>
-      {TABS.map((tab) => {
-        const none = busy ?? modeTabOff(dev, tab.id);
-        return (
-          <button
-            key={tab.id}
-            onClick={() => void io.setMode(tab.id)}
-            disabled={lease !== null || !!none}
-            title={none ?? t(tab.label)}
-            aria-current={mode === tab.id}
-            aria-label={t(tab.label)}
-            className={clsx(
-              'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-              mode === tab.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg',
-            )}
-          >
-            {tab.icon}
-            <span className="group-data-[fit5]/hdr:hidden">{t(tab.label)}</span>
-          </button>
-        );
-      })}
-    </nav>
-  );
+  const tabs = TABS.map((tab) => {
+    const why = busy ?? modeTabOff(dev, tab.id);
+    return { ...tab, label: t(tab.label), why, off: lease !== null || !!why };
+  });
+  return <HeaderTabs tabs={tabs} current={mode} onPick={(id) => void io.setMode(id)} />;
 }
 
 // A MODE=1 device showing neither instrument (its own generator screen): said, not undone.
@@ -307,17 +238,7 @@ function RecButton() {
   const onLive = useDev((s) => s.mode === 'dmm' && shownWorkspace(WORKSPACES.dmm, s.workspace.dmm) === 'live');
   const state = useDev((s) => (s.logging ? 'REC' : s.armed ? 'ARM' : null));
   if (!state || onLive) return null;
-  const rec = state === 'REC';
-  return (
-    <button
-      onClick={() => { setWorkspace('dmm', 'live'); if (useDev.getState().mode !== 'dmm') void io.setMode('dmm'); }}
-      className={clsx('flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-xs', rec ? 'border-danger/50 text-danger' : 'border-amber/50 text-amber')}
-      title={rec ? t('The multimeter is logging') : t('The multimeter waits for its start condition')}
-    >
-      {rec && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-danger" />}
-      {state}
-    </button>
-  );
+  return <RecBadge rec={state === 'REC'} onClick={() => { setWorkspace('dmm', 'live'); if (useDev.getState().mode !== 'dmm') void io.setMode('dmm'); }} />;
 }
 
 // reconnecting: the device closed the link itself (a mode switch on its keys); the target isn't known.
@@ -353,19 +274,16 @@ function StatusBar() {
   const via = useDev((s) => s.via);
   const dbm = useDev((s) => s.signal.dbm);
   const profile = useDev((s) => (s.par ? t('{profile} · parallel', { profile: s.profile }) : s.profile));
-  const details = `${idn ? `${boardLabel(dev)} ${idn.serial.slice(-8)} · ${firmwareLabel(dev)} · ${profile} · ` : ''}${t('panel v{version}', { version: version.trim() })}`;
-  // One line: the stats and the device details (full text on hover) truncate; signal and Support stay whole.
+  const details = `${idn ? `${boardLabel(dev)} ${idn.serial.slice(-8)} · ${firmwareLabel(dev)} · ${profile} · ` : ''}${panelVersion()}`;
+  // Signal and Support stay whole where the stats and the details truncate.
   return (
-    <footer className="flex items-center justify-between gap-3 whitespace-nowrap border-t border-border bg-panel px-4 py-1 font-mono text-[11px] text-muted">
-      <span className="min-w-0 truncate">{stats || LINK_LABEL[via]}</span>
-      <span className="flex items-center gap-3">
-        {via !== 'usb' && dbm !== null && <span className={clsx('shrink-0', SIGNAL_TONE[signalQuality(dbm)])} title={t('{link} signal at the Wireless Module', { link: LINK_LABEL[via] })}>{LINK_LABEL[via]} {signalText(dbm)}</span>}
-        <span className="min-w-0 truncate max-sm:hidden" title={details}>{details}</span>
+    <StatusLine left={stats || LINK_LABEL[via]} details={details}
+      mark={via !== 'usb' && dbm !== null && <span className={clsx('shrink-0', SIGNAL_TONE[signalQuality(dbm)])} title={t('{link} signal at the Wireless Module', { link: LINK_LABEL[via] })}>{LINK_LABEL[via]} {signalText(dbm)}</span>}
+      end={(
         <a href="https://github.com/Fyfar/openosc-panel#support" target="_blank" rel="noopener noreferrer" className="flex shrink-0 items-center gap-1 hover:text-fg">
           <Heart size={11} /> {t('Support')}
         </a>
-      </span>
-    </footer>
+      )} />
   );
 }
 
