@@ -1,6 +1,7 @@
 // The Bode view's parts that know no instrument: the sweep settings panel, the gain/phase chart with its A/B
-// cursors and references, the result tiles, the wiring sketch. An instrument's view (the ZOYI's Bode.tsx) gives them
-// its sweep state and actions through `BodeCtl`; the maths is bodeMath.ts, the plan bodeSweepPlan (device.ts).
+// cursors and references, the result tiles, the wiring sketch. An instrument's view (the ZOYI's Bode.tsx, the
+// VirtualBench's VbBode.tsx, both through BodeView.tsx) gives them its sweep state and actions through `BodeCtl`; the
+// maths is bodeMath.ts, the plan bodeSweepPlan (device.ts).
 import { Loader2, Play, Square } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';

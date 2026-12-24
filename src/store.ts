@@ -3,7 +3,7 @@ import { SIGNAL_NONE, WORKSPACES, type Persist, type ServoSpan, type Coupling, t
 import { DEC_DEFAULTS, type Decoder, type DecSetup } from './decoder';
 import { emptyStats, type DmmStats } from './stats';
 import { IMP_R, type BodePt } from './bodeMath';
-import { NO_SAVED, type BodeKey, type BodeSaved } from './bodeRefs';
+import { NO_SAVED, type BodeKept } from './bodeRefs';
 import { MEAS_KEYS } from './meas';
 import type { FftSpan, FftWindow } from './fft';
 import { isPairOp, perROp, type Interp, type MathOp, type MathSet, type XySrc } from './frame';
@@ -76,7 +76,7 @@ export const NO_TRIG: Trig = { key: '', start: null, stop: null, repeat: false }
 
 // Mirrors the device. io.ts writes device state here and turns user edits of the
 // `dmm` / `scope` / `gen` settings into SCPI (diff-based, see io.ts sync()).
-export type State = {
+export type State = BodeKept & {
   link: LinkState;
   error: string | null;
   errors: number;
@@ -212,18 +212,15 @@ export type State = {
     points: BodePt[]; zPoints: BodePt[]; ran: Partial<Record<'points' | 'zPoints', BodeRan>>;
   };
   bodeR: number; // Impedance: the known series resistor, Ω (view-only, prefs)
-  bodeSaved: BodeSaved; // refs R1/R2 and the last finished sweep per workspace, mirrored to storage (bodeSaved.ts)
-  bodeRestored: Partial<Record<BodeKey, number>>; // a restored result's sweep time, until the next sweep there
-  bodeNorm: 0 | 1 | null; // Sweep shown minus R1/R2
-  bodeUnstored: boolean; // the last write of bodeSaved failed: finished results count as unsaved again
 
   set: (p: Partial<State>) => void;
   patch: <K extends 'dmm' | 'scope' | 'gen' | 'dec' | 'bode'>(k: K, p: Partial<State[K]>) => void;
 };
 
 // What a reload or close would lose: the DMM log and Bode results exist only in memory.
-// A sweep's plan: first and last planned frequency, planned points, points per decade (null: a Custom count).
-export type BodeRan = { start: number; stop: number; n: number; ppd: number | null };
+// A sweep's plan: first and last planned frequency, planned points, points per decade (null: a Custom count); chans:
+// the input and output channels (0-based), where the instrument has them picked (the VirtualBench).
+export type BodeRan = { start: number; stop: number; n: number; ppd: number | null; chans?: [inp: number, out: number] };
 
 // Finished Bode results are kept (bodeSaved.ts): only a running sweep would be lost, or any result once storing failed.
 export const unsavedData = (s: State) =>

@@ -3,12 +3,13 @@
 // channels from that one acquisition (no trigger needed for the phase), gain and phase by bodeTone (bodeMath.ts),
 // each channel's V/div fitted on the record. Runs on the Bode page, where the scope's live loop is off
 // (index.ts scopeFollowsTab), inside withScopeHeld, which puts the panel's scope settings back after; the generator's
-// own settings and output state go back too.
+// own settings and output state go back too. The last sweep and the references R1/R2 are kept in the browser (bodeKept).
+import { bodeKeep } from '../../bodeKeep';
 import { bodeTone, type BodePt } from '../../bodeMath';
 import { bodeSweepPlan } from '../../device';
 import type { Frame } from '../../frame';
 import { bodePoints, bodeRange, bodeRecord, bodeSettle, CHANNEL_NAMES, GEN_SINE_MAX, pickRate, rangeFor, readTraces, type ScopeRead } from '../model';
-import type { VbBode } from '../store';
+import { useVb, type VbBode } from '../store';
 import type { VbConn } from './conn';
 import { conns, errText, fail, get, handles, set, sleep } from './core';
 import { readGen } from './gen';
@@ -18,6 +19,16 @@ const READ_MS = 30_000; // a 1 Hz point's six-second record over USB
 const TRIES = 8; // records a point may take to range both channels; still clipped after them: skipped
 
 const patchBode = (p: Partial<VbBode>) => set({ bode: { ...get().bode, ...p } });
+
+export const bodeKept = bodeKeep({
+  store: useVb,
+  storage: 'openosc-panel-vb-bode',
+  swept: () => 'points',
+  live: (s) => ({ running: s.bode.running, pts: s.bode.points, ran: s.bode.ran }),
+  show: (_key, last) => patchBode({ points: last.pts, ran: last.ran ?? null }),
+  fail,
+});
+
 const sweeping = () => get().bode.running && !get().bode.stopping && get().link === 'connected';
 
 // The sweep's channel: on, its V/div, the user's probe, the coupling chosen, centred.
@@ -33,7 +44,8 @@ export async function vbBodeSweep() {
   if (handles.scope < 0 || handles.gen < 0 || !conns.aux) return fail('Bode needs both the oscilloscope and the function generator');
   if (b.inp === b.out) return fail('Bode: the input and output must be different channels');
   const plan = bodeSweepPlan(b, GEN_SINE_MAX), g0 = get().gen;
-  patchBode({ running: true, stopping: false, progress: 0, at: null, points: [] });
+  const ran: VbBode['ran'] = { start: plan[0], stop: plan[plan.length - 1], n: plan.length, ppd: b.custom ? null : b.ppd, chans: [b.inp, b.out] };
+  patchBode({ running: true, stopping: false, progress: 0, at: null, points: [], ran });
   let skipped = 0;
   try {
     await withScopeHeld(async (c, h) => {

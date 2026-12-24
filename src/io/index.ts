@@ -20,7 +20,7 @@ import { calBegin, calEnd } from './cal';
 import { flushGen, readGen } from './gen';
 import { flushScope, forgetWav, scopeLoop } from './scope';
 
-export { alert, download, downloadCsv } from './core';
+export { alert, download } from './core';
 export { clearDmmData, exportDmmLog, exportTestCsv, setLoop } from './dmm';
 export { exportDecCsv } from './decoder';
 export { discardSaved, restoreSaved } from './saved';

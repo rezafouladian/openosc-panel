@@ -1,17 +1,18 @@
 // Bode references R1/R2 on the chart: drawn by the chart's draw hook (not uPlot series, so hover, cursors and results
 // index the live points only), the y range widened to them, chips by the legend, and the References menu.
-// Storage and actions: bodeSaved.ts.
+// Storage and actions: bodeKeep.ts.
 import { ChevronDown, Diff, Eraser, FileUp, History, Layers, Pin } from 'lucide-react';
 import { useRef, type RefObject } from 'react';
 import uPlot from 'uplot';
-import type { BodeKey, Ref, RefPt } from '../bodeRefs';
-import { clearBodeRef, keepBodeRef, loadBodeRef, restoreLast } from '../bodeSaved';
+import type { BodeKeeper } from '../bodeKeep';
+import type { BodeKept, BodeKey, Ref, RefPt } from '../bodeRefs';
 import { N_, t } from '../i18n';
-import { useDev } from '../store';
 import { colors } from '../theme';
 import { Menu, MenuItem } from '../ui';
 import { CsvInput, ItemText } from './exports';
 
+// An instrument's references and kept sweeps, from its store, and the actions on them.
+export type RefsCtl = { saved: BodeKept['bodeSaved']; norm: BodeKept['bodeNorm']; restored: BodeKept['bodeRestored']; keeper: BodeKeeper };
 export type RefLine = { i: 0 | 1; pts: RefPt[]; source: string };
 // R1 dash-dot, R2 round dots (0-length dashes, round caps, 2 px: 1 px square dots vanished on dark): the live phase
 // is [6, 4] and the unreliable |Z| [3, 3], so neither is reused.
@@ -82,9 +83,8 @@ export function RefChips({ lines }: { lines: RefLine[] }) {
 
 // Keep the live result or load this app's CSV into R1/R2, restore the last sweep, normalise (Sweep), clear.
 // `keep`: the live points as a ref (null: none yet).
-export function RefsMenu({ wk, keep, norm }: { wk: BodeKey; keep: RefPt[] | null; norm?: boolean }) {
-  const slots = useDev((s) => s.bodeSaved.refs[wk]), last = useDev((s) => s.bodeSaved.last[wk]);
-  const running = useDev((s) => s.bode.running), bodeNorm = useDev((s) => s.bodeNorm), set = useDev((s) => s.set);
+export function RefsMenu({ refs, running, wk, keep, norm }: { refs: RefsCtl; running: boolean; wk: BodeKey; keep: RefPt[] | null; norm?: boolean }) {
+  const { keeper } = refs, slots = refs.saved.refs[wk], last = refs.saved.last[wk];
   const file = useRef<HTMLInputElement>(null), slot = useRef<0 | 1>(0);
   const both = [0, 1] as const, r = (i: 0 | 1) => `R${i + 1}`;
   return (
@@ -92,7 +92,7 @@ export function RefsMenu({ wk, keep, norm }: { wk: BodeKey; keep: RefPt[] | null
       <Menu id="bode-refs" title={t('Reference sweeps to compare with')} className="w-72 text-xs" btnClass="w-full"
         trigger={<><Layers size={13} /> {t('References')} <ChevronDown size={12} /></>}>
         {both.map((i) => (
-          <MenuItem key={`keep${i}`} disabled={!keep} onClick={() => keep && keepBodeRef(wk, i, keep)}>
+          <MenuItem key={`keep${i}`} disabled={!keep} onClick={() => keep && keeper.keep(wk, i, keep)}>
             <ItemText Icon={Pin} label={t('Keep this sweep as {r}', { r: r(i) })} hint={slots[i] ? t('Replaces {source}', { source: sourceText(slots[i]) }) : t('The sweep as measured')} />
           </MenuItem>
         ))}
@@ -101,23 +101,23 @@ export function RefsMenu({ wk, keep, norm }: { wk: BodeKey; keep: RefPt[] | null
             <ItemText Icon={FileUp} label={t('Load CSV into {r}…', { r: r(i) })} hint={t("This app's CSV export of this workspace")} />
           </MenuItem>
         ))}
-        <MenuItem disabled={!last || running} onClick={() => restoreLast(wk)}>
+        <MenuItem disabled={!last || running} onClick={() => keeper.restore(wk)}>
           <ItemText Icon={History} label={last ? t('Restore last sweep ({time})', { time: clock(last.time) }) : t('Restore last sweep')}
             hint={!last ? t('No sweep kept yet') : running ? t('Not while a sweep runs') : t('Back as the live result, with its plan')} />
         </MenuItem>
         {norm && both.map((i) => (
-          <MenuItem key={`norm${i}`} pressed={bodeNorm === i} disabled={!slots[i]} onClick={() => set({ bodeNorm: bodeNorm === i ? null : i })}>
+          <MenuItem key={`norm${i}`} pressed={refs.norm === i} disabled={!slots[i]} onClick={() => keeper.normalise(i)}>
             <ItemText Icon={Diff} label={t('Normalise to {r}', { r: r(i) })}
-              hint={bodeNorm === i ? t('On: pick again for the sweep as measured') : t('The sweep minus {r}: takes a fixture out', { r: r(i) })} />
+              hint={refs.norm === i ? t('On: pick again for the sweep as measured') : t('The sweep minus {r}: takes a fixture out', { r: r(i) })} />
           </MenuItem>
         ))}
         {both.map((i) => (
-          <MenuItem key={`clear${i}`} disabled={!slots[i]} onClick={() => clearBodeRef(wk, i)}>
+          <MenuItem key={`clear${i}`} disabled={!slots[i]} onClick={() => keeper.clear(wk, i)}>
             <ItemText Icon={Eraser} label={t('Clear {r}', { r: r(i) })} />
           </MenuItem>
         ))}
       </Menu>
-      <CsvInput input={file} onFile={(f) => void f.text().then((text) => loadBodeRef(wk, slot.current, f.name, text))} />
+      <CsvInput input={file} onFile={(f) => void f.text().then((text) => keeper.load(wk, slot.current, f.name, text))} />
     </>
   );
 }

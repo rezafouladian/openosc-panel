@@ -4,12 +4,11 @@ import { useMemo } from 'react';
 import { fmtHz, fmtStable } from '../format';
 import { ohm, zCells, zCsv } from './bodeText';
 import { impedance, rHint, zResonance, type ZPt } from '../bodeMath';
-import * as io from '../io';
 import { axis, legendValue } from '../Plot';
 import { useDev } from '../store';
 import { colors } from '../theme';
 import { Refusal, Row, SiField, useOhms } from '../ui';
-import { BodeView } from './Bode';
+import { ZoyiBodeView } from './Bode';
 import { continuous, FIELD, PHASE, type ChartSpec } from './BodeKit';
 import { clock, refLine } from './BodeRefs';
 import { N_, t } from '../i18n';
@@ -24,8 +23,8 @@ export function Impedance() {
   const lines = useMemo(() => ([0, 1] as const).flatMap((i) => (slots[i] ? [refLine(slots[i], i)] : [])), [slots]);
   const keep = useMemo(() => (zs.length ? zs.map((p) => ({ f: p.f, v: p.z, ph: p.th })) : null), [zs]);
   return (
-    <BodeView spec={spec} compare={{ wk: 'zPoints', keep, lines }} wiring={<Wiring />} field={<RField r={r} />} below={<RHint zs={zs} r={r} />} limits={LIMITS}
-      exports={{ stem: zStem(r), ran, csv: () => io.downloadCsv(zStem(r), [zCsv(zs)]), cells: (planned) => zCells(zs, res, planned), note: t('Series R {r}', { r: ohm(r) }) }} />
+    <ZoyiBodeView spec={spec} compare={{ wk: 'zPoints', keep, lines }} wiring={<Wiring />} field={<RField r={r} />} below={<RHint zs={zs} r={r} />} limits={LIMITS}
+      exports={{ stem: zStem(r), ran, csv: () => zCsv(zs), cells: (planned) => zCells(zs, res, planned), note: t('Series R {r}', { r: ohm(r) }) }} />
   );
 }
 

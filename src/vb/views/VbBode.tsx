@@ -1,14 +1,11 @@
-// The VirtualBench Bode page: the shared view (views/BodeKit.tsx) over io/bode.ts's sweep, with the input and output
+// The VirtualBench Bode page: the shared view (views/BodeView.tsx) over io/bode.ts's sweep, with the input and output
 // channels picked from the scope's, and their coupling.
-import { Download } from 'lucide-react';
-import { useMemo } from 'react';
-import { bodeResults } from '../../bodeMath';
-import { download } from '../../download';
 import { fmtHz, fmtVolt } from '../../format';
 import { t } from '../../i18n';
-import { Btn, Row, Seg, Select } from '../../ui';
-import { BodeLayout, continuous, sweepSpec, SweepWiring, type BodeCtl } from '../../views/BodeKit';
-import { sweepCells, sweepCsv } from '../../views/bodeText';
+import { Row, Seg, Select } from '../../ui';
+import { SweepWiring, type BodeCtl } from '../../views/BodeKit';
+import type { RefsCtl } from '../../views/BodeRefs';
+import { BodeView, useSweepView } from '../../views/BodeView';
 import * as vb from '../io';
 import { GEN_SINE_MAX, vbBodeEta } from '../model';
 import { useVb, type VbBode as Sweep } from '../store';
@@ -19,9 +16,10 @@ const name = (i: number) => `CH${i + 1}`;
 export function VbBode() {
   const b = useVb((s) => s.bode), via = useVb((s) => s.via), cursors = useVb((s) => s.bodeCursors);
   const gen = useVb((s) => s.gen);
-  const pts = useMemo(() => continuous(b.points), [b.points]);
-  const res = useMemo(() => bodeResults(pts), [pts]);
-  const spec = useMemo(() => sweepSpec(pts, res, t('Gain {out}/{inp}', { out: name(b.out), inp: name(b.inp) })), [pts, res, b.inp, b.out]);
+  const refs: RefsCtl = { saved: useVb((s) => s.bodeSaved), norm: useVb((s) => s.bodeNorm), restored: useVb((s) => s.bodeRestored), keeper: vb.bodeKept };
+  // The channels the result was swept with: the pickers may have moved since.
+  const [inp, out] = (b.points.length ? b.ran?.chans : null) ?? [b.inp, b.out];
+  const view = useSweepView({ points: b.points, ran: b.points.length ? b.ran : null, refs, gain: t('Gain {out}/{inp}', { out: name(out), inp: name(inp) }), file: 'virtualbench-bode' });
   const ctl: BodeCtl = {
     sweep: b, set: setBode, sineMax: GEN_SINE_MAX, eta: (plan) => vbBodeEta(plan, via),
     run: () => void vb.vbBodeSweep(), stop: vb.vbBodeStop, cursors, setCursors: (bodeCursors) => useVb.getState().set({ bodeCursors }),
@@ -35,11 +33,7 @@ export function VbBode() {
     t('Accuracy and timing not yet measured on a live VirtualBench.'),
   ];
   return (
-    <BodeLayout ctl={ctl} spec={spec} cells={(planned) => sweepCells(res, pts.length, planned)} limits={limits}
-      wiring={<SweepWiring gen="FGEN" inp={name(b.inp)} out={name(b.out)} />} field={<Channels b={b} />}
-      actions={() => (
-        <Btn className="w-full" disabled={!pts.length || b.running} onClick={() => download(`virtualbench-bode-${Date.now()}.csv`, new Blob([sweepCsv(pts)], { type: 'text/csv' }))}><Download size={13} /> {t('Export CSV')}</Btn>
-      )} />
+    <BodeView {...view} ctl={ctl} refs={refs} limits={limits} wiring={<SweepWiring gen="FGEN" inp={name(b.inp)} out={name(b.out)} />} field={<Channels b={b} />} />
   );
 }
 

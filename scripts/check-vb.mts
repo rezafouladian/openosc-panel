@@ -29,13 +29,15 @@ import { deepOf, devFft } from '../src/vb/io/index.ts';
 import { devFftArgs, devSpectrum, DEV_FFT_POINTS } from '../src/vb/devFft.ts';
 import { findPeak, spectrumOf } from '../src/fft.ts';
 import { bodeRange, VB_SHAPES, voltsPerCode } from '../src/vb/model.ts';
-import { vbBodeStop, vbBodeSweep } from '../src/vb/io/index.ts';
+import { bodeKept, vbBodeStop, vbBodeSweep } from '../src/vb/io/index.ts';
+import { NO_SAVED, parseSaved } from '../src/bodeRefs.ts';
+import { sweepCsv } from '../src/views/bodeText.ts';
 
 const vb = useVb.getState;
 // The browser's storage, in memory (the zoom's view is kept there: io/scope.ts zoomStart).
 const stored: Record<string, string> = {};
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => stored[k] ?? null, setItem: (k: string, v: string) => { stored[k] = v; } } });
-const ZOOM_KEY = 'openosc-panel-vb-zoom';
+const ZOOM_KEY = 'openosc-panel-vb-zoom', BODE_KEY = 'openosc-panel-vb-bode';
 const set = (p: Parameters<ReturnType<typeof useVb.getState>['set']>[0]) => vb().set(p);
 
 // ---------------------------------------------------------------- bus decoders (bus.ts)
@@ -1592,6 +1594,17 @@ await until(() => vb().stat === 'STOP' && fake.acq.state === 0, 'leaving the sco
   }
   assert.equal(vb().bode.running, false);
   asBefore('after a sweep');
+  // Kept in the browser with its plan and channels, whatever the settings say after; apart from the ZOYI's.
+  const ran = { start: 1000, stop: 100_000, n: 11, ppd: 5, chans: [1, 3] as [number, number] };
+  const onDisk = () => parseSaved(stored[BODE_KEY] ?? null);
+  assert.deepEqual([vb().bode.ran, vb().bodeSaved.last.points?.pts, onDisk()], [ran, pts, vb().bodeSaved], 'the finished sweep is kept and stored');
+  assert.equal(stored['openosc-panel.bode'], undefined, 'nothing under the ZOYI\'s key');
+  bodeKept.keep('points', 0, pts.map((p) => ({ f: p.f, v: p.db, ph: p.ph })));
+  bodeKept.load('points', 1, 'rc.csv', sweepCsv(pts.slice(0, 4)));
+  assert.deepEqual(onDisk().refs.points.map((r) => r?.pts.length), [11, 4], 'R1 kept, R2 from the panel\'s own CSV');
+  bodeKept.normalise(0);
+  assert.equal(vb().bodeNorm, 0);
+  const first = vb().bodeSaved.last.points!;
   // Stop: the point in progress ends, the rest are left out, and everything goes back.
   vb().set({ bode: { ...vb().bode, start: 100, stop: 100_000, ppd: 20 } });
   const stopping = vbBodeSweep();
@@ -1600,6 +1613,32 @@ await until(() => vb().stat === 'STOP' && fake.acq.state === 0, 'leaving the sco
   await stopping;
   assert.ok(vb().bode.points.length < 30 && !vb().bode.running, `stopped after ${vb().bode.points.length} of 61 points`);
   asBefore('after a Stop');
+  assert.equal(vb().bodeSaved.last.points?.pts.length, vb().bode.points.length, 'a stopped sweep is kept too');
+  // An earlier sweep back as the live result, with its plan and channels and not the settings; none while one runs.
+  vb().set({ bodeSaved: { ...vb().bodeSaved, last: { points: first } }, bode: { ...vb().bode, inp: 0, out: 2 } });
+  bodeKept.restore('points');
+  assert.deepEqual([vb().bode.points, vb().bode.ran, vb().bodeRestored.points], [pts, ran, first.time], 'restored');
+  assert.deepEqual([vb().bode.inp, vb().bode.out, vb().bode.start], [0, 2, 100], 'the settings stay');
+  vb().set({ bode: { ...vb().bode, inp: 1, out: 3 } });
+  const again = vbBodeSweep();
+  assert.deepEqual([vb().bodeRestored, vb().bode.points], [{}, []], 'a new sweep: no longer the restored one');
+  bodeKept.restore('points');
+  assert.deepEqual(vb().bode.points, [], 'no restore while a sweep runs');
+  // The link gone mid-sweep clears the page's result; the points it had stay restorable, the references too.
+  await until(() => vb().bode.points.length >= 2, 'two points');
+  const got = vb().bode.points.length;
+  await disconnect();
+  await again;
+  assert.deepEqual([vb().bode.points, vb().bodeRestored, vb().bodeNorm], [[], {}, 0], 'no result after the link, the references as set');
+  assert.ok((onDisk().last.points?.pts.length ?? 0) >= got, 'what was swept is kept');
+  assert.deepEqual(onDisk().last.points?.ran, { start: 100, stop: 100_000, n: 61, ppd: 20, chans: [1, 3] });
+  await connect({ via: 'net', host: '127.0.0.1', bridge });
+  assert.equal(vb().bodeSaved.refs.points[0]?.pts.length, 11, 'R1 over a reconnection');
+  bodeKept.clear('points', 0);
+  assert.deepEqual([vb().bodeNorm, onDisk().refs.points[0]], [null, null], 'R1 cleared: as measured again');
+  bodeKept.load('points', 0, 'x.csv', 'time,volts\n');
+  assert.deepEqual([vb().bodeSaved.refs.points[0], /must start with freq_hz/.test(vb().error ?? '')], [null, true], 'another file: refused, with why');
+  vb().set({ error: null, bodeSaved: NO_SAVED });
   setTab('dmm');
 }
 

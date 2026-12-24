@@ -8,6 +8,7 @@ import { VbConn } from './conn';
 
 const RESERVED = -375915; // MSO_Initialize: another SFP client holds the instrument
 import { applying, conns, errText, fail, get, handles, type Key, KEYS, lastSent, remote, set, sleep } from './core';
+import { bodeKept } from './bode';
 import { autoRestore, dmmLog, dmmLoop, flushDmm, openDmm, startSaving } from './dmm';
 import { flushGen, openGen } from './gen';
 import { hidPipe, pickHid, wsPipe, type MsgPipe } from './pipes';
@@ -22,7 +23,7 @@ export { hid } from './pipes';
 export { devFft, type DevFft } from './fft';
 export { MATH_KEY } from '../model';
 export { benchResults, benchRows, benchText, runBench } from './bench';
-export { vbBodeStop, vbBodeSweep } from './bode';
+export { bodeKept, vbBodeStop, vbBodeSweep } from './bode';
 
 type VbTarget = { via: 'net'; host: string; bridge: string } | { via: 'usb' };
 
@@ -146,6 +147,7 @@ export async function connect(t: VbTarget) {
     if (deepOf(get())) remote('scope', zoomStart());
     if (handles.scope >= 0) await fitTiming().catch((e) => fail(errText(e)));
     if (s !== session) return;
+    bodeKept.start();
     await startSaving();
     await autoRestore();
     if (s !== session) return;

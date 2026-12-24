@@ -3,11 +3,12 @@
 // Separate from the ZOYI store (../store.ts): the two never run at once, and neither knows the other's model.
 import { create } from 'zustand';
 import { IMP_R, type BodePt } from '../bodeMath';
+import { NO_SAVED, type BodeKept } from '../bodeRefs';
 import type { FftSpan, FftWindow } from '../fft';
 import type { Persist } from '../device';
 import { CH_MATH_OFF, type ChMath, type Interp } from '../frame';
 import { METER_LOG, type MeterLogState } from '../meterLog';
-import type { CursorMode, FftScale, SaveState, XyStyle } from '../store';
+import type { BodeRan, CursorMode, FftScale, SaveState, XyStyle } from '../store';
 import { dropMark } from '../scopeAnalysis';
 import { BUS_SLOTS, type VbBus, type VbBuses } from './bus';
 import type { DevWindow } from './devFft';
@@ -16,12 +17,12 @@ import { DIG_LINES, PATTERN_ANY, PS_LIMITS, type VbCmp, type VbDmmFunc, type VbP
 export type VbTab = 'dmm' | 'scope' | 'gen' | 'ps';
 // The pages: the four instruments, and the Bode sweep (the generator and the scope together: io/bode.ts).
 export type VbPage = VbTab | 'bode';
-// The Bode sweep: its plan (as the ZOYI's), progress, the points measured (wrapped phase), the input and output
-// channels (0–3) and their coupling.
+// The Bode sweep: its settings (as the ZOYI's), progress, the points measured (wrapped phase) and the plan and channels
+// they were swept with (`ran`: the settings may change after), the input and output channels (0–3) and their coupling.
 export type VbBode = {
   start: number; stop: number; custom: boolean; ppd: number; count: number;
   running: boolean; stopping: boolean; progress: number; at: number | null;
-  points: BodePt[]; inp: number; out: number; coup: 'AC' | 'DC';
+  points: BodePt[]; ran: BodeRan | null; inp: number; out: number; coup: 'AC' | 'DC';
 };
 type VbLinkState = 'disconnected' | 'connecting' | 'connected';
 // imp: the input's impedance (Ω); bwLimit: the 20 MHz bandwidth limit (else the device's full bandwidth).
@@ -49,7 +50,8 @@ type VbReading = { v: number; at: number; over: boolean };
 type PsOut = { v: number; i: number };
 export type PsRead = { v: number; i: number; cc: boolean };
 
-export type VbState = {
+// The Bode references and last sweep (BodeKept): vb/io/bode.ts keeps them, over reloads too.
+export type VbState = BodeKept & {
   link: VbLinkState;
   via: VbVia;
   error: string | null;
@@ -141,11 +143,12 @@ export const VB_INITIAL = {
   gen: { shape: 'Sine' as VbShape, freq: 1000, amp: 1, offset: 0, duty: 50, out: false },
   ps: { out: PS_LIMITS.map((l) => ({ v: 0, i: l.i[0] })), on: false, tracking: false },
   psRead: null,
-  bode: { start: 10, stop: 100_000, custom: false, ppd: 10, count: 100, running: false, stopping: false, progress: 0, at: null, points: [], inp: 0, out: 1, coup: 'AC' } as VbBode,
+  bode: { start: 10, stop: 100_000, custom: false, ppd: 10, count: 100, running: false, stopping: false, progress: 0, at: null, points: [], ran: null, inp: 0, out: 1, coup: 'AC' } as VbBode,
   bodeCursors: false,
+  bodeRestored: {},
 } satisfies Omit<VbState, 'patch' | 'set' | PageKeys>;
-// Kept for the page, across connections: the trend's Y range and the saved recording's state.
-type PageKeys = 'trendY' | 'savedOffer' | 'saveState' | 'restored';
+// Kept for the page, across connections: the trend's Y range, the saved recording's state, the Bode references.
+type PageKeys = 'trendY' | 'savedOffer' | 'saveState' | 'restored' | 'bodeSaved' | 'bodeNorm' | 'bodeUnstored';
 
 export const useVb = create<VbState>((set) => ({
   ...VB_INITIAL,
@@ -153,6 +156,7 @@ export const useVb = create<VbState>((set) => ({
   savedOffer: null,
   saveState: { kind: 'idle' },
   restored: null,
+  bodeSaved: NO_SAVED, bodeNorm: null, bodeUnstored: false,
   patch: (k, p) => set((s) => ({ [k]: { ...s[k], ...p } }) as Partial<VbState>),
   set: (p) => set(p),
 }));

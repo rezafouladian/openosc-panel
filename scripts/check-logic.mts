@@ -14,7 +14,7 @@ import { harmonics, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, peakIn, peakNear
 import { CH_MATH_OFF, chMath, followsView, AutoChoice, autoInputs, shownAs, pointTime, triggered, avgThin, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, OFF_SCALE, type MathOp, type MathSet, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame } from '../src/frame.ts';
 import { bodeResults, impedance, normalise, rHint, zResonance, bodeTone, unwrapPhase, wrap180, type ZPt } from '../src/bodeMath.ts';
 import { NO_SAVED, parseSaved, refFromCsv, savedJson, type BodeSaved } from '../src/bodeRefs.ts';
-import { clearBodeRef, keepBodeRef, loadBodeSaved, restoreLast } from '../src/bodeSaved.ts';
+import { bodeKept } from '../src/bodeSaved.ts';
 import { refsFromCsv, scopeCsv } from '../src/scopeCsv.ts';
 import { loadRefCsv, scopeData } from '../src/io/scopeData.ts';
 import { parseFrame, parseMeas } from '../src/io/scope.ts';
@@ -2295,6 +2295,9 @@ for (const [type, volts, junction, what] of [
     last: { zPoints: { pts: sweep, ran: { start: 10, stop: 1000, n: 3, ppd: null }, r: 100, time: 2 } },
   };
   assert.deepEqual(parseSaved(savedJson(saved)), saved, 'the stored copy round-trips');
+  const picked = (chans: unknown) => parseSaved(JSON.stringify({ schema: 1, last: { points: { pts: sweep, ran: { start: 10, stop: 1000, n: 3, ppd: 1, chans }, time: 3 } } })).last.points?.ran;
+  assert.deepEqual(picked([1, 3])?.chans, [1, 3], 'the channels picked (VirtualBench) come back');
+  assert.deepEqual(picked([1, 'x']), { start: 10, stop: 1000, n: 3, ppd: 1 }, 'bad ones dropped, the plan kept');
   assert.deepEqual(parseSaved('{oops'), NO_SAVED, 'unreadable: nothing kept');
   assert.deepEqual(parseSaved(JSON.stringify({ schema: 99, refs: saved.refs })), NO_SAVED, 'another schema: nothing kept');
   const broken = JSON.parse(savedJson(saved));
@@ -2312,6 +2315,9 @@ for (const [type, volts, junction, what] of [
   near(normalise([{ f: 1000, db: 0, ph: 0 }], slope)[0].db, 20, 1e-9, 'interpolated in log f: half way at 1 kHz');
   const live = [10, 100, 1000, 10_000, 100_000].map((f) => ({ f, db: 0, ph: 0 }));
   assert.deepEqual(normalise(live, slope).map((p) => p.f), [100, 1000, 10_000], 'points outside the ref dropped');
+  const ends = normalise([{ f: 99.99, db: -1, ph: 0 }, { f: 10_001, db: -41, ph: 0 }], slope);
+  assert.deepEqual(ends.map((p) => p.db), [-1, -1], 'an end measured 0.01 % outside the ref: kept, with the end\'s value');
+  assert.deepEqual(normalise([{ f: 99, db: 0, ph: 0 }, { f: 10_100, db: 0, ph: 0 }], slope), [], '1 % outside: dropped');
   const turned = normalise([{ f: 1000, db: 0, ph: -95 }], [{ f: 100, v: 0, ph: -450 }, { f: 10_000, v: 0, ph: -450 }]);
   near(turned[0].ph, -5, 1e-9, 'unwrapped 360° apart: −5°, not +355°');
   assert.ok(Math.abs(wrap180(-365)) === 5, 'fixture: wrap180 brings −365° to −5°');
@@ -2325,7 +2331,7 @@ for (const [type, volts, junction, what] of [
   const st = useDev.getState, three = [{ f: 10, db: 0, ph: 0 }, { f: 100, db: -1, ph: -10 }, { f: 1000, db: -3, ph: -45 }];
   const ran = { start: 10, stop: 1000, n: 3, ppd: 1 };
   useDev.setState({ bodeSaved: NO_SAVED, bodeRestored: {}, bodeNorm: null, bodeR: 220, workspace: { bode: 'impedance' } });
-  loadBodeSaved();
+  bodeKept.start();
   st().patch('bode', { running: true, zPoints: [], ran: { zPoints: ran } });
   st().patch('bode', { zPoints: three });
   st().patch('bode', { running: false });
@@ -2336,29 +2342,29 @@ for (const [type, volts, junction, what] of [
 
   st().set({ bodeR: 1000 });
   st().patch('bode', { zPoints: [], ran: {} });
-  restoreLast('zPoints');
+  bodeKept.restore('zPoints');
   assert.deepEqual([st().bode.zPoints, st().bode.ran.zPoints, st().bodeR, st().bodeRestored.zPoints], [three, ran, 220, kept?.time], 'restore: points, plan, R and the time tag');
   st().patch('bode', { running: true });
   assert.equal(st().bodeRestored.zPoints, undefined, 'a new sweep clears the tag');
   st().patch('bode', { running: false, zPoints: [] });
   assert.deepEqual(st().bodeSaved.last.zPoints?.pts, three, 'a sweep ending with no point keeps the earlier one');
   st().patch('bode', { running: true });
-  restoreLast('zPoints');
+  bodeKept.restore('zPoints');
   assert.deepEqual(st().bode.zPoints, [], 'no restore while a sweep runs');
   st().patch('bode', { running: false });
 
-  keepBodeRef('points', 1, [{ f: 10, v: -1, ph: 0 }]);
+  bodeKept.keep('points', 1, [{ f: 10, v: -1, ph: 0 }]);
   st().set({ bodeNorm: 1 });
   assert.equal(parseSaved(disk.get('openosc-panel.bode') ?? null).refs.points[1]?.pts[0].v, -1, 'a kept ref is written');
-  clearBodeRef('points', 0);
+  bodeKept.clear('points', 0);
   assert.equal(st().bodeNorm, 1, 'clearing the other slot leaves normalise on');
-  clearBodeRef('points', 1);
+  bodeKept.clear('points', 1);
   assert.deepEqual([st().bodeSaved.refs.points[1], st().bodeNorm], [null, null], 'clearing the chosen slot turns normalise off');
   full = true;
-  keepBodeRef('points', 0, [{ f: 10, v: -2, ph: 0 }]);
+  bodeKept.keep('points', 0, [{ f: 10, v: -2, ph: 0 }]);
   assert.deepEqual([st().bodeUnstored, !!st().error], [true, true], 'a failed write: flagged and told');
   full = false;
-  clearBodeRef('points', 0);
+  bodeKept.clear('points', 0);
   assert.equal(st().bodeUnstored, false, 'the next good write clears the flag');
   const stored = disk.get('openosc-panel.bode') ?? null;
   useDev.setState({ bodeSaved: NO_SAVED });
