@@ -7,7 +7,7 @@ import { bridgeWsUrl } from '../../io/scpi';
 import { errorToast } from '../../io/errors';
 import { analyze, updateMath } from '../../scopeAnalysis';
 import type { Frame } from '../../frame';
-import { addMeas, type Meas, type MeasStat } from '../../meas';
+import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { lanesCsv, type Logic } from '../../lanes';
 import { ACQ_QUERY, acqOf, AFG_QUERY, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_LINES, DIG_QUERY, DIG_SRC, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, isDigSrc, horizOf, partRange, preamble, preambleFits, settingCommands, thrGroup, TRIG_QUERY, trigSrcOf, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope, type TekSlope } from '../model';
 import { TEK_INITIAL, useTek, type TekState } from '../store';
@@ -210,7 +210,7 @@ type TekTrace = { ch: number; frame: Frame };
 export const scopeData = {
   logic: null as Logic | null,
   traces: [] as TekTrace[], readMs: 0, record: null as TekRecord | null, overview: [] as TekTrace[], overviewSeq: 0,
-  math: null as Frame | null, meas: new Map<number, Meas>(), stats: new Map<string, MeasStat>(),
+  math: null as Frame | null, meas: new Map<number, Meas>(), marks: new Map<number, Marks>(), stats: new Map<string, MeasStat>(),
 };
 
 // ---- readouts (meas.ts), of the traces read: the whole record (zoomed into one over WHOLE_MAX points, the part read). CH2–CH4's phase and delay are against

@@ -5,6 +5,7 @@ import { FileSpreadsheet, ImageDown, ZoomIn } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { fmtTime, fmtVolt } from '../../format';
 import type { Meas } from '../../meas';
+import { measMarkOf } from '../../scopeAnalysis';
 import { t } from '../../i18n';
 import { useDev, type CursorMode } from '../../store';
 import { Btn, CH_COLOR, Columns, M, MenuItem, Panel, Refusal, Row, Seg, Select, SIDE, SPLIT, Slider, Stepper, useChangedDraw } from '../../ui';
@@ -84,11 +85,11 @@ function useDrawLoop(canvas: React.RefObject<HTMLCanvasElement | null>, at: Reac
     const s = get(), c = canvas.current, { traces, math, refs, persist } = vb.scopeData;
     const draw = () => {
       if (!c) return;
-      if (!s.xy) return drawVb(c, s.scope, traces, math, refs, s.persist ? persist : null, s);
+      if (!s.xy) return drawVb(c, s.scope, traces, math, refs, s.persist ? persist : null, s, measMarkOf(vb.scopeData, s.measMark));
       const shown = drawVbXy(c, s.scope, traces, math, s, at.current);
       if (line.current) line.current.textContent = shown ? xyReadout() : '';
     };
-    return { key: [s.frameSeq, s.mathSeq, s.refSeq, s.interp, s.persist, persist.version, s.math, s.mathR, s.scope, s.cursors, s.cur, s.zoom, s.xy, s.xyStyle, s.xyAxes, at.current, useDev.getState().theme], draw };
+    return { key: [s.frameSeq, s.mathSeq, s.measMark, s.refSeq, s.interp, s.persist, persist.version, s.math, s.mathR, s.scope, s.cursors, s.cur, s.zoom, s.xy, s.xyStyle, s.xyAxes, at.current, useDev.getState().theme], draw };
   }, [canvas, at, line]);
 }
 

@@ -1,7 +1,7 @@
 // MATH of a scope's channels (VirtualBench, Tektronix, Siglent; frame.ts chMath), worked out in the browser: the ZOYI's
 // operations (ScopeMath.tsx, whose menu and controls these are) on a choice of sources. The panels give their settings
 // and how to change them.
-import { isPairOp, perROp, type ChMath, type MathOp } from '../frame';
+import { isPairOp, mathInputs, perROp, type ChMath, type MathOp } from '../frame';
 import { t } from '../i18n';
 import { Refusal, Row, Select } from '../ui';
 import { Fold } from './ScopeCapture';
@@ -41,7 +41,7 @@ export const chanMathLabel = (m: ChMath, r: number) => (m.op === 'OFF' ? '' : `M
 // What keeps MATH from showing: a source that is off.
 export function chanMathMissing(m: ChMath, on: (i: number) => boolean): string | null {
   if (m.op === 'OFF') return null;
-  const off = (isPairOp(m.op) ? [m.a, m.b] : [m.a]).filter((i, k, all) => all.indexOf(i) === k && !on(i));
+  const off = mathInputs(m).filter((i, k, all) => all.indexOf(i) === k && !on(i));
   return off.length ? t('MATH needs {ch} on.', { ch: off.map((i) => `CH${i + 1}`).join(' and ') }) : null;
 }
 

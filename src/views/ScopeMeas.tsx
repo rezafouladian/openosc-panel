@@ -48,7 +48,7 @@ const SRC_HINT: Record<string, string> = {
 
 const hintText = (hint?: string) => (hint ? t(hint) : undefined);
 // A tap on a row with markers (meas.ts hasMarks) shows them on the trace, or hides them: the row focused, by its id.
-type MarkFocus = { id: string | null; set: (id: string | null) => void };
+export type MarkFocus = { id: string | null; set: (id: string | null) => void };
 const markHint = (k: Kind) => t(k === 'pwid' || k === 'nwid' ? N_('Tap: show the first complete pulse on the trace') : N_('Tap: show where it was measured on the trace'));
 const rowTitle = (k: Kind, hint?: string) => (hasMarks(k) ? [hint, markHint(k)].filter(Boolean).join(' · ') : hint);
 
@@ -100,9 +100,9 @@ export function useFrameTick() {
 const TH = 'px-2 py-1 text-right font-normal text-muted';
 const TD = 'px-2 py-0.5 text-right tabular-nums whitespace-nowrap';
 
-// The chosen readouts, a row each: current value and statistics (min, max, mean, σ, n). focus: rows can show where
-// they were measured (the ZOYI's).
-export function MeasRows({ rows, focus }: { rows: MeasRow[]; focus?: MarkFocus }) {
+// The chosen readouts, a row each: current value and statistics (min, max, mean, σ, n). focus: the row whose
+// markers the trace shows.
+export function MeasRows({ rows, focus }: { rows: MeasRow[]; focus: MarkFocus }) {
   const exps = useRef(new Map<string, number>()); // sticky SI prefix per row
   return (
     <table className="w-full font-mono text-xs">
@@ -113,11 +113,11 @@ export function MeasRows({ rows, focus }: { rows: MeasRow[]; focus?: MarkFocus }
         {rows.map(({ src, k, v, st, hint, approx }) => {
           const id = `${src.id}:${k}`, spec = specOf(src, k), now = cell(spec, v, exps.current.get(id));
           exps.current.set(id, now.exp);
-          const marked = !!focus && hasMarks(k), about = hint ?? specHint(k);
+          const marked = hasMarks(k), about = hint ?? specHint(k);
           return (
             <tr key={id} {...(marked && markRow(id, focus))}>
-              <td className="py-0.5 pr-2 whitespace-nowrap" title={focus ? rowTitle(k, about) : about}>
-                {focus && <MarkSlot marked={marked} focused={focus.id === id} color={src.color} />}
+              <td className="py-0.5 pr-2 whitespace-nowrap" title={rowTitle(k, about)}>
+                <MarkSlot marked={marked} focused={focus.id === id} color={src.color} />
                 <span className="font-bold" style={{ color: src.color }}>{src.name}</span> <span className="text-muted">{t(spec.l)}</span>
               </td>
               <td className={clsx(TD, 'text-fg')}>{approx && now.text !== '—' ? `≈ ${now.text}` : now.text}</td>

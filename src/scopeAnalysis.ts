@@ -1,9 +1,9 @@
 // Browser-side analysis for four-channel scopes. A trace carries its physical channel separately from Frame.
 import { IMP_R } from './bodeMath';
 import type { FftSpan, FftWindow } from './fft';
-import { CH_MATH_OFF, chMath, followsView, type ChMath, type Frame, type MathView } from './frame';
+import { CH_MATH_OFF, chMath, followsView, mathInputs, type ChMath, type Frame, type MathView } from './frame';
 import type { CursorMode, FftScale } from './store';
-import { measure, phaseDelay, type Meas } from './meas';
+import { measureWithMarks, phaseDelay, type Marks, type Meas, type MeasKey } from './meas';
 
 export const MATH_KEY = 4;
 export type AnalysisState = {
@@ -12,6 +12,7 @@ export type AnalysisState = {
   // The readouts under the plot (`${channel 0–3}:${readout}`, meas.ts MEAS_KEYS; views/MeasPanel.tsx), computed in
   // the browser; measPicking: the picker is open.
   measPicks: string[]; measPicking: boolean;
+  measMark: string | null; // the pick whose markers the trace shows (meas.ts hasMarks), as the ZOYI's scopeMark
   // MATH: of CH1–CH4 (frame.ts chMath), the panel's own (not the scope's MATH), view-only; mathR: its ÷ R (Ω);
   // mathSeq: bumped as MATH is worked out again from the traces held. The spectrum of a channel (views/ChanFft.tsx).
   math: ChMath; mathR: number; mathSeq: number;
@@ -23,21 +24,46 @@ export const analysisDefaults = (): AnalysisState => ({
   cur: { a: 0.3, b: 0.7, ya: 0.3, yb: 0.55 },
   measPicks: ['0:freq', '0:vpp', '0:mean', '0:rms', '1:freq', '1:vpp', '2:freq', '2:vpp', '3:freq', '3:vpp'],
   measPicking: false,
+  measMark: null,
   math: CH_MATH_OFF, mathR: IMP_R.initial, mathSeq: 0,
   fft: false, fftSrc: 0, fftWin: 'HANN' as FftWindow, fftScale: 'DBV' as FftScale, fftSpan: 'AUTO' as FftSpan, fftMarkers: false, fftHarm: false,
 });
 
 type Trace = { ch: number; frame: Frame };
-type Data = { traces: Trace[]; meas: Map<number, Meas>; math: Frame | null };
+// marks: where each readout in meas was measured.
+type Data = { traces: Trace[]; meas: Map<number, Meas>; marks: Map<number, Marks>; math: Frame | null };
 
 // win: the time on screen (MATH's integral, derivative and AC depend on it).
-export function analyze(data: Data, view: AnalysisState, win: MathView) {
+export function analyze(data: Data, view: MathSetup, win: MathView) {
   const { traces } = data;
   const ch1 = traces.find((t) => t.ch === 0)?.frame;
-  data.meas = new Map(traces.map((t) => [t.ch, {
-    ...measure(t.frame), clipped: !!t.frame.clipped, ...(ch1 && t.ch > 0 ? phaseDelay(ch1, t.frame) : { phase: NaN, delay: NaN }),
-  }]));
+  data.meas = new Map();
+  data.marks = new Map();
+  for (const { ch, frame } of traces) readouts(data, ch, frame, ch > 0 ? ch1 : undefined);
   updateMath(data, view, win);
+}
+
+// A source's readouts and their places. ch1: what its phase and delay are against, if anything.
+function readouts(data: Pick<Data, 'meas' | 'marks'>, id: number, f: Frame, ch1?: Frame) {
+  const { meas, marks } = measureWithMarks(f);
+  data.meas.set(id, { ...meas, clipped: !!f.clipped, ...(ch1 && phaseDelay(ch1, f)) });
+  data.marks.set(id, marks);
+}
+
+// The readout tapped (measMark) with its source, for the plot to draw; null without one, or with no trace of it.
+export type MeasMark = { src: number; key: MeasKey; meas: Meas; marks: Marks | null };
+export function measMarkOf(data: Pick<Data, 'meas' | 'marks'>, id: string | null): MeasMark | null {
+  if (id === null) return null;
+  const [n, key] = id.split(':') as [string, MeasKey], src = +n, meas = data.meas.get(src);
+  return meas ? { src, key, meas, marks: data.marks.get(src) ?? null } : null;
+}
+// Dropped, not paused, once its readout is unpicked or its trace is off: picking it again doesn't bring the markers
+// back unasked. Each store subscribes it.
+export function dropMark(s: Pick<AnalysisState, 'measMark' | 'measPicks' | 'math'> & { scope: { ch: readonly { on: boolean }[] }; set: (p: { measMark: null }) => void }) {
+  if (s.measMark === null) return;
+  const src = +s.measMark.split(':')[0], needs = src === MATH_KEY ? mathInputs(s.math) : [src];
+  const kept = s.measPicks.includes(s.measMark) && !(src === MATH_KEY && s.math.op === 'OFF') && needs.every((i) => s.scope.ch[i]?.on);
+  if (!kept) s.set({ measMark: null });
 }
 
 type MathSetup = Pick<AnalysisState, 'math' | 'mathR'>;
@@ -47,6 +73,6 @@ export const mathStale = (s: MathSetup, prev: MathSetup, moved: boolean) => s.ma
 // A change of operation also works on a stopped trace.
 export function updateMath(data: Omit<Data, 'traces'> & { traces: readonly Trace[] }, view: MathSetup, win: MathView) {
   const { math, mathR } = view, m = (data.math = chMath(data.traces, math, mathR, win));
-  if (m) data.meas.set(MATH_KEY, { ...measure(m), clipped: !!m.clipped, phase: NaN, delay: NaN });
+  if (m) readouts(data, MATH_KEY, m);
   else data.meas.delete(MATH_KEY);
 }

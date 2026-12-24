@@ -8,22 +8,22 @@ import { colors } from '../theme';
 import { fitCanvas, strokeGrid } from '../ui';
 import { drawXy, type XyView } from './ScopeXy';
 import { clamp } from '../format';
-import { N_, t } from '../i18n';
+import { t } from '../i18n';
 import { hasT, hasV, type Cur } from './cursors';
-import { LEVEL_LINES, type Marks, type Meas, type MeasKey } from '../meas';
+import { drawMeasMarks, line, type MarkView } from './measMarks';
 
 
 // The MATH trace to draw (only while shown: mathShown) on its own scale and position.
 type MathTrace = { frame: Frame | null } & State['math'];
 type Zoom = State['zoom']; // a stopped record's (io heldZoom), else null
 
-// The focused readout (store scopeMark) with its readouts and where the browser measured them.
-type MarkView = { ch: 0 | 1 | 2; key: MeasKey; meas: Meas; marks: Marks | null };
+// The focused readout (store scopeMark).
+type ChMark = MarkView & { ch: 0 | 1 | 2 };
 
 // xy: null draws Y-T, else X-Y (no markers, no cursors, no references, MATH only as an axis).
 // persist: the persistence image to draw under the references, null when off. hist: a history frame drawn in place
 // of the live one, trigger-relative like a reference (math then is its MATH); the live frame still sets the axis.
-export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xy: XyView | null, zoom: Zoom, interp: Interp, samples: number, persist: Persistence | null, hist: Frame[] | null, rollTb: number, mark: MarkView | null, hoffMoves = false) {
+export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xy: XyView | null, zoom: Zoom, interp: Interp, samples: number, persist: Persistence | null, hist: Frame[] | null, rollTb: number, mark: ChMark | null, hoffMoves = false) {
   const { g, W, H, dpr } = fitCanvas(c);
   drawGrid(g, W, H, dpr);
   if (xy) {
@@ -34,8 +34,9 @@ export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], r
   if (persist) drawPersistence(g, W, H, s.ch.map((c) => c.on), persist);
   const time = drawTraces(g, W, H, s, frames, refs, math, zoom, interp, samples, dpr, hist, rollTb);
   drawMarkers(g, W, H, s, trigX(s, frames[0], zoom, hoffMoves), dpr);
-  if (mark && frames.length) drawMeasMarks(g, W, H, s, math, mark, time, dpr);
-  if (math) marker(g, 0, clampY(yAt(H, math.scale, math.offsetDiv)(0), H), colors().math, 'M', 'right', dpr);
+  const mathY = math && yAt(H, math.scale, math.offsetDiv);
+  if (mark && frames.length) focusedMark(g, W, H, mark, mark.ch === 2 ? mathY : yOf(H, s.ch[mark.ch]), time, dpr);
+  if (mathY) marker(g, 0, clampY(mathY(0), H), colors().math, 'M', 'right', dpr);
   if (!frames.length) waiting(g, W, H, dpr);
   if (cursors !== 'OFF') drawCursors(g, W, H, cur, cursors, dpr);
 }
@@ -241,36 +242,9 @@ export function channelMarks(g: CanvasRenderingContext2D, W: number, H: number, 
   g.fill();
 }
 
-const LEVEL_NAMES = { max: 'Max', min: 'Min', top: N_('Top'), base: N_('Base'), mean: N_('Mean'), rms: 'RMS' } as const;
-
-// The focused readout's markers: a level readout at its own value (the meter's when it measured it), rise and
-// widths at the crossings the browser found, dashed verticals with their levels. Nothing for a readout not measured.
-function drawMeasMarks(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], math: MathTrace | null, m: MarkView, time: { at: number; span: number }, dpr: number) {
-  const Y = m.ch === 2 ? math && yAt(H, math.scale, math.offsetDiv) : yOf(H, s.ch[m.ch]);
-  if (!Y) return;
-  const at = crossings(m);
-  g.strokeStyle = g.fillStyle = (m.ch === 2 ? colors().math : colors().ch[m.ch]) + 'cc';
-  g.lineWidth = dpr;
-  g.font = `${11 * dpr}px "Geist Mono Variable", monospace`;
-  g.setLineDash([3 * dpr, 3 * dpr]);
-  for (const tt of at ? [at.t0, at.t1] : []) { const x = ((tt - time.at) / time.span) * W; line(g, x, 0, x, H); }
-  for (const [v, name] of markLevels(m, at)) if (Number.isFinite(v)) markLevel(g, W, H, Y(v), name, dpr);
-  g.setLineDash([]);
-}
-
-const crossings = (m: MarkView) => (m.key === 'rise' || m.key === 'pwid' || m.key === 'nwid' ? m.marks?.[m.key] ?? null : null);
-
-// A level readout's own values, or the levels its crossings are at.
-function markLevels(m: MarkView, at: Marks['rise']): [number, string][] {
-  if (at) return m.key === 'rise' ? [[at.v0, '10 %'], [at.v1, '90 %']] : [[at.v0, '50 %']];
-  return (LEVEL_LINES[m.key] ?? []).map((k) => [m.meas[k], t(LEVEL_NAMES[k])]);
-}
-
-// Off the plot: on its edge, the label pointing where it is.
-function markLevel(g: CanvasRenderingContext2D, W: number, H: number, y: number, name: string, dpr: number) {
-  const yc = clamp(y, dpr, H - dpr), text = y < 0 ? `↑ ${name}` : y > H ? `↓ ${name}` : name;
-  line(g, 0, yc, W, yc);
-  g.fillText(text, W - 22 * dpr - g.measureText(text).width, yc < 14 * dpr ? yc + 12 * dpr : yc - 3 * dpr);
+// The ZOYI's focused readout, in its trace's colour; Y null: MATH isn't shown.
+function focusedMark(g: CanvasRenderingContext2D, W: number, H: number, m: ChMark, Y: ((v: number) => number) | null, time: { at: number; span: number }, dpr: number) {
+  if (Y) drawMeasMarks(g, W, H, Y, m.ch === 2 ? colors().math : colors().ch[m.ch], m, time, dpr);
 }
 
 export function marker(g: CanvasRenderingContext2D, x: number, y: number, color: string, text: string, dir: 'left' | 'right', dpr: number) {
@@ -284,10 +258,6 @@ export function marker(g: CanvasRenderingContext2D, x: number, y: number, color:
   g.fillStyle = colors().onChannel;
   g.font = `bold ${10 * dpr}px "Geist Mono Variable", monospace`;
   g.fillText(text, x0 + (dir === 'right' ? 3 : 7) * dpr, y + 3.5 * dpr);
-}
-
-function line(g: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number) {
-  g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
 }
 
 // The A/B cursors' lines (views/cursors.ts) and their letters.

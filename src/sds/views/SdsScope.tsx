@@ -10,6 +10,7 @@ import { CH_COLOR, Columns, fitCanvas, M, MenuItem, Panel, SPLIT, useChangedDraw
 import { ItemText } from '../../views/exports';
 import { chanSpectrum } from '../../views/ChanFft';
 import { chanMathApi, chanMathLabel, chanMathMissing, ChanMathPick } from '../../views/ChanMath';
+import { measMarkOf } from '../../scopeAnalysis';
 import { drawChannels } from '../../views/channelCanvas';
 import { channelReadouts } from '../../views/ChannelReadouts';
 import { cursorCells, edgeMark, fmtRate } from '../../views/channelText';
@@ -56,7 +57,7 @@ export function SdsScopeView() {
     return c && { key: [state, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () =>
       drawChannels(c, plotSetup(state.scope), sdsData.traces, sdsData.math, viewWindow(state.scope, state.zoom), state, {
         divisions: DIVS_X, interp: state.interp, left: markerLeft(state.scope, sdsData.math ? state.math.offsetDiv : undefined),
-        refs: sdsData.refs, persist: state.persist && state.zoom.factor === 1 ? sdsData.persist : undefined,
+        mark: measMarkOf(sdsData, state.measMark), refs: sdsData.refs, persist: state.persist && state.zoom.factor === 1 ? sdsData.persist : undefined,
       }) };
   }, []);
   const grabs = sdsHandles(s.scope, sdsData.math ? s.math.offsetDiv : undefined).filter((g) => s.zoom.factor === 1 || g.id !== 'trig');

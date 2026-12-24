@@ -5,7 +5,8 @@ import { assert, near, passed } from './assert.mts';
 import { until } from './fake-device.mts';
 import { DUT_FC, FakeVb, serveFakeVb } from './vb-fake.mts';
 import { PERSIST_INFINITE } from '../src/device.ts';
-import { MEAS_KEYS, measure } from '../src/meas.ts';
+import { MEAS_KEYS, measure, measureWithMarks } from '../src/meas.ts';
+import { measMarkOf } from '../src/scopeAnalysis.ts';
 import { histogram } from '../src/stats.ts';
 import { decimate, REC_MAX } from '../src/recording.ts';
 import { localBridge } from './fake-net.mts';
@@ -782,6 +783,9 @@ await until(() => fake.autoTimeout === autoFor(tdiv0), 'timeout back with the ti
   await until(() => vb().frameSeq > n + 1, 'new frames');
   assert.ok(same(scopeData.math?.volts, scopeData.traces[0].frame.volts, scopeData.traces[1].frame.volts, (p, q) => p - q), 'CH1 − CH2 each frame');
   assert.ok(Number.isFinite(scopeData.meas.get(MATH_KEY)?.vpp), 'MATH measured');
+  assert.deepEqual([...scopeData.marks.keys()], [0, 1, MATH_KEY], 'and where, of each source');
+  vb().set({ measMark: '4:vpp' });
+  assert.equal(measMarkOf(scopeData, vb().measMark)?.src, MATH_KEY, 'MATH\'s Vpp tapped');
   vb().set({ math: { ...vb().math, op: 'MUL', perR: true }, mathR: 50 });
   assert.ok(same(scopeData.math?.volts, scopeData.traces[0].frame.volts, scopeData.traces[1].frame.volts, (p, q) => (p * q) / 50), 'CH1 × CH2 ÷ 50 Ω');
   // The one-channel operations need their input alone; the integral is 0 where the view starts, also after a zoom of the
@@ -799,6 +803,7 @@ await until(() => fake.autoTimeout === autoFor(tdiv0), 'timeout back with the ti
   resetZoom();
   vb().set({ run: true, math: { ...vb().math, op: 'SUB' } });
   assert.equal(scopeData.math, null, 'a source off: no MATH');
+  assert.equal(vb().measMark, null, 'and its marker dropped');
   assert.equal(scopeData.meas.has(MATH_KEY), false, 'nor its measurements');
   vb().set({ math: VB_INITIAL.math, mathR: VB_INITIAL.mathR });
   patchVbChannel(1, { on: false });
@@ -864,6 +869,7 @@ await until(() => fake.autoTimeout === autoFor(tdiv0), 'timeout back with the ti
   showHistory(1);
   assert.ok(vb().scopeBack === 1 && scopeData.traces === h()[n - 2].traces && vb().frameSeq > seq, 'the one before');
   near(scopeData.meas.get(0)!.vpp, measure(h()[n - 2].traces[0].frame).vpp, 1e-9, 'its readouts');
+  assert.deepEqual(scopeData.marks.get(0), measureWithMarks(h()[n - 2].traces[0].frame).marks, 'and markers');
   assert.equal(vb().zoom, zoom, 'the zoom kept');
   stepHistory(1);
   assert.equal(vb().scopeBack, 2, 'an older one');

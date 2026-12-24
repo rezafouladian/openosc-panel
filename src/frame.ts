@@ -283,6 +283,8 @@ export const CH_MATH_OFF: ChMath = { op: 'OFF', a: 0, b: 1, scale: 1, offsetDiv:
 // The time on screen: these scopes' traces can run past it, so it says where an integral is 0, how wide a derivative
 // looks and what AC takes the mean of. code: one ADC code of a channel in volts, where its frames don't carry it.
 export type MathView = { t0: number; span: number; code?: (ch: number) => number };
+// The channels it is of.
+export const mathInputs = (m: Pick<ChMath, 'op' | 'a' | 'b'>) => (isPairOp(m.op) ? [m.a, m.b] : [m.a]);
 // Whether a move of the view alone changes the result.
 export const followsView = (m: ChMath) => m.op !== 'OFF' && (m.ac || m.op === 'INT' || m.op === 'DIFF');
 

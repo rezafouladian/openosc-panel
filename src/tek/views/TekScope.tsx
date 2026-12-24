@@ -29,6 +29,7 @@ import { DIG_COLOR, LineGroup, ThresholdControls } from '../../views/DigLines';
 import { LaneGrip, laneHeight, useLaneHeight } from '../../views/LaneGrip';
 import { DragHandles } from '../../views/DragHandles';
 import { useWheelSteps } from '../../views/wheelSteps';
+import { measMarkOf } from '../../scopeAnalysis';
 import { drawChannels } from '../../views/channelCanvas';
 import { TekZoomBar } from './TekZoomBar';
 import { chLabel, cursorCells, edgeMark, fmtPoints, runState, timeText, trigText } from './tekText';
@@ -48,7 +49,7 @@ export function TekScopeView() {
   useRunKeys(runStop, single);
   useChangedDraw(() => {
     const s = useTek.getState(), c = canvas.current;
-    return c && { key: [s.frameSeq, s.mathSeq, s.math, s.scope, s.cursors, s.cur, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => drawChannels(c, s.scope, scopeData.traces, scopeData.math, viewOf(s.scope), s) };
+    return c && { key: [s.frameSeq, s.mathSeq, s.measMark, s.math, s.scope, s.cursors, s.cur, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => drawChannels(c, s.scope, scopeData.traces, scopeData.math, viewOf(s.scope), s, { mark: measMarkOf(scopeData, s.measMark) }) };
   }, []);
   const cursors = useTek((s) => s.cursors), pointer = useCursorPointer(cursors, useTek.getState);
   return (

@@ -6,7 +6,9 @@ import { angleWidth, servoDuty, servoWidth, widthAngle, genHalvesScope, bodeEta,
 import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocol, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
 import { dbLevel, dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addMeas, approxFreq, hasMarks, measure, measureWithMarks, phaseDelay, type MeasStat } from '../src/meas.ts';
+import { addMeas, approxFreq, hasMarks, measure, measureWithMarks, phaseDelay, type MeasKey, type MeasStat } from '../src/meas.ts';
+import { dropMark, measMarkOf } from '../src/scopeAnalysis.ts';
+import { drawMeasMarks } from '../src/views/measMarks.ts';
 import { addStat, emptyStats, fitLevels, histogram, spanAtLeast, stdDev, windowExtent, heldIdx, fitTrendZoom, stepTrendZoom } from '../src/stats.ts';
 import { harmonics, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, peakIn, peakNear, spectrum, spectrumOf, type FftWindow, type Thd } from '../src/fft.ts';
 import { CH_MATH_OFF, chMath, followsView, AutoChoice, autoInputs, shownAs, pointTime, triggered, avgThin, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, OFF_SCALE, type MathOp, type MathSet, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame } from '../src/frame.ts';
@@ -650,6 +652,51 @@ assert.deepEqual(unwrapPhase([42]), [42]);
   const peak = measureWithMarks({ ch: 0, seq: 1, xinc: 1e-6, xorig: 0, volts: lo.map((l, i) => (l + hi[i]) / 2), lo, hi, scale: { yinc: 0.0375, zero: 0, yref: 128 } });
   near(peak.marks.pwid!.t1 - peak.marks.pwid!.t0, peak.meas.pwid, 1e-12, 'PEAK: one pulse, markers span the readout');
   assert.deepEqual(['rise', 'vpp', 'amp', 'mean', 'freq', 'period', 'duty', 'acRms', 'edges', 'phase'].map(hasMarks), [true, true, true, true, false, false, false, false, false, false], 'readouts with markers');
+}
+
+// A ÷ trace: the readouts leave its off-scale points out, the markers stay where the trace is.
+{
+  // 0 to 1 in 4 samples from sample 60; samples 10–29 off scale before it (then: inside it).
+  const v = Array.from({ length: 200 }, (_, i) => Math.min(1, Math.max(0, (i - 60) / 4)));
+  const div = (from: number, to: number): Frame => {
+    const off = Uint8Array.from(v, (_, i) => (i >= from && i < to ? 1 : 0));
+    return { ch: 0, seq: 1, xinc: 1, xorig: 0, volts: Float32Array.from(v, (x, i) => (off[i] ? 1e30 : x)), off };
+  };
+  const r = measureWithMarks(div(10, 30)).marks.rise!;
+  near(r.t0, 60.4, 1e-4, 'the 10 % crossing where it is, not 20 samples early');
+  near(r.t1, 63.6, 1e-4, 'and the 90 % one');
+  assert.equal(measureWithMarks(div(61, 63)).marks.rise, null, 'an edge with off-scale points inside: no marker');
+}
+
+// The other scopes' marker (scopeAnalysis): the tapped pick's source and readouts, dropped as the ZOYI's below.
+{
+  const m = measureWithMarks({ ch: 0, seq: 1, xinc: 1, xorig: 0, volts: Float32Array.from({ length: 100 }, (_, i) => (i > 40 ? 1 : 0)) });
+  const data = { meas: new Map([[3, m.meas]]), marks: new Map([[3, m.marks]]) };
+  assert.deepEqual(measMarkOf(data, '3:rise'), { src: 3, key: 'rise', meas: m.meas, marks: m.marks }, 'CH4\'s rise');
+  assert.deepEqual([measMarkOf(data, '0:rise'), measMarkOf(data, null)], [null, null], 'a source without readouts, and no tap: none');
+  const kept = (measMark: string, on: number[], op: 'OFF' | 'SUB' | 'INT' = 'OFF') => {
+    let dropped = false;
+    dropMark({ measMark, measPicks: ['1:vpp', '4:vpp'], math: { ...CH_MATH_OFF, op, a: 2, b: 3 }, scope: { ch: [0, 1, 2, 3].map((i) => ({ on: on.includes(i) })) }, set: () => { dropped = true; } });
+    return !dropped;
+  };
+  assert.deepEqual([kept('1:vpp', [1]), kept('1:vpp', [0]), kept('1:rise', [1])], [true, false, false], 'a channel: while on and picked');
+  assert.deepEqual([kept('4:vpp', [2, 3], 'SUB'), kept('4:vpp', [2], 'SUB'), kept('4:vpp', [2], 'INT'), kept('4:vpp', [2, 3])], [true, false, true, false], 'MATH: while on with its sources');
+}
+
+// The drawing, on a canvas that notes its lines and labels: a 100 × 80 plot, 1 V a 10 px, 10 s across.
+{
+  const m = measureWithMarks({ ch: 0, seq: 1, xinc: 0.1, xorig: 0, volts: Float32Array.from({ length: 100 }, (_, i) => (i >= 40 && i < 60 ? 1 : 0)) });
+  const drawn = (key: MeasKey, at: number, span = 10, Y = (v: number) => 40 - 10 * v) => {
+    const xs: number[] = [], labels: string[] = [];
+    const g = { beginPath() {}, stroke() {}, setLineDash() {}, moveTo: (x: number) => { xs.push(x); }, lineTo() {}, measureText: () => ({ width: 0 }), fillText: (s: string) => { labels.push(s); } };
+    drawMeasMarks(g as unknown as CanvasRenderingContext2D, 100, 80, Y, '#000000', { key, ...m }, { at, span }, 1);
+    return { xs: xs.filter((x) => x !== 0).map((x) => +x.toFixed(3)), labels };
+  };
+  assert.deepEqual(drawn('pwid', 0), { xs: [39.5, 59.5], labels: ['50 %'] }, '+Width: its two crossings');
+  assert.deepEqual([drawn('pwid', 7).labels, drawn('pwid', -20).labels, drawn('pwid', 5).labels], [['← 50 %'], ['→ 50 %'], ['50 %']], 'off the plot on a side: the label points there; half on it: none');
+  assert.deepEqual(drawn('vpp', 7), { xs: [], labels: ['Max', 'Min'] }, 'a level has no place in time');
+  assert.deepEqual(drawn('max', 0, 10, (v) => 40 - 100 * v).labels, ['↑ Max'], 'above the plot');
+  assert.deepEqual(drawn('freq', 0), { xs: [], labels: [] }, 'frequency: nothing');
 }
 
 // --- scopeMark: the focused readout is dropped when its readout or its trace goes, and stays dropped -------

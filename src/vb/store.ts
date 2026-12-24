@@ -7,6 +7,7 @@ import type { FftSpan, FftWindow } from '../fft';
 import type { Persist } from '../device';
 import { CH_MATH_OFF, type ChMath, type Interp } from '../frame';
 import type { CursorMode, FftScale, SaveState, XyStyle } from '../store';
+import { dropMark } from '../scopeAnalysis';
 import { BUS_SLOTS, type VbBus, type VbBuses } from './bus';
 import type { DevWindow } from './devFft';
 import { DIG_LINES, PATTERN_ANY, PS_LIMITS, type VbCmp, type VbDmmFunc, type VbPolarity, type VbVia, type VbModel, type VbShape, type VbSweep, type VbTrigSlope, type VbTrigType, type VbView } from './model';
@@ -81,6 +82,7 @@ export type VbState = {
   // The readouts under the scope (`${source}:${readout}`: source 0–3 a channel, 4 MATH; meas.ts MEAS_KEYS), in the
   // picker's order, at most VB_MEAS_MAX; measPicking: the picker is open.
   measPicks: string[]; measPicking: boolean;
+  measMark: string | null; // the pick whose markers the trace shows (scopeAnalysis.ts)
   interp: Interp; // how traces are drawn between samples wider apart than a pixel column (view-only)
   persist: Persist; // persistence in ms, 0 Off, the ZOYI's settings (view-only: io/scope.ts persistRecord)
   refSeq: number; // bumped as io/scope.ts changes a reference waveform (scopeData.refs)
@@ -125,6 +127,7 @@ export const VB_INITIAL = {
   deepOk: false,
   measPicks: ['0:freq', '0:vpp', '0:mean', '0:rms', '1:freq', '1:vpp', '2:freq', '2:vpp', '3:freq', '3:vpp', '4:vpp', '4:mean'],
   measPicking: false,
+  measMark: null,
   interp: 'sinc',
   persist: 0,
   refSeq: 0,
@@ -151,6 +154,7 @@ export const useVb = create<VbState>((set) => ({
   set: (p) => set(p),
 }));
 
+useVb.subscribe(dropMark);
 useVb.subscribe((s) => { if (s.dbRef !== null && s.dmm.func !== 'ACV') s.set({ dbRef: null }); });
 
 export const patchVbChannel = (i: number, p: Partial<VbChannel>) => {

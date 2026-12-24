@@ -38,7 +38,7 @@ export function StateBadge({ state }: { state: RunState }) {
 export function useRunKeys(runStop: () => void, single: () => void, other?: (e: KeyboardEvent) => void) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (typingIn(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.defaultPrevented || typingIn(e) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === ' ') { e.preventDefault(); runStop(); } else if (e.key === 's' || e.key === 'S') single();
       else other?.(e);
     };

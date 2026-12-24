@@ -8,14 +8,15 @@ import { MATH_KEY, type AnalysisState } from '../scopeAnalysis';
 import { mathUnit, type Frame } from '../frame';
 import { MATH_COLOR } from './ScopeMath';
 
-// Four channels and MATH, 18 readouts each: more than fit, so as many as the VirtualBench's.
+// More than the ZOYI's 8: four channels and MATH, 18 readouts each (a source that is off keeps its picks, which count).
 const MAX_PICKS = 24;
 // Phase and delay are CH2–CH4 against CH1: none for CH1 or MATH.
 const has = (src: MeasSrc, k: MeasKey) => (k !== 'phase' && k !== 'delay') || (src.id > 0 && src.id < MATH_KEY);
 
-type State = AnalysisState & {
+type View = Pick<AnalysisState, 'measPicks' | 'measPicking' | 'measMark' | 'math' | 'mathSeq'>;
+type State = View & {
   scope: { ch: { on: boolean }[] }; info: { channels: number } | null; frameSeq: number;
-  set: (p: Partial<AnalysisState>) => void;
+  set: (p: Partial<View>) => void;
 };
 type Data = { math: Frame | null; meas: Map<number, Meas>; stats: Map<string, MeasStat> };
 
@@ -31,8 +32,8 @@ export function channelReadouts<S extends State>(usePanel: <T>(select: (s: S) =>
   }
 
   function Rows() {
-    const srcs = useSources(), picks = usePanel((s) => s.measPicks);
-    return <PickedRows srcs={srcs} meas={scopeData.meas} picks={picks} stats={scopeData.stats} />;
+    const srcs = useSources(), picks = usePanel((s) => s.measPicks), mark = usePanel((s) => s.measMark);
+    return <PickedRows srcs={srcs} meas={scopeData.meas} picks={picks} stats={scopeData.stats} focus={{ id: mark, set: (measMark) => get().set({ measMark }) }} />;
   }
 
   const Button = () => <MeasureButton onClick={() => get().set({ measPicking: true })} />;

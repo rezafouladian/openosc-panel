@@ -9,9 +9,9 @@ import { PERSIST_INFINITE } from '../../device';
 import { channelRefs } from '../../lanes';
 import { clamp } from '../../format';
 import type { Frame } from '../../frame';
-import { mathStale, updateMath } from '../../scopeAnalysis';
+import { analyze, mathStale, updateMath } from '../../scopeAnalysis';
 import { addTraces, clearPersistence, newPersistence } from '../../persist';
-import { addMeas, measure, phaseDelay, type Meas, type MeasStat } from '../../meas';
+import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { BW_LIMIT, CHANNEL_NAMES, DIVS_X, MIN_PRETRIGGER, deepRescale, deepWindow, nextTdiv, nextVbZoom, pickRate, PROBES, rangeFor, readLogic, readTraces, scopeCsv, screenWindow, TARGET_POINTS, TDIVS, VDIVS, type ScopeRead, type VbLogic, type VbRefs, type VbTrace, type VbZoomAct } from '../model';
 import { withParallel, type VbDecoded } from '../bus';
 import { deepRate, mainRead, readThumb, THUMB_POINTS, zoomScopeArgs, type VbThumb } from '../deep';
@@ -36,7 +36,7 @@ const READ_MS = 30_000; // a slow timebase's record over USB takes seconds
 // persist: the persistence image's hit grids (persist.ts), one a channel, fed by record.
 export const scopeData = {
   captures: 0, // captures recorded (not a stopped one shown again): the status bar's frames/s
-  traces: [] as VbTrace[], math: null as Frame | null, meas: new Map<number, Meas>(), stats: new Map<string, MeasStat>(), logic: null as VbLogic | null,
+  traces: [] as VbTrace[], math: null as Frame | null, meas: new Map<number, Meas>(), marks: new Map<number, Marks>(), stats: new Map<string, MeasStat>(), logic: null as VbLogic | null,
   buses: null as VbDecoded[] | null, thumb: null as VbThumb | null, // thumb: deep memory's whole record (the overview bar)
   refs: [null, null, null, null] as VbRefs, persist: newPersistence(4), history: [] as Capture[],
 };
@@ -385,11 +385,7 @@ function show(c: Capture) {
   scopeData.logic = c.logic;
   scopeData.buses = c.buses;
   scopeData.thumb = c.thumb;
-  const ch1 = c.traces.find((t) => t.ch === 0)?.frame;
-  scopeData.meas = new Map(c.traces.map((t) => [t.ch, {
-    ...measure(t.frame), clipped: !!t.frame.clipped, ...(ch1 && t.ch > 0 ? phaseDelay(ch1, t.frame) : { phase: NaN, delay: NaN }),
-  }]));
-  remath();
+  analyze(scopeData, get(), viewOf(get()));
 }
 
 // ---- Frame history, as the ZOYI's: the last captures (each as read: Read decodes into new arrays), newest last (the

@@ -5,13 +5,13 @@ import { ListChecks, RotateCcw } from 'lucide-react';
 import { MEAS_KEYS, type Meas, type MeasKey, type MeasStat } from '../meas';
 import { t } from '../i18n';
 import { Btn } from '../ui';
-import { coarseWidth, MeasPickDialog, MeasRows, type MeasRow, type MeasSrc } from './ScopeMeas';
+import { coarseWidth, MeasPickDialog, MeasRows, type MarkFocus, type MeasRow, type MeasSrc } from './ScopeMeas';
 
 type Readouts = { srcs: MeasSrc[]; meas: Map<number, Meas>; picks: string[] };
 const pickOf = (src: MeasSrc, k: MeasKey) => `${src.id}:${k}`;
 const valueOf = (meas: Map<number, Meas>) => (src: MeasSrc, k: MeasKey) => meas.get(src.id)?.[k] ?? NaN;
 
-export function PickedRows({ srcs, meas, picks, stats }: Readouts & { stats: Map<string, MeasStat> }) {
+export function PickedRows({ srcs, meas, picks, stats, focus }: Readouts & { stats: Map<string, MeasStat>; focus: MarkFocus }) {
   const value = valueOf(meas);
   const rows = picks.flatMap((p): MeasRow[] => {
     const [id, k] = p.split(':') as [string, MeasKey], src = srcs.find((x) => x.id === +id);
@@ -20,7 +20,7 @@ export function PickedRows({ srcs, meas, picks, stats }: Readouts & { stats: Map
     return [{ src, k, v, st: stats.get(p), approx: coarse !== null, ...(coarse ? { hint: coarse } : {}) }];
   });
   if (!rows.length) return <p className="text-xs text-muted">{srcs.some((x) => x.on) ? t('No readout chosen for a channel that is on: pick some with Measure.') : t('No channel on screen.')}</p>;
-  return <div className="overflow-x-auto"><MeasRows rows={rows} /></div>;
+  return <div className="overflow-x-auto"><MeasRows rows={rows} focus={focus} /></div>;
 }
 
 export function MeasureButton({ onClick }: { onClick: () => void }) {

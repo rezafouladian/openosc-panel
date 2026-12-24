@@ -2,7 +2,7 @@
 // commands (diffed, as the VirtualBench side does) and writes the scope's answers back. Separate from the other
 // panels' stores: only one runs at a time.
 import { create } from 'zustand';
-import { analysisDefaults, type AnalysisState } from '../scopeAnalysis';
+import { analysisDefaults, dropMark, type AnalysisState } from '../scopeAnalysis';
 import { DIG_LINES, type TekAfg, type TekChannel, type TekDig, type TekDvm, type TekDvmReading, type TekScope, type TekVia } from './model';
 
 type TekLink = 'disconnected' | 'connecting' | 'connected';
@@ -64,6 +64,7 @@ export const useTek = create<TekState>((set) => ({
   set: (p) => set(p),
 }));
 
+useTek.subscribe(dropMark);
 useTek.subscribe((s) => { if (s.dbRef !== null && s.dvm.mode !== 'ACRMS') s.set({ dbRef: null }); });
 
 export const patchTekChannel = (i: number, p: Partial<TekChannel>) => {

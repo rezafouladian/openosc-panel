@@ -9,7 +9,7 @@ import { PERSIST_INFINITE } from '../../device';
 import { addTraces, clearPersistence, newPersistence } from '../../persist';
 import { channelRefs, lanesCsv } from '../../lanes';
 import { sleep } from '../../link';
-import { addMeas, type Meas, type MeasStat } from '../../meas';
+import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { analyze, mathStale, updateMath } from '../../scopeAnalysis';
 import { blockOf, CLIP_CODE, codeOf, DIVS_X, settingCommands, sdsCut, STATUS_QUERY, statusOf, textOf, timeOf, viewWindow, voltOf, type SdsScope } from '../model';
 import { SDS_INITIAL, useSds, type SdsInfo, type SdsState } from '../store';
@@ -21,7 +21,7 @@ type Trace = { ch: number; frame: Frame };
 export const sdsData = {
   refs: [null, null, null, null] as readonly (Frame | null)[], persist: newPersistence(4), history: [] as Trace[][],
   traces: [] as Trace[], math: null as Frame | null,
-  meas: new Map<number, Meas>(), stats: new Map<string, MeasStat>(),
+  meas: new Map<number, Meas>(), marks: new Map<number, Marks>(), stats: new Map<string, MeasStat>(),
 };
 
 let conn: ScpiConn | null = null;

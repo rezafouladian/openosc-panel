@@ -181,6 +181,10 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   near(Math.min(...tr.volts), 0, 1e-6, 'the square wave\'s low level');
   near(Math.max(...tr.volts), 3, 0.1, 'its high level');
   near(sdsData.meas.get(0)!.vpp, 3, 0.2, 'the panel\'s own peak-to-peak');
+  const wide = sdsData.marks.get(0)!.pwid!;
+  near(wide.t1 - wide.t0, sdsData.meas.get(0)!.pwid, 2 * tr.xinc, 'the +Width markers span a pulse');
+  s().set({ measMark: '0:vpp' });
+  assert.equal(s().measMark, '0:vpp', 'a tapped readout stays');
 
   // A level on CH1's ×10 probe: written at the input, read back at the tip (a drag snapped back to the top before).
   patchSdsTrig({ level: 2 });
@@ -277,6 +281,7 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   s().patch({ ch: s().scope.ch.map((c) => ({ ...c, on: false })) });
   await until(() => !sdsData.traces.length, 'last channel disabled clears plot');
   assert.equal(sdsData.meas.size, 0);
+  assert.equal(s().measMark, null, 'the marker dropped with its channel');
   assert.equal(csvParts(), null);
   // Put the scope back as it was.
   useSds.getState().set({ scope: snap });

@@ -464,6 +464,9 @@ globalThis.WebSocket = class extends Plain {
   near(m2.vpp, 1, 0.03, 'CH2 peak to peak');
   assert.ok(Number.isNaN(m1.phase) && Number.isFinite(m2.phase), 'phase: CH2 against CH1');
   near(scopeData.stats.get('0:vpp')!.run.mean, 2.5, 0.05, 'CH1 Vpp statistics');
+  const w = scopeData.marks.get(0)!.pwid!;
+  near(w.t1 - w.t0, 5e-4, 2e-6, 'CH1 +Width: the markers span a high pulse of the square');
+  tek().set({ measPicks: [...tek().measPicks, '1:pwid'], measMark: '1:pwid' });
 
   // MATH, the panel's own: CH1 + CH2 (the square and the sine), then CH1 − CH2; a readout source of its own, its
   // marker a handle; a change of it starts the statistics over and shows at once.
@@ -491,6 +494,7 @@ globalThis.WebSocket = class extends Plain {
   assert.ok(shown[0] < 0 && shown.at(-1)! > 0, 'so it runs from below 0 to above');
   patchTekChannel(1, { on: false });
   await until(() => scopeData.traces.length === 1, 'CH2 off');
+  assert.equal(tek().measMark, null, 'CH2\'s marker dropped with it');
   assert.ok(scopeData.math, 'CH1\'s integral needs CH1 alone');
   tek().set({ math: { ...math, op: 'SUB' } });
   await until(() => scopeData.math === null && !scopeData.meas.has(MATH_KEY), 'MATH needs both sources');

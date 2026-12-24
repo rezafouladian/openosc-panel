@@ -2,7 +2,7 @@
 // (diffed, as the other panels do) and writes the scope's answers back. Separate from the other panels' stores:
 // only one runs at a time.
 import { create } from 'zustand';
-import { analysisDefaults, type AnalysisState } from '../scopeAnalysis';
+import { analysisDefaults, dropMark, type AnalysisState } from '../scopeAnalysis';
 import type { Persist } from '../device';
 import type { Interp } from '../frame';
 import type { SdsScope } from './model';
@@ -56,6 +56,8 @@ export const useSds = create<SdsState>((set) => ({
   patch: (p) => set((s) => ({ scope: { ...s.scope, ...p } })),
   set: (p) => set(p),
 }));
+
+useSds.subscribe(dropMark);
 
 export const patchSdsChannel = (k: number, p: Partial<SdsScope['ch'][number]>) => {
   const s = useSds.getState();

@@ -158,11 +158,19 @@ function topBase(v: Float32Array, mn: number, mx: number, yinc: number) {
   return { top: near(peak(half, nb)), base: near(peak(0, half)) };
 }
 
+// A rise found among the samples kept (their indices in the frame), in the frame's samples; null across left-out ones.
+function inFrame([a, b]: [number, number], kept: number[] | null): [number, number] | null {
+  if (!kept) return [a, b];
+  const i = Math.floor(a), j = Math.ceil(b), by = kept[i] - i;
+  return kept[j] - j === by ? [a + by, b + by] : null;
+}
+
 export const measure = (f: Frame): Meas => measureWithMarks(f).meas;
 
 // The readouts and where the browser measured them (Marks), from one pass over the frame.
 export function measureWithMarks(f: Frame): { meas: Meas; marks: Marks } {
-  const v = f.off ? f.volts.filter((_, i) => !f.off![i]) : f.volts, n = v.length; // an off-scale ratio: the rest
+  const kept = f.off ? [...f.volts.keys()].filter((i) => !f.off![i]) : null; // an off-scale ratio: the rest
+  const v = kept ? Float32Array.from(kept, (i) => f.volts[i]) : f.volts, n = v.length;
   const { mn, mx } = extent(v), span = mx - mn, mid = (mn + mx) / 2;
   let s = 0, s2 = 0;
   for (let i = 0; i < n; i++) { const x = v[i]; s += x; s2 += x * x; }
@@ -189,7 +197,7 @@ export function measureWithMarks(f: Frame): { meas: Meas; marks: Marks } {
       acRms: Math.sqrt(Math.max(0, rms * rms - mean * mean)), duty, edges: rises.length, rise,
       pwid: widths.pos * f.xinc, nwid: widths.neg * f.xinc, pt: f.xinc, clipped: false, src: 'HOST', phase: NaN, delay: NaN,
     },
-    marks: { rise: spanOf(r, v10, v90), pwid: spanOf(widths.first[1], widths.mid, widths.mid), nwid: spanOf(widths.first[0], widths.mid, widths.mid) },
+    marks: { rise: spanOf(r && inFrame(r, kept), v10, v90), pwid: spanOf(widths.first[1], widths.mid, widths.mid), nwid: spanOf(widths.first[0], widths.mid, widths.mid) },
   };
 }
 

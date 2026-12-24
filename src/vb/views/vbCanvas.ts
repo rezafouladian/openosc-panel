@@ -6,6 +6,8 @@ import { colors } from '../../theme';
 import { fitCanvas } from '../../ui';
 import { channelMarks, clampY, drawCursors, drawGrid, drawPersistence, drawTrace, marker, waiting } from '../../views/scopeCanvas';
 import type { Persistence } from '../../persist';
+import type { MeasMark } from '../../scopeAnalysis';
+import { drawChanMark } from '../../views/channelCanvas';
 import { plotXy, type XyPointer } from '../../views/ScopeXy';
 import { DIVS_Y, MATH_KEY, screenWindow, type VbRefs, type VbTrace, type VbView } from '../model';
 import type { VbChannel, VbScope, VbState } from '../store';
@@ -21,8 +23,8 @@ export const trigX = ({ t0, span }: VbView, W: number) => (-t0 / span) * W;
 // view: the A/B cursors' mode and places (drawn when not off), the zoom, the interpolation, and MATH (its trace:
 // `math`, null when off).
 // refs: R1–R4, under the traces, each on its channel's scale and position (on or off). persist: the persistence image
-// under them both, null when off (or zoomed: it is of the whole screen).
-export function drawVb(c: HTMLCanvasElement, s: VbScope, traces: VbTrace[], math: Frame | null, refs: VbRefs, persist: Persistence | null, view: Pick<VbState, 'cursors' | 'cur' | 'zoom' | 'math' | 'interp'>) {
+// under them both, null when off (or zoomed: it is of the whole screen). mark: the tapped readout's.
+export function drawVb(c: HTMLCanvasElement, s: VbScope, traces: VbTrace[], math: Frame | null, refs: VbRefs, persist: Persistence | null, view: Pick<VbState, 'cursors' | 'cur' | 'zoom' | 'math' | 'interp'>, mark: MeasMark | null) {
   const { g, W, H, dpr } = fitCanvas(c);
   drawGrid(g, W, H, dpr);
   if (persist && !view.zoom) drawPersistence(g, W, H, s.ch.map((ch) => ch.on), persist);
@@ -35,6 +37,7 @@ export function drawVb(c: HTMLCanvasElement, s: VbScope, traces: VbTrace[], math
   const mY = yOf(H, { vdiv: view.math.scale, offsetDiv: view.math.offsetDiv });
   if (math) trace(g, W, H, math, mY, colors().math, win, dpr);
   markers(g, W, H, s, trigX(win, W), dpr);
+  if (mark) drawChanMark(g, W, H, mark, mark.src === MATH_KEY ? mY : yOf(H, s.ch[mark.src]), win, dpr);
   if (math) marker(g, 0, clampY(mY(0), H), colors().math, 'M', 'right', dpr);
   const analog = s.ch.some((c) => c.on);
   if (!analog && !s.dig.on.some(Boolean)) waiting(g, W, H, dpr, t('No channel on: tick CH1–CH4 or a digital line on the right to acquire'));
