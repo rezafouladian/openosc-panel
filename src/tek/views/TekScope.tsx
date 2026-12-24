@@ -18,6 +18,7 @@ import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, StateBad
 import { Fold } from '../../views/ScopeCapture';
 import { autoset, exportCsv, exportDecoded, force, resetStats, scopeData, setRun } from '../io';
 import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
+import { TekLineRows } from './TekLines';
 import { TekMeasPicker, TekMeasRows, TekMeasureButton } from './TekMeas';
 import { tekFft } from './TekFft';
 import { otherKey, TekHistoryMenu, TekHistorySteps, TekViewLabels } from './TekHistory';
@@ -25,7 +26,7 @@ import { saveTekPng } from './tekPng';
 import { TekMathFold, tekMathLabel, tekMathMissing, TekMathPick } from './TekMath';
 import { MATH_COLOR } from '../../views/ScopeMath';
 import { offsetDrag } from '../../views/grab';
-import { asLabel, asSeen, bandwidths, DESKEW_MAX, digLabel, DIVS_Y, interpFor, LABEL_MAX, RECORD_LENGTHS, recordWindow, seenLevel, TDIVS, THRESHOLD, vdivs, viewWindow, zoomScales, type TekChannel, type TekCoupling, type TekScope } from '../model';
+import { asLabel, asSeen, bandwidths, DESKEW_MAX, digLabel, DIVS_Y, interpFor, LABEL_MAX, lineName, RECORD_LENGTHS, recordWindow, seenLevel, TDIVS, THRESHOLD, vdivs, viewWindow, zoomScales, type TekChannel, type TekCoupling, type TekScope } from '../model';
 import { patchTekChannel, patchTekDig, patchTekTrig, useTek, type TekState } from '../store';
 import { drawTekLogic } from './tekLogic';
 import { DecodedMessages, DecodeFold, TekBusLanes } from './TekDecode';
@@ -263,6 +264,7 @@ function Measurements() {
       {clipped.map((name) => <ClipNote key={name} name={name} />)}
       {back > 0 && <p className="mb-1.5 text-xs text-accent">{t('History −{back}: the values of that capture; the statistics stay those of every capture', { back })}</p>}
       <TekMeasRows />
+      <TekLineRows />
       {cursors !== 'OFF' && (
         <Columns className="mt-2 border-t border-border pt-1.5 font-mono text-xs text-accent" head={<span className="font-bold" title={t('drag the lines on the plot')}>{t('CUR')}</span>}>
           {cursorCells(cursors, cur, scope, viewOf(scope)).map((c) => <M key={c.l} {...c} />)}
@@ -311,7 +313,7 @@ function ChannelFold({ i, open, onToggle }: { i: number } & FoldProps) {
           <Select label={t('CH{n} bandwidth', { n: i + 1 })} value={bws.find((b) => b >= c.bw * 0.999) ?? full} options={bws.map((b) => ({ id: b, label: b === full ? t('Full') : `${b / 1e6} MHz` }))} onChange={(bw) => patchTekChannel(i, { bw })} />
         </Row>
         <Row label={t('Probe')}><span className="font-mono text-xs" title={t('Read from the probe on the scope')}>×{probe}</span></Row>
-        <Row label={t('Label')}><LabelField i={i} label={c.label} /></Row>
+        <Row label={t('Label')}><LabelField name={t('CH{n} label', { n: i + 1 })} label={c.label} onCommit={(label) => patchTekChannel(i, { label })} /></Row>
         <Row label={t('Deskew')}>
           <SiField className={FIELD} label={t('CH{n} deskew', { n: i + 1 })} value={c.deskew} fmt={fmtTime} onCommit={typed('s', (v) => patchTekChannel(i, { deskew: clamp(v, -DESKEW_MAX, DESKEW_MAX) }))} />
         </Row>
@@ -322,14 +324,14 @@ function ChannelFold({ i, open, onToggle }: { i: number } & FoldProps) {
   );
 }
 
-// The channel's name, kept on the scope: committed on Enter or on leaving the field, Escape puts it back.
-function LabelField({ i, label }: { i: number; label: string }) {
+// A channel's or line's name, kept on the scope: committed on Enter or on leaving the field, Escape puts it back.
+function LabelField({ name, label, onCommit }: { name: string; label: string; onCommit: (label: string) => void }) {
   const commit = (el: HTMLInputElement) => {
     el.value = asLabel(el.value);
-    if (el.value !== label) patchTekChannel(i, { label: el.value });
+    if (el.value !== label) onCommit(el.value);
   };
   return (
-    <input key={label} defaultValue={label} maxLength={LABEL_MAX} aria-label={t('CH{n} label', { n: i + 1 })} placeholder={t('none')} className={FIELD}
+    <input key={label} defaultValue={label} maxLength={LABEL_MAX} aria-label={name} placeholder={t('none')} className={FIELD}
       onBlur={(e) => commit(e.currentTarget)}
       onKeyDown={(e) => {
         if (e.key === 'Escape') e.currentTarget.value = label;
@@ -344,13 +346,19 @@ function DigitalFold({ open, onToggle }: FoldProps) {
   const dig = useTek((s) => s.scope.dig), n = dig.on.filter(Boolean).length;
   const setLines = (ks: number[], v: boolean) => patchTekDig({ on: useTek.getState().scope.dig.on.map((x, k) => (ks.includes(k) ? v : x)) });
   const setThr = (i: number, v: number) => patchTekDig({ thr: useTek.getState().scope.dig.thr.map((x, j) => (j === i ? v : x)) as [number, number] });
+  const setLabel = (line: number, v: string) => patchTekDig({ labels: useTek.getState().scope.dig.labels.map((x, k) => (k === line ? v : x)) });
   const thr = dig.thr[0] === dig.thr[1] ? fmtVolt(dig.thr[0]) : `${fmtVolt(dig.thr[0])} / ${fmtVolt(dig.thr[1])}`;
   return (
     <Fold title={t('Digital')} color={DIG_COLOR} summary={n ? t('{n} lines · {v}', { n, v: thr }) : t('off')} {...{ open, onToggle }}>
       <div className="space-y-4">
         {[0, 8].map((a, i) => (
           <div key={a} className="space-y-3">
-            <LineGroup name={`D${a}–${a + 7}`} a={a} b={a + 8} on={dig.on} label={digLabel} short={String} onSet={setLines} />
+            <LineGroup name={`D${a}–${a + 7}`} a={a} b={a + 8} on={dig.on} label={(k) => lineName(dig, k)} short={String} onSet={setLines} />
+            {dig.on.slice(a, a + 8).map((on, j) => on && (
+              <Row key={j} label={t('{line} label', { line: digLabel(a + j) })}>
+                <LabelField name={t('{line} label', { line: digLabel(a + j) })} label={dig.labels[a + j]} onCommit={(v) => setLabel(a + j, v)} />
+              </Row>
+            ))}
             <ThresholdControls label={t('Threshold D{a}–D{b}', { a, b: a + 7 })} value={dig.thr[i]} min={THRESHOLD.min} max={THRESHOLD.max} onChange={(v) => setThr(i, v)} />
           </div>
         ))}

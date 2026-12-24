@@ -10,7 +10,8 @@ const num = (v: number, fmt: (v: number) => string) => (Number.isFinite(v) ? fmt
 // A short pulse in a long period keeps its digits: 0.00054 %, 99.998 %.
 const percent = (v: number) => `${v < 1 ? +v.toPrecision(2) : v > 99 ? +v.toFixed(3) : v.toFixed(1)} %`;
 
-export function LineTable({ rows, label }: { rows: LineMeas[]; label: (line: number) => string }) {
+// hint: what gives the lines more samples on this scope.
+export function LineTable({ rows, label, hint }: { rows: LineMeas[]; label: (line: number) => string; hint: string }) {
   if (!rows.length) return null;
   const heads = [t('Line'), t('Frequency'), t('Duty'), t('Mean high'), t('Mean low'), t('Edges')];
   return (
@@ -21,7 +22,7 @@ export function LineTable({ rows, label }: { rows: LineMeas[]; label: (line: num
         </thead>
         <tbody>{rows.map((m) => <LineRow key={m.line} m={m} name={label(m.line)} />)}</tbody>
       </table>
-      {rows.some((m) => m.coarse) && <p className="mt-1.5 text-xs text-muted">{t('≈ Pulses only a sample or two long: the values are rough and shorter pulses are missed. A faster logic sample rate or a shorter time/div helps.')}</p>}
+      {rows.some((m) => m.coarse) && <p className="mt-1.5 text-xs text-muted">{t('≈ Pulses only a sample or two long: the values are rough and shorter pulses are missed.')} {hint}</p>}
     </div>
   );
 }

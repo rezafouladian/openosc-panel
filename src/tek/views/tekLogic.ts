@@ -9,15 +9,19 @@ import { drawLines, laneGrid, trigLine } from '../../views/logicLanes';
 import { BUS_LANE, drawBusLanes } from '../../views/busLanes';
 import { drawCursors } from '../../views/scopeCanvas';
 import { busTag, type BusDecode, type TekBuses } from '../bus';
-import { digLabel, DIVS_X, type TekScope } from '../model';
+import { DIVS_X, lineName, type TekScope } from '../model';
 import type { TekState } from '../store';
 
 type View = { cursors: CursorMode; cur: TekState['cur'] };
 
+// A long label would hide the trace.
+const NAME_MAX = 16;
+const cut = (s: string) => (s.length > NAME_MAX ? `${s.slice(0, NAME_MAX - 1).trimEnd()}…` : s);
+
 // win: the time the plot shows (viewWindow).
 export function drawTekLogic(c: HTMLCanvasElement, s: TekScope, lg: Logic | null, win: { t0: number; span: number }, view: View) {
   const lines = s.dig.on.flatMap((on, k) => (on ? [k] : []));
-  drawLanes(c, lines.length, win, view, (g, W, lane, X, dpr) => drawLines(g, W, lines, lane, lg, X, digLabel, dpr));
+  drawLanes(c, lines.length, win, view, (g, W, lane, X, dpr) => drawLines(g, W, lines, lane, lg, X, (k) => cut(lineName(s.dig, k)), dpr));
 }
 
 export function drawTekBuses(c: HTMLCanvasElement, buses: TekBuses, dec: BusDecode[], win: { t0: number; span: number }, view: View) {

@@ -3,7 +3,7 @@
 // Programmer manual: "MDO4000/B, MSO/DPO4000B and MDO3000 Series Oscilloscopes Programmer Manual" (Rev A).
 import { bodeSettle } from '../bodeSweep';
 import type { Frame, Interp } from '../frame';
-import { logicRuns, type Logic } from '../lanes';
+import { logicRuns, quoted, type Logic } from '../lanes';
 import { N_ } from '../i18n';
 import { changed, onOff, type Field } from './commands';
 import { busTrigCommands, type TekBusTrig } from './busTrig';
@@ -107,13 +107,18 @@ export function curveFrame(data: Uint8Array, p: Preamble, seq: number): Frame {
 // 2.000ms/div, 100000 points, Digital mode"). The MDO3000 has two thresholds, D0–D7's and D8–D15's, −15 to 25 V; a
 // line's edge trigger level is its group's threshold (live: TRIGger:A:LEVel:D2 1.2 moved D0:THReshold to 1.2).
 export const THRESHOLD = { min: -15, max: 25 } as const;
-export type TekDig = { on: boolean[]; thr: [number, number] }; // thr: D0–D7's, D8–D15's
+// thr: D0–D7's, D8–D15's; labels: the lines' names, kept on the scope as the channels' (live, 2026-12-24: 32 characters, ASCII, quotes doubled).
+export type TekDig = { on: boolean[]; thr: [number, number]; labels: string[] };
 export const thrGroup = (k: number) => (k < 8 ? 0 : 1);
 export const digLabel = (k: number) => `D${k}`;
-export const DIG_QUERY = [...Array.from({ length: DIG_LINES }, (_, k) => `SELect:D${k}?`), 'D0:THReshold?', 'D8:THReshold?'].join(';:');
+export const lineName = (dig: Pick<TekDig, 'labels'>, k: number) => (dig.labels[k] ? `${digLabel(k)} ${dig.labels[k]}` : digLabel(k));
+export const DIG_QUERY = [...Array.from({ length: DIG_LINES }, (_, k) => `SELect:D${k}?`), 'D0:THReshold?', 'D8:THReshold?',
+  ...Array.from({ length: DIG_LINES }, (_, k) => `D${k}:LABel?`)].join(';:');
+export const DIG_ANSWERS = 2 * DIG_LINES + 2;
 export function digOf(u: readonly (string | Uint8Array)[]): TekDig {
   const s = (k: number) => String(u[k] ?? '');
-  return { on: Array.from({ length: DIG_LINES }, (_, k) => s(k) === '1'), thr: [+s(DIG_LINES), +s(DIG_LINES + 1)] };
+  return { on: Array.from({ length: DIG_LINES }, (_, k) => s(k) === '1'), thr: [+s(DIG_LINES), +s(DIG_LINES + 1)],
+    labels: Array.from({ length: DIG_LINES }, (_, k) => unquoted(s(DIG_LINES + 2 + k))) };
 }
 
 // Whether the collection's preamble is of a capture at these settings: its s/div and the record's start (the lines'
@@ -164,7 +169,7 @@ export const turned = (p: Preamble, taken: boolean, inv: boolean): Preamble =>
 // manual) of plain ASCII (live: "µs Ω" came back "B5s N)").
 export const DESKEW_MAX = 125e-9, LABEL_MAX = 32;
 export const asLabel = (text: string) => text.replace(/[µμ]/g, 'u').replace(/Ω/g, 'Ohm').replace(/[^\x20-\x7e]/g, '').trim().slice(0, LABEL_MAX);
-const quoted = (text: string) => `"${text.replaceAll('"', '""')}"`, unquoted = (a: string) => a.replace(/^"|"$/g, '').replaceAll('""', '"');
+const unquoted = (a: string) => a.replace(/^"|"$/g, '').replaceAll('""', '"');
 // Where a channel's 0 V sits, divisions above the centre: its position, less its offset.
 export const offsetDivOf = (c: Pick<TekChannel, 'scale' | 'pos' | 'offset'>) => c.pos - c.offset / c.scale;
 export const ACQ_MODES = ['SAM', 'PEAK', 'HIR', 'AVE', 'ENV'] as const;
@@ -258,10 +263,11 @@ function zoomCommands(u: TekZoom, z: TekZoom) {
   return z.on ? ['ZOOm:MODe ON', ...out] : [...out, 'ZOOm:MODe OFF', 'ZOOm:ZOOM1:STATE OFF'];
 }
 
-// The lines on or off, and each group's threshold (sent to its first line: the group follows).
+// The lines on or off, each group's threshold (sent to its first line: the group follows), and the labels.
 function digCommands(a: TekDig, b: TekDig) {
   const out = b.on.flatMap((v, k) => (v !== a.on[k] ? [`SELect:D${k} ${onOff(v)}`] : []));
   b.thr.forEach((v, i) => { if (v !== a.thr[i]) out.push(`D${8 * i}:THReshold ${v}`); });
+  b.labels.forEach((v, k) => { if (v !== a.labels[k]) out.push(`D${k}:LABel ${quoted(v)}`); });
   return out;
 }
 

@@ -14,7 +14,7 @@ import { NumField } from '../../views/NumField';
 import { BAUDS, BUS_DEFAULTS, BUS_KINDS, busSources, busTag, LIMITS, messages, type TekBus, type TekCan, type TekI2c, type TekLin, type TekSpi, type TekUart } from '../bus';
 import { scopeData } from '../io';
 import { setBus } from '../io/buses';
-import { viewWindow } from '../model';
+import { lineName, viewWindow } from '../model';
 import { useTek } from '../store';
 import { DIG_SRC, isDigSrc, srcName } from '../trig';
 import { busesHeight, drawTekBuses } from './tekLogic';
@@ -54,9 +54,10 @@ function BusControls({ b, slot }: { b: TekBus; slot: number }) {
 const useNote = (slot: number) => useTek((s) => (s.frameSeq + s.mathSeq >= -1 ? scopeData.decoded.find((d) => d.slot === slot)?.note : '')) ?? '';
 
 function SourcePick({ label, value, onChange }: { label: string; value: number; onChange: (k: number) => void }) {
-  const { channels, lines } = useTek(useShallow((s) => ({ channels: s.info?.channels ?? 4, lines: s.info?.lines ?? 0 })));
+  const { channels, lines } = useTek(useShallow((s) => ({ channels: s.info?.channels ?? 4, lines: s.info?.lines ?? 0 }))), dig = useTek((s) => s.scope.dig);
+  const name = (k: number) => (isDigSrc(k) ? lineName(dig, k - DIG_SRC) : srcName(k));
   const all = [...Array.from({ length: channels }, (_, k) => k), ...Array.from({ length: lines }, (_, k) => DIG_SRC + k)];
-  return <Row label={label}><Select label={label} value={value} onChange={onChange} options={all.map((id) => ({ id, label: srcName(id) }))} /></Row>;
+  return <Row label={label}><Select label={label} value={value} onChange={onChange} options={all.map((id) => ({ id, label: name(id) }))} /></Row>;
 }
 
 // The channels' threshold: halfway up the signal, or a level typed (a line's is in the Digital fold).

@@ -14,6 +14,7 @@
 // where it may: macOS lets a user bind a port below 1024 only on every interface, so there the socket server alone)
 import { createServer, type Socket } from 'node:net';
 import { pathToFileURL } from 'node:url';
+import { quoted } from '../src/lanes.ts';
 import { listening, localBridge, pageSocket } from './fake-net.mts';
 import { FakeUsbTmc } from './fake-usbtmc.mts';
 import { FakeBusTrig } from './tek-fake-bustrig.mts';
@@ -72,7 +73,7 @@ export class FakeTek {
   acq = { on: true, stopAfter: 'RUNSTOP', mode: 'SAMPLE', count: 0, navg: 16, nenv: 0, fast: false, left: 0 };
   data = { source: 'CH1', enc: 'RIBINARY', width: 1, start: 1, stop: 10_000 };
   // The digital lines: on, and the two thresholds (D0–D7's, D8–D15's; a line's trigger level is its group's).
-  dig = { on: Array<boolean>(16).fill(false), thr: [1.4, 1.4] };
+  dig = { on: Array<boolean>(16).fill(false), thr: [1.4, 1.4], labels: Array<string>(16).fill('') };
   digCurves = 0; // CURVe? of the digital collection answered
   // The zoom as the MDO3104's: MODe ON turns the window's STATE on too, OFF leaves it; the scale snaps down to the
   // 1-2-4 steps within its range (zoomRange); the position is the window's centre in % of the record.
@@ -389,7 +390,8 @@ export class FakeTek {
       // As measured (2026-12-23): the deskew ±125 ns in 40 ps steps, a label's first 32 characters, its quotes doubled.
       [/^CH([1-4]):INV(?:ERT)?$/, (m) => (c(m).inv ? '1' : '0'), (m, a) => { c(m).inv = onOff(a); }],
       [/^CH([1-4]):DESK(?:EW)?$/, (m) => f(c(m).deskew), (m, a) => { c(m).deskew = Math.round(Math.min(125e-9, Math.max(-125e-9, num(a))) / 40e-12) * 40e-12; }],
-      [/^CH([1-4]):LAB(?:EL)?$/, (m) => `"${c(m).label.replaceAll('"', '""')}"`, (m, a) => { c(m).label = a.replace(/^"|"$/g, '').replaceAll('""', '"').slice(0, 32); }],
+      [/^CH([1-4]):LAB(?:EL)?$/, (m) => quoted(c(m).label), (m, a) => { c(m).label = labelOf(a); }],
+      [/^D(\d+):LAB(?:EL)?$/, (m) => quoted(this.dig.labels[+m[1]]), (m, a) => { this.dig.labels[+m[1]] = labelOf(a); }],
       [header('HORizontal:SCAle'), () => f(this.horiz.scale), (_m, a) => { this.horiz.scale = TDIVS.find((x) => x >= num(a) * 0.999) ?? TDIVS[TDIVS.length - 1]; }],
       [header('HORizontal:DELay:MODe'), () => (this.horiz.delayOn ? '1' : '0'), (_m, a) => { this.horiz.delayOn = onOff(a); }],
       [header('HORizontal:DELay:TIMe'), () => f(this.horiz.delay), (_m, a) => { this.horiz.delay = num(a); }],
@@ -536,6 +538,9 @@ function eng(v: number) {
   const p = Math.min(1, Math.max(-4, e));
   return (v / 10 ** (3 * p)).toPrecision(4) + ['p', 'n', 'u', 'm', '', 'k'][p + 4];
 }
+
+// A channel's or line's label, as set: its first 32 characters.
+const labelOf = (a: string) => a.replace(/^"|"$/g, '').replaceAll('""', '"').slice(0, 32);
 
 // A block: '#' N, the length in N digits, the bytes.
 const block = (b: Uint8Array) => {

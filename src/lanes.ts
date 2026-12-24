@@ -45,10 +45,13 @@ export const THRESHOLD_PRESETS = [{ v: 0.9, label: '1.8 V' }, { v: 1.25, label: 
 // The last acquisition as CSV parts: time from the trigger, each channel's volts, each line's level (0 / 1). With a
 // channel on, a row per sample (the lines' levels at that time, empty outside their record); lines alone, a row per
 // change (all of it, and short). null: nothing acquired. `label`: a line's column name.
+// A CSV cell: a line's or bus's name may hold commas and quotes.
+export const quoted = (s: string) => `"${s.replaceAll('"', '""')}"`;
+export const cell = (s: string) => (/[",]/.test(s) ? quoted(s) : s);
 export function lanesCsv(tr: { ch: number; frame: Frame }[], lg: Logic | null, label: (k: number) => string): string[] | null {
   if (!tr.length && !lg) return null;
   const lines = lg?.lines ?? [];
-  const parts = [`${['time (s)', ...tr.map((x) => `CH${x.ch + 1} (V)`), ...lines.map(label)].join(',')}\n`];
+  const parts = [`${['time (s)', ...tr.map((x) => `CH${x.ch + 1} (V)`), ...lines.map((k) => cell(label(k)))].join(',')}\n`];
   const rows = tr.length ? analogRows(tr, lg) : logicRows(lg!);
   for (let i = 0; i < rows.length; i += 10_000) parts.push(rows.slice(i, i + 10_000).join(''));
   return parts;

@@ -7,8 +7,9 @@ import { FakeTek, FakeUsbTek, serveFakeTek } from './tek-fake.mts';
 import { fakeWebUsb, noWebUsb } from './fake-usbtmc.mts';
 import { localBridge } from './fake-net.mts';
 import { logicAt, logicBit } from '../src/lanes.ts';
+import { measureLines } from '../src/lineMeas.ts';
 import { BUS_TRIG_INITIAL } from '../src/tek/busTrig.ts';
-import { AFG_FUNCS, afgCommands, afgFn, afgOf, bandwidths, dvmCommands, dvmOf, dvmReadingOf, dvmReadQuery, isMeasEvent, digLogic, digOf, MATH_KEY, chOf, columns, curveFrame, preamble, preambleFits, recordWindow, scpiCut, screenWindow, settingCommands, stepIn, takenWith, TDIVS, units, vdivs, viewWindow, zoomOf, zoomRange, zoomScales, type TekAfg, type TekScope } from '../src/tek/model.ts';
+import { AFG_FUNCS, afgCommands, afgFn, afgOf, bandwidths, dvmCommands, dvmOf, dvmReadingOf, dvmReadQuery, isMeasEvent, lineName, digLogic, digOf, MATH_KEY, chOf, columns, curveFrame, preamble, preambleFits, recordWindow, scpiCut, screenWindow, settingCommands, stepIn, takenWith, TDIVS, units, vdivs, viewWindow, zoomOf, zoomRange, zoomScales, type TekAfg, type TekScope } from '../src/tek/model.ts';
 import { DIG_SRC, LINE_SRC, TRIG_INITIAL, trigAnswers, trigCommands, trigOf, trigQuery, trigSrcOf, type TekTrig } from '../src/tek/trig.ts';
 import { autoset, clearHistory, clearRef, connect, csvParts, disconnect, dvmCsv, dvmLog, dvmReset, dvmTrend, force, freezeRef, historyOn, loadRefCsv, pauseDvm, scopeData, setRun, showHistory } from '../src/tek/io/index.ts';
 import { patchTekChannel, patchTekDig, patchTekLevel, patchTekTrig, TEK_INITIAL, useTek } from '../src/tek/store.ts';
@@ -343,6 +344,10 @@ assert.deepEqual(bandwidths(250e6), [20e6, 250e6], 'a 250 MHz model: 250 is Full
   const d = digOf([...Array.from({ length: 16 }, (_, k) => (k % 5 ? '0' : '1')), '1.4000', '-1.3000']);
   assert.deepEqual(d.on.flatMap((x, k) => (x ? [k] : [])), [0, 5, 10, 15]);
   assert.deepEqual(d.thr, [1.4, -1.3]);
+  const named = digOf([...Array<string>(16).fill('0'), '1.4', '1.4', '""', '"SDA; ""x"", y"', ...Array<string>(14).fill('""')]);
+  assert.deepEqual([named.labels[1], lineName(named, 1), lineName(named, 0)], ['SDA; "x", y', 'D1 SDA; "x", y', 'D0']);
+  assert.deepEqual(settingCommands({ ...a, dig: { ...a.dig, labels: named.labels } }, { ...a, dig: { ...a.dig, labels: named.labels.map((x, k) => (k === 1 ? '' : k === 9 ? 'a "b"' : x)) } }),
+    ['D1:LABel ""', 'D9:LABel "a ""b"""']);
   // The collection: 4 bytes a sample, MSB first, bit k = Dk; bits 16–19 (the channels as logic, 0xE0000 live) left out.
   const words = [0xe0000, 0xe0001, 0xe0003, 0xe0003, 0xe0002], blk = new Uint8Array(4 * words.length);
   words.forEach((w, i) => new DataView(blk.buffer).setUint32(4 * i, w));
@@ -460,6 +465,24 @@ globalThis.WebSocket = class extends Plain {
   const csv = csvParts()!;
   assert.equal(csv[0], 'time (s),CH1 (V),CH2 (V),D0,D1,D2,D3\n');
   assert.match(csv[1].split('\n')[0], /^-2\.0+e-3,[-\d.e]+,[-\d.e]+,[01],[01],[01],[01]$/);
+  // The lines' readouts: Dk halves D(k−1)'s 50 kHz.
+  const rows = measureLines(lg);
+  assert.deepEqual(rows.map((m) => m.line), [0, 1, 2, 3]);
+  for (const m of rows) {
+    near(m.freq, 5e4 / 2 ** m.line, 50, `D${m.line}'s frequency`);
+    near(m.duty, 50, 1, `D${m.line}'s duty`);
+    near(m.high, 1e-5 * 2 ** m.line, 4e-7, `D${m.line}'s mean high`);
+    assert.equal(m.coarse, false);
+  }
+  // Their labels are the scope's: sent, read back from another program, and in the CSV's header (quoted when it must be).
+  patchTekDig({ labels: tek().scope.dig.labels.map((x, k) => (k === 1 ? 'Clock, "A"; 1' : x)) });
+  await until(() => fake.dig.labels[1] === 'Clock, "A"; 1', 'D1\'s label sent');
+  fake.dig.labels[2] = 'Set there';
+  await until(() => tek().scope.dig.labels[2] === 'Set there', 'a line\'s label set by another program');
+  assert.equal(tek().scope.dig.labels[1], 'Clock, "A"; 1', 'and the panel\'s own kept');
+  await until(() => csvParts()?.[0] === 'time (s),CH1 (V),CH2 (V),D0,"D1 Clock, ""A""; 1",D2 Set there,D3\n', 'named in the CSV');
+  patchTekDig({ labels: tek().scope.dig.labels.map(() => '') });
+  await until(() => fake.dig.labels.every((x) => !x), 'labels cleared');
   // A threshold and a line as the trigger source: the group's threshold is its level.
   patchTekDig({ thr: [1.65, 1.4] });
   await until(() => fake.dig.thr[0] === 1.65, 'D0–D7\'s threshold sent');

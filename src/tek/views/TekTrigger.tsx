@@ -11,7 +11,7 @@ import { Fold } from '../../views/ScopeCapture';
 import { LevelField } from '../../views/ScopeFields';
 import { busSources } from '../bus';
 import { startBusTrigger } from '../io/buses';
-import { digLabel, THRESHOLD, thrGroup, type TekScope } from '../model';
+import { lineName, THRESHOLD, thrGroup, type TekScope } from '../model';
 import { patchTekDig, patchTekLevel, patchTekTrig, useTek } from '../store';
 import { COUPLINGS, DIG_SRC, hasFields, hasUpper, HOLD, HOLDOFF, isDigSrc, LINE_SRC, LOGIC_FNS, NO_INPUTS, SETUP, srcName, TEK_TRIG_TIME, VIDEO_STDS, type TekTrig, type TekTrigType } from '../trig';
 import { BusTriggerControls, LevelsHalfway } from './TekBusTrigger';
@@ -222,7 +222,7 @@ function Source({ scope, analog = false }: { scope: TekScope; analog?: boolean }
     ...(src === -1 ? [{ id: -1, label: t('Other'), title: t('Set on the scope'), disabled: true }] : [])];
   return <>
     <Row label={t('Source')}><Seg size="xs" value={digital ? DIG_SRC : src} options={sources} onChange={(v) => patchTekTrig({ src: v !== DIG_SRC ? v : digital ? src : first })} /></Row>
-    {digital && !analog && <TriggerLine label={t('Digital line')} line={src - DIG_SRC} on={scope.dig.on.slice(0, lines)} name={digLabel} onChange={(k) => patchTekTrig({ src: DIG_SRC + k })} />}
+    {digital && !analog && <TriggerLine label={t('Digital line')} line={src - DIG_SRC} on={scope.dig.on.slice(0, lines)} name={(k) => lineName(scope.dig, k)} onChange={(k) => patchTekTrig({ src: DIG_SRC + k })} />}
   </>;
 }
 

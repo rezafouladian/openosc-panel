@@ -1,24 +1,18 @@
 // The logic lines' readouts of the VirtualBench's capture (../../views/LineTable.tsx), and the lines' sample rate.
-import { useEffect, useState } from 'react';
 import { fmtHz, fmtTime } from '../../format';
 import { t } from '../../i18n';
 import { measureLines } from '../../lineMeas';
 import { Row, Select } from '../../ui';
 import { LineTable } from '../../views/LineTable';
+import { useLook } from '../../views/useLook';
 import { deepOf, scopeData } from '../io';
 import { digLabel, DIVS_X, LOGIC_RATES, logicPeriod, LOGIC_MAX } from '../model';
 import { useVb } from '../store';
 
-// Draws again with each capture shown, which lives in io: while running, a few times a second are enough to read.
-const LOOK_MS = 300;
+// Draws again with each capture shown.
 export function useCaptureLook() {
-  const run = useVb((s) => s.run), [, look] = useState(0);
   useVb((s) => (s.run ? -1 : s.frameSeq));
-  useEffect(() => {
-    if (!run) return;
-    const id = setInterval(() => look((n) => n + 1), LOOK_MS);
-    return () => clearInterval(id);
-  }, [run]);
+  useLook(useVb((s) => s.run));
 }
 
 export function VbLineRows() {
@@ -27,7 +21,8 @@ export function VbLineRows() {
 function Rows() {
   const on = useVb((s) => s.scope.dig.on), lg = scopeData.logic;
   useCaptureLook();
-  return <LineTable rows={lg ? measureLines(lg).filter((m) => on[m.line]) : []} label={digLabel} />;
+  return <LineTable rows={lg ? measureLines(lg).filter((m) => on[m.line]) : []} label={digLabel}
+    hint={t('A faster logic sample rate or a shorter time/div helps.')} />;
 }
 
 export const rateText = (r: number) => fmtHz(r, true).replace('Hz', 'S/s');

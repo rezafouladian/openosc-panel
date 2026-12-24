@@ -9,7 +9,7 @@ import { pngChannel, savePlotPng, type PngText } from '../../views/plotPng';
 import { fftPngParts } from '../../views/ScopeFft';
 import { persistLine } from '../../views/ScopePersist';
 import { scopeData } from '../io';
-import { digLabel, viewWindow } from '../model';
+import { lineName, viewWindow } from '../model';
 import { useTek, type TekState } from '../store';
 import { tekFft } from './TekFft';
 import { tekMathLabel } from './TekMath';
@@ -36,7 +36,7 @@ function sources(add: PngText, s: TekState) {
   const notes = s.scope.ch.flatMap((ch, i) => (ch.on ? pngChannel(add, i, `${tag(i)}${chLabel(i, ch, s.info?.bandwidth ?? 1e9)}`, meas.get(i)) : []));
   if (math) add([`${tag(MATH_KEY)}${tekMathLabel(s)}`], ' ', c.math);
   const dig = s.scope.dig, lines = dig.on.flatMap((on, k) => (on ? [k] : []));
-  if (lines.length) add([...lines.map(digLabel), t('threshold {v}', { v: [...new Set(dig.thr.map(fmtVolt))].join(' / ') })], ' ', c.dig);
+  if (lines.length) add([...lines.map((k) => lineName(dig, k)), t('threshold {v}', { v: [...new Set(dig.thr.map(fmtVolt))].join(' / ') })], ' ', c.dig);
   return notes;
 }
 

@@ -75,7 +75,9 @@ setDig({ rate: slow });
   near(m.get(0)!.freq, 50e3, 50e3 * 0.01); near(m.get(0)!.duty, 50, 1);
   near(m.get(1)!.high, 20e-6, 0.2e-6);
   assert.deepEqual([m.get(9)!.level, m.get(9)!.edges], [0, 0]);
-  assert.ok(m.get(8)!.edges < 38, 'a 30 ns pulse falls between samples 100 ns apart');
+  // A 30 ns pulse against samples 100 ns apart: by the capture's phase it falls between them, or is one sample wide and marked rough.
+  const p = m.get(8)!;
+  assert.ok(p.edges < 38 || (p.coarse && Math.abs(p.high - 100e-9) < 1e-9), `a 30 ns pulse missed, or one sample wide: ${JSON.stringify(p)}`);
   assert.equal(JSON.parse(stored['openosc-panel-vb-logicrate']).rate, slow, 'kept in the browser');
   assert.equal(logicPeriod(scopeData.logic, null, vb().timing!.rate, 200e-6), 1 / vb().timing!.rate, 'back to Automatic: not the last capture\'s rate by hand');
   assert.equal(logicPeriod(scopeData.logic, slow, vb().timing!.rate, 1), 1 / slow);

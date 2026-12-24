@@ -72,7 +72,7 @@ export const TEK_INITIAL = {
     run: 'RUN',
     acqMode: 'SAM', navg: 16, nenv: 0, fast: false,
     zoom: { on: false, scale: 1e-4, pos: 50 }, math: MATH_INITIAL,
-    dig: { on: Array<boolean>(DIG_LINES).fill(false), thr: [1.4, 1.4] },
+    dig: { on: Array<boolean>(DIG_LINES).fill(false), thr: [1.4, 1.4], labels: Array<string>(DIG_LINES).fill('') },
   } satisfies TekScope as TekScope,
   afg: { out: false, fn: 'SINE', freq: 100e3, amp: 0.5, offset: 0, duty: 50, width: 1e-6, sym: 50, noise: false, noisePct: 0, load: 'HIGHZ', aux: 'ATRIGGER' } satisfies TekAfg as TekAfg,
   arb: ARB_INITIAL,

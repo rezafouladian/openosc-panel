@@ -7,7 +7,7 @@ import { bridgeWsUrl } from '../../io/scpi';
 import { errorToast } from '../../io/errors';
 import type { Frame } from '../../frame';
 import { lanesCsv, type Logic } from '../../lanes';
-import { acqQuery, bytesFor, acqOf, AFG_QUERY, CH_ANSWERS, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_QUERY, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, horizOf, partRange, preamble, preambleFits, settingCommands, turned, unscaled, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope, eventCode, MATH_REFUSED } from '../model';
+import { acqQuery, bytesFor, acqOf, AFG_QUERY, CH_ANSWERS, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_ANSWERS, DIG_QUERY, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, horizOf, lineName, partRange, preamble, preambleFits, settingCommands, turned, unscaled, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope, eventCode, MATH_REFUSED } from '../model';
 import { decodedCsv } from '../bus';
 import { BUS_WHICH, busTrigOf, busTrigQuery, BUS_TRIG_INITIAL, trigKinds, whichBus, type TekBusTrig } from '../busTrig';
 import { isMathCommand, MATH_ANSWERS, MATH_QUERY, mathCommands, mathOf } from '../math';
@@ -96,7 +96,7 @@ async function readSettings(c: TekConn): Promise<Settings> {
   const scope: TekScope = {
     ch: chans.map(() => chOf(take(CH_ANSWERS))), ...horizOf(take(5)), trig: trigOf(take(trigAnswers(n, lines)), n, lines), busTrig: get().scope.busTrig, ...acqOf(take(hasFast() ? 6 : 5)), zoom: zoomOf(take(5)),
     math: mathOf(take(MATH_ANSWERS), get().scope.math),
-    dig: lines ? digOf(take(DIG_LINES + 2)) : get().scope.dig,
+    dig: lines ? digOf(take(DIG_ANSWERS)) : get().scope.dig,
   };
   const out: Settings = { scope, afg: null, dvm: null, rf: null, asked };
   for (const o of has) Object.assign(out, { [o.k]: o.of(take(o.len)) });
@@ -738,7 +738,7 @@ export function disconnect() {
 // ---------------------------------------------------------------- export
 // The traces and lines shown as CSV (lanes.ts lanesCsv): time, each channel's volts, each line's level (channels and
 // lines read under one capture loop pass come from consecutive acquisitions unless the scope ran Single).
-export const csvParts = () => lanesCsv(wholeTraces(), scopeData.logic, digLabel);
+export const csvParts = () => lanesCsv(wholeTraces(), scopeData.logic, (k) => lineName(get().scope.dig, k));
 export function exportDecoded() {
   const parts = decodedCsv(get().buses, scopeData.decoded);
   if (parts) download(`tektronix-decoded-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));
