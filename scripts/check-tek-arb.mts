@@ -1,4 +1,4 @@
-// Self-check for the Tektronix arbitrary waveform (src/tek/arb.ts, src/tek/io/arb.ts): the waveforms built from presets,
+// Self-check for the Tektronix arbitrary waveform (src/wave.ts, src/tek/arb.ts, src/tek/io/arb.ts): the waveforms built from presets,
 // traces, CSVs and strokes, then the edit memory and the slots through the real bridge on both network links.
 // Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
@@ -6,10 +6,11 @@ import { until } from './fake-device.mts';
 import { localBridge, pageSocket } from './fake-net.mts';
 import { FakeTek, serveFakeTek } from './tek-fake.mts';
 import type { Frame } from '../src/frame.ts';
-import { ARB_MAX, ARB_PRESETS, fullScale, parseWave, pointsLine, pointsOf, presetWave, slotsOf, stroke, traceWave, waveCsv, wavePath } from '../src/tek/arb.ts';
+import { afgMatch, ARB_MAX, pointsLine, pointsOf, slotsOf } from '../src/tek/arb.ts';
 import { connect, disconnect, loadArb, recallSlot, saveSlot, scopeData, setArb, setTab, tekBodeStop, tekBodeSweep, uploadArb } from '../src/tek/io/index.ts';
 import { viewWindow } from '../src/tek/model.ts';
 import { useTek } from '../src/tek/store.ts';
+import { ARB_PRESETS, fullScale, parseWave, presetWave, stroke, traceWave, waveCsv, wavePath } from '../src/wave.ts';
 
 const tek = useTek.getState;
 const same = (a: ArrayLike<number> | null, b: ArrayLike<number>, tol: number, what: string) => {
@@ -29,18 +30,18 @@ for (const p of ARB_PRESETS) {
 // A trace: the part on screen, its volts and speed; what the AFG can't do is clamped; flat or off screen: none.
 const f = (v: (t: number) => number, xinc = 1e-6, n = 4000, xorig = -2e-3) => ({ volts: Float32Array.from({ length: n }, (_, i) => v(xorig + i * xinc)), xinc, xorig }) as Frame;
 const sine = f((t) => 0.3 + 0.8 * Math.sin(2 * Math.PI * 1000 * t));
-const w = traceWave(sine, { t0: 0, span: 1e-3 }, 200, 'HIGHZ')!;
+const w = traceWave(sine, { t0: 0, span: 1e-3 }, 200, afgMatch('HIGHZ'))!;
 near(w.match.amp!, 1.6, 0.001, 'Vpp');
 near(w.match.offset!, 0.3, 0.001, 'offset');
 near(w.match.freq!, 1000, 0.01, 'one period on screen: its frequency');
 same(w.points, Float32Array.from({ length: 200 }, (_, i) => Math.sin((2 * Math.PI * i) / 200)), 0.01, 'one period');
-near(traceWave(sine, { t0: -2e-3, span: 4e-3 }, 200, 'HIGHZ')!.match.freq!, 250, 0.01, 'four periods on screen');
-assert.deepEqual(traceWave(f((t) => (t < 0 ? 40 : -40)), { t0: -1e-3, span: 2e-3 }, 10, 'FIFTY')!.match.amp, 2.5, 'at most 2.5 Vpp into 50 Ω');
-assert.equal(traceWave(f(() => 1), { t0: 0, span: 1e-3 }, 10, 'HIGHZ'), null, 'flat');
-assert.equal(traceWave(sine, { t0: 1, span: 1 }, 10, 'HIGHZ'), null, 'none on screen');
+near(traceWave(sine, { t0: -2e-3, span: 4e-3 }, 200, afgMatch('HIGHZ'))!.match.freq!, 250, 0.01, 'four periods on screen');
+assert.deepEqual(traceWave(f((t) => (t < 0 ? 40 : -40)), { t0: -1e-3, span: 2e-3 }, 10, afgMatch('FIFTY'))!.match.amp, 2.5, 'at most 2.5 Vpp into 50 Ω');
+assert.equal(traceWave(f(() => 1), { t0: 0, span: 1e-3 }, 10, afgMatch('HIGHZ')), null, 'flat');
+assert.equal(traceWave(sine, { t0: 1, span: 1 }, 10, afgMatch('HIGHZ')), null, 'none on screen');
 // CSV: within ±1 as it is, else scaled; a time column; headings, comments, CRLF and a BOM; what is refused, with the line.
-const points = (text: string) => { const r = parseWave(text); assert.ok('points' in r, 'error' in r ? r.error : ''); return [...r.points]; };
-const error = (text: string) => { const r = parseWave(text); assert.ok('error' in r); return r.error; };
+const points = (text: string) => { const r = parseWave(text, ARB_MAX); assert.ok('points' in r, 'error' in r ? r.error : ''); return [...r.points]; };
+const error = (text: string) => { const r = parseWave(text, ARB_MAX); assert.ok('error' in r); return r.error; };
 assert.deepEqual(points('\uFEFFvalue\r\n# c\r\n0.5\r\n-0.25\r\n\r\n0\r\n'), [0.5, -0.25, 0]);
 assert.deepEqual(points('time,CH1,CH2\n0,0,9\n1,5,9\n2,10,9\n'), [-1, 0, 1]);
 assert.match(error('0\n1\nx\n'), /line 3: "x"/);
@@ -97,7 +98,7 @@ for (const net of ['vxi11', 'socket'] as const) {
   setTab('scope');
   const seq = tek().frameSeq;
   await until(() => tek().frameSeq > seq + 1 && scopeData.traces.length > 0, 'a trace');
-  const got = traceWave(scopeData.traces[0].frame, viewWindow(tek().scope), 2000, tek().afg.load)!;
+  const got = traceWave(scopeData.traces[0].frame, viewWindow(tek().scope), 2000, afgMatch(tek().afg.load))!;
   setTab('afg');
   setArb({ pending: got.points, match: got.match, matching: true });
   await uploadArb();

@@ -9,7 +9,7 @@ import { bodePoints, bodeRecord, bodeSteps, CHANNEL_NAMES, genMaxHz, pickRate, r
 import { useVb } from '../store';
 import type { VbConn } from './conn';
 import { conns, fail, get, handles } from './core';
-import { readGen } from './gen';
+import { readGen, sendGen } from './gen';
 import { withScopeHeld } from './scope';
 
 const READ_MS = 30_000; // a 1 Hz point's six-second record over USB
@@ -45,8 +45,9 @@ async function setUp(c: VbConn, h: number, f: number, b: ChanBode): Promise<Bode
   for (let i = 0; i < n; i++) if (!chans.some((x) => x.i === i) && ch[i].on) await c.call('LCI_MSO_ConfigureAnalogChannel', { InstrumentHandle: h, Channel: CHANNEL_NAMES[i], EnableChannel: false });
   for (const x of chans) await c.call('LCI_MSO_ConfigureAnalogChannel', chanArgs(x, b.coup));
   await c.call('LCI_MSO_ConfigureAutoTriggerTimeout', { InstrumentHandle: h, AutoTriggerTimeout: 0.04 }); // acquire without waiting for a trigger
-  // The generator: a sine at the amplitude and offset the Generator page has, output on.
-  await conns.aux!.call('LCI_FGEN_ConfigureStandardWaveform', { InstrumentHandle: handles.gen, WaveformFunction: 'Sine', Frequency: f });
+  // The generator: a sine at the amplitude and offset the Generator page has (sent: an arbitrary waveform's are its own), output on.
+  const g = get().gen;
+  await conns.aux!.call('LCI_FGEN_ConfigureStandardWaveform', { InstrumentHandle: handles.gen, WaveformFunction: 'Sine', Frequency: f, Amplitude: g.amp, DCOffset: g.offset });
   await conns.aux!.call('LCI_FGEN_Run', { InstrumentHandle: handles.gen });
   return chans;
 }
@@ -97,7 +98,6 @@ async function record(c: VbConn, h: number): Promise<ScopeRead | null> {
 // The generator as the panel had it: its waveform, then its output on or off; the store reads it back.
 async function restoreGen(g: ReturnType<typeof get>['gen']) {
   if (handles.gen < 0 || !conns.aux || conns.aux.closed) return;
-  await conns.aux.call('LCI_FGEN_ConfigureStandardWaveform', { InstrumentHandle: handles.gen, WaveformFunction: g.shape, Frequency: g.freq, DutyCycle: g.duty, Amplitude: g.amp, DCOffset: g.offset });
-  await conns.aux.call(g.out ? 'LCI_FGEN_Run' : 'LCI_FGEN_Stop', { InstrumentHandle: handles.gen });
+  await sendGen(null, g);
   await readGen();
 }

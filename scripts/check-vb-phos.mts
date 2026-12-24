@@ -108,9 +108,10 @@ await frames(2);
 assert.deepEqual([images().length, runs().at(-1)!.args.AcquireMultiple], [inXy, false]);
 vb().set({ xy: false });
 
-// Deep memory: of the view; stopped, a pan reads it with the window.
+// Deep memory: of the view; stopped, a pan reads it with the window. The simulator can hold a capture's event for a
+// second (GetNextEvent's wait is set when it is called), twice in a row now and then: hence the 5 s.
 scope({ deep: true });
-await until(() => scopeData.thumb !== null && scopeData.phos !== null && Math.abs(scopeData.phos.cols * scopeData.phos.dt - 5e-3) < 1e-4, 'the screen of a long record');
+await until(() => scopeData.thumb !== null && scopeData.phos !== null && Math.abs(scopeData.phos.cols * scopeData.phos.dt - 5e-3) < 1e-4, 'the screen of a long record', 5000);
 vb().set({ run: false });
 await until(() => vb().stat === 'STOP' && fake.acq.state === 0, 'stopped');
 const at = scopeData.phos!.t0;

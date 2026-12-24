@@ -16,6 +16,7 @@ import { Inbox } from '../src/inbox.ts';
 import { listening } from './fake-net.mts';
 import { FakeInfo } from './vb-fake-info.mts';
 import { fakePhosphor } from './vb-fake-phos.mts';
+import { ArbError, FakeArb } from './vb-fake-arb.mts';
 import { DigError, FakeDig } from './vb-fake-dig.mts';
 import { BusError, busLine, busPeriod, FakeBuses, type Rec } from './vb-fake-bus.mts';
 
@@ -92,6 +93,7 @@ export class FakeVb {
   current = { jack: 0, amps: 0 }; // a current into one of the two inputs
   product = 30686; // another model's ID, for its limits
   gen = { shape: 0, freq: 1000, duty: 50, amp: 2, offset: 0, running: false };
+  arb = new FakeArb(); // its arbitrary waveform and output filter
   about = new FakeInfo(); // Device info's calibration, temperatures, saved setups
   pins = new FakeDig(); // digital I/O, SPI and I2C
   ps = { v: [0, 0, 0], i: [0.5, 0.5, 0.5], on: false, tracking: false };
@@ -116,7 +118,9 @@ export class FakeVb {
     const s = this.handles.get(h);
     if (!s || s.inst !== inst) throw new LciError(-375906, '{}');
     if (method.endsWith('_Close')) { this.handles.delete(h); if (!s.monitor) this.holders[inst!] = null; return undefined; }
-    const fn = (this as unknown as Record<string, (a: Req) => Value | undefined>)[method.replace(/^LCI_/, '')];
+    const name = method.replace(/^LCI_/, ''), arb = this.arbAnswer(name, a);
+    if (arb !== undefined) return arb ?? undefined;
+    const fn = (this as unknown as Record<string, (a: Req) => Value | undefined>)[name];
     if (!fn) throw new Error(`fake: ${method} not simulated`);
     const r = fn.call(this, a);
     if (MOVES_CONFIG.test(method)) this.configId++;
@@ -527,6 +531,7 @@ export class FakeVb {
     if (i === 2) return 0.5 * Math.sin(2 * Math.PI * 50e3 * t);
     const g = this.gen;
     if (!g.running) return 0;
+    if (this.arb.on) return this.arb.volts(t);
     const p = (((t * g.freq) % 1) + 1) % 1, a = g.amp / 2;
     if (i === 3) { const x = g.freq / DUT_FC; return g.offset + (a / Math.hypot(1, x)) * Math.sin(2 * Math.PI * p - Math.atan(x)); }
     const shape = [Math.sin(2 * Math.PI * p), p < g.duty / 100 ? 1 : -1, p < 0.5 ? 4 * p - 1 : 3 - 4 * p, 0][g.shape];
@@ -551,7 +556,7 @@ export class FakeVb {
     const pos = type !== 5 || w.pol === 0;
     return { hold: (t) => f(t) === pos, period };
   }
-  private chPeriod(i: number) { return i === 1 || i === 3 ? 1 / this.gen.freq : i === 2 ? 1 / 50e3 : 1e-3; }
+  private chPeriod(i: number) { return i === 1 || i === 3 ? (this.arb.on ? this.arb.period : 1 / this.gen.freq) : i === 2 ? 1 / 50e3 : 1e-3; }
   // Whether a change of the condition at t (to `now`) fires the trigger: an edge with its slope, a pulse ending
   // (started at `from`) whose width passes, a high pulse shorter than a logic sample ending, the pattern starting to match.
   private fires(now: boolean, t: number, from: number) {
@@ -585,14 +590,20 @@ export class FakeVb {
   // ---- FGEN
   FGEN_QueryStandardWaveform() { const g = this.gen; return { WaveformFunction: g.shape, Frequency: g.freq, DutyCycle: g.duty, Amplitude: g.amp, DCOffset: g.offset }; }
   FGEN_QueryGenerationStatus() { return this.gen.running ? 0 : 1; }
-  FGEN_QueryWaveformMode() { return 0; }
   FGEN_ConfigureStandardWaveform(a: Req) {
-    const g = this.gen;
+    const g = { ...this.gen };
     if (a.WaveformFunctionIsSet) g.shape = a.WaveformFunction as number;
     if (a.FrequencyIsSet) g.freq = within(a.Frequency as number, 1e-6, [this.product === 30900 ? 40e6 : 20e6, 5e6, 1e6, 5e6][g.shape]);
     if (a.DutyCycleIsSet) g.duty = within(a.DutyCycle as number, 10, 90);
-    if (a.AmplitudeIsSet) g.amp = within(a.Amplitude as number, 0, 24);
-    if (a.DCOffsetIsSet) g.offset = within(a.DCOffset as number, -12, 12);
+    if (a.AmplitudeIsSet) g.amp = a.Amplitude as number;
+    if (a.DCOffsetIsSet) g.offset = a.DCOffset as number;
+    if (Math.abs(g.offset) + (g.shape === 3 ? 0 : g.amp / 2) > 12 + 1e-9) throw new LciError(-375992, '{}'); // refused whole (live)
+    Object.assign(this.gen, g);
+    this.arb.standard();
+  }
+  private arbAnswer(name: string, a: Req) {
+    this.arb.maxRate = this.product === 30900 ? 200e6 : 125e6;
+    try { return this.arb.answer(name, a); } catch (e) { throw e instanceof ArbError ? new LciError(e.code, '{}') : e; }
   }
   FGEN_Run() { this.gen.running = true; }
   FGEN_Stop() { this.gen.running = false; }

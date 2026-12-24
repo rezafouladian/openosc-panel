@@ -243,6 +243,7 @@ const CODES: Record<number, string> = {
   [-375906]: 'session closed',
   [-375951]: 'not the controlling program',
   [-375973]: 'configuration changed',
+  [-375992]: 'the amplitude and offset together go past ±12 V',
   [-375945]: 'outputs are off',
   [-375958]: 'no scope channel is on',
   [-375948]: 'low-level access is off',

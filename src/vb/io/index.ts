@@ -31,6 +31,7 @@ export { benchResults, benchRows, benchText, runBench } from './bench';
 export { readDetails, readHealth } from './info';
 export { allInputs, busSend } from './dig';
 export { bodeKept, vbBodeStop, vbBodeSweep } from './bode';
+export { playArb, setArb, uploadArb } from './gen';
 
 type VbTarget = { via: 'net'; host: string; bridge: string } | { via: 'usb' };
 

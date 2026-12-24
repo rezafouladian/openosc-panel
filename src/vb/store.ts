@@ -13,6 +13,7 @@ import type { CursorMode, FftScale, SaveState, XyStyle } from '../store';
 import { dropMark } from '../scopeAnalysis';
 import { BUS_SLOTS, type VbBus, type VbBuses } from './bus';
 import { ANALYSIS_VIEW, keepView, oneOf, PLOT_VIEW } from '../viewPrefs';
+import { WAVE_EDIT, type WaveEdit } from '../wave';
 import { BUS_FORM, DIG_INITIAL, PIN_GROUPS, type BusForm, type VbDig, type VbXfer } from './dig';
 import { DEV_WINDOWS, type DevWindow } from './devFft';
 import { PHOS_LEVELS, type PhosLevel } from './phosphor';
@@ -94,7 +95,9 @@ export type VbState = BodeKept & {
   // The device's own FFT in place of the panel's (devFft.ts; io/fft.ts): its window, and the whole record (deep memory)
   // rather than the view.
   fftDev: boolean; fftDevWin: DevWindow; fftRecord: boolean;
-  gen: { shape: VbShape; freq: number; amp: number; offset: number; duty: number; out: boolean };
+  // points: the arbitrary waveform's (arb), wave: bumped to send it; filter: the output's low-pass (model.ts genFilter).
+  gen: { shape: VbShape; freq: number; amp: number; offset: number; duty: number; filter: boolean; points: number; wave: number; out: boolean };
+  arb: WaveEdit; // the arbitrary waveform's editor (arb.ts)
   ps: { out: PsOut[]; on: boolean; tracking: boolean };
   dig: VbDig; // the digital I/O pins, and SPI and I2C on them (dig.ts)
   digHeld: boolean[]; // the pin groups the panel holds (dig.ts PIN_GROUPS); not one a bus or another program has
@@ -144,7 +147,8 @@ export const VB_INITIAL = {
   math: CH_MATH_OFF, mathR: IMP_R.initial, mathSeq: 0,
   fft: false, fftSrc: 0, fftWin: 'HANN' as FftWindow, fftScale: 'DBV' as FftScale, fftSpan: 'AUTO' as FftSpan, fftMarkers: false, fftHarm: false,
   fftDev: false, fftDevWin: 'Hanning' as DevWindow, fftRecord: false,
-  gen: { shape: 'Sine' as VbShape, freq: 1000, amp: 1, offset: 0, duty: 50, out: false },
+  gen: { shape: 'Sine' as VbShape, freq: 1000, amp: 1, offset: 0, duty: 50, filter: false, points: 1000, wave: 0, out: false },
+  arb: WAVE_EDIT,
   ps: { out: psLimits(undefined).map((l) => ({ v: 0, i: l.i[0] })), on: false, tracking: false },
   psRead: null,
   dig: DIG_INITIAL,

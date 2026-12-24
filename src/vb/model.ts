@@ -15,16 +15,16 @@ const supply = (a6: number, a25: number): readonly PsLimit[] => [
 ];
 const PS_SMALL = supply(1, 0.5), PS_LARGE = supply(3, 1);
 // LCI_Product → what the panel needs of the model. sine: the generator's highest sine frequency (Hz).
-// phosphor: the scope makes phosphor images (phosphor.ts).
-type Product = { model: VbModel; channels: number; bandwidth: number; sine: number; ps: readonly PsLimit[]; phosphor: boolean };
+// arb: its samples a second at most; filter: its output low-pass (Hz). phosphor: the scope makes phosphor images (phosphor.ts).
+type Product = { model: VbModel; channels: number; bandwidth: number; sine: number; arb: number; filter: number; ps: readonly PsLimit[]; phosphor: boolean };
 const PRODUCTS: Record<number, Product> = {
-  30454: { model: 'VB-8012', channels: 2, bandwidth: 100e6, sine: 20e6, ps: PS_SMALL, phosphor: false },
-  30686: { model: 'VB-8034', channels: 4, bandwidth: 350e6, sine: 20e6, ps: PS_LARGE, phosphor: true },
-  30900: { model: 'VB-8054', channels: 4, bandwidth: 500e6, sine: 40e6, ps: PS_LARGE, phosphor: true },
+  30454: { model: 'VB-8012', channels: 2, bandwidth: 100e6, sine: 20e6, arb: 125e6, filter: 36e6, ps: PS_SMALL, phosphor: false },
+  30686: { model: 'VB-8034', channels: 4, bandwidth: 350e6, sine: 20e6, arb: 125e6, filter: 36e6, ps: PS_LARGE, phosphor: true },
+  30900: { model: 'VB-8054', channels: 4, bandwidth: 500e6, sine: 40e6, arb: 200e6, filter: 71e6, ps: PS_LARGE, phosphor: true },
   // Digilent Analog Discovery Pro 5000: the same hardware as the three above, in that order (not tried on one).
-  31417: { model: 'ADP5250', channels: 2, bandwidth: 100e6, sine: 20e6, ps: PS_SMALL, phosphor: false },
-  31418: { model: 'ADP5470', channels: 4, bandwidth: 350e6, sine: 20e6, ps: PS_LARGE, phosphor: true },
-  31419: { model: 'ADP5490', channels: 4, bandwidth: 500e6, sine: 40e6, ps: PS_LARGE, phosphor: true },
+  31417: { model: 'ADP5250', channels: 2, bandwidth: 100e6, sine: 20e6, arb: 125e6, filter: 36e6, ps: PS_SMALL, phosphor: false },
+  31418: { model: 'ADP5470', channels: 4, bandwidth: 350e6, sine: 20e6, arb: 125e6, filter: 36e6, ps: PS_LARGE, phosphor: true },
+  31419: { model: 'ADP5490', channels: 4, bandwidth: 500e6, sine: 40e6, arb: 200e6, filter: 71e6, ps: PS_LARGE, phosphor: true },
 };
 export const productOf = (id: number) => PRODUCTS[id & 0xffff] ?? PRODUCTS[30686];
 // The connected model's supply limits, and the generator's highest frequency in a shape (NI's specifications; the
@@ -32,7 +32,17 @@ export const productOf = (id: number) => PRODUCTS[id & 0xffff] ?? PRODUCTS[30686
 const byModel = (m: VbModel | undefined) => Object.values(PRODUCTS).find((p) => p.model === m) ?? PRODUCTS[30686];
 export const hasPhosphor = (m: VbModel | undefined) => !!m && byModel(m).phosphor;
 export const psLimits = (m: VbModel | undefined) => byModel(m).ps;
-export const genMaxHz = (m: VbModel | undefined, shape: VbShape) => ({ Sine: byModel(m).sine, Square: 5e6, Triangle: 1e6, DC: 0 })[shape];
+// points: an arbitrary waveform's, played at the generator's rate at most.
+export const genMaxHz = (m: VbModel | undefined, shape: VbShape, points = 1) => ({ Sine: byModel(m).sine, Square: 5e6, Triangle: 1e6, DC: 0, Arbitrary: byModel(m).arb / points })[shape];
+// The generator's output stays within ±12 V, offset included (live: more is refused, −375992, whatever the shape): the
+// offset gives way. A DC level has no amplitude.
+export const GEN_PEAK = 12;
+export const genLevels = (shape: VbShape, amp: number, offset: number) => {
+  const a = clamp(amp, 0, 2 * GEN_PEAK), room = shape === 'DC' ? GEN_PEAK : GEN_PEAK - a / 2;
+  return { amp: a, offset: clamp(offset, 0 - room, room) };
+};
+export const arbMaxRate = (m: VbModel | undefined) => byModel(m).arb;
+export const genFilter = (m: VbModel | undefined) => byModel(m).filter;
 
 export const API_VERSION = 0x12010000;
 export const CHANNEL_NAMES = ['mso/1', 'mso/2', 'mso/3', 'mso/4'];
@@ -271,8 +281,9 @@ export function readLogic(r: ScopeRead): VbLogic | null {
 export const scopeCsv = (tr: VbTrace[], lg: VbLogic | null) => lanesCsv(tr, lg, digLabel);
 
 // ---------------------------------------------------------------- generator, supply
-export type VbShape = 'Sine' | 'Square' | 'Triangle' | 'DC';
-export const VB_SHAPES: VbShape[] = ['Sine', 'Square', 'Triangle', 'DC'];
+type VbStdShape = 'Sine' | 'Square' | 'Triangle' | 'DC';
+export type VbShape = VbStdShape | 'Arbitrary'; // Arbitrary: a mode of its own on the device (arb.ts)
+export const VB_SHAPES: VbStdShape[] = ['Sine', 'Square', 'Triangle', 'DC'];
 export const PS_LABELS = ['+6 V', '+25 V', '−25 V'];
 
 // ---- Zoom of a stopped capture: a window of the record, which is the 10-division screen; times from the trigger (s).

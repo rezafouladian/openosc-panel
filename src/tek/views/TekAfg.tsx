@@ -12,7 +12,7 @@ import { FreqDial, WavePreview } from '../../views/GenParts';
 import { NumField } from '../../views/NumField';
 import { AFG_FUNCS, AFG_MIN_HZ, afgFn, afgLimits, type TekAfg, type TekAfgFn, type TekAux } from '../model';
 import { useTek } from '../store';
-import { ArbEditor, ArbSlots } from './TekArb';
+import { ArbSlots, TekArbEditor } from './TekArb';
 
 const setAfg = (p: Partial<TekAfg>) => useTek.getState().patch('afg', p);
 
@@ -42,7 +42,7 @@ export function TekAfgView() {
           <Refusal text={note} className="text-center text-xs" />
           <Preview g={g} />
         </Panel>
-        {g.fn === 'ARBITRARY' && <ArbEditor />}
+        {g.fn === 'ARBITRARY' && <TekArbEditor />}
       </div>
       <aside className={`space-y-4 ${SIDE}`}>
         <Levels g={g} setNote={setNote} />
