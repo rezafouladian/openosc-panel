@@ -1,5 +1,6 @@
 // NI VirtualBench (VB-8012 / VB-8034 / VB-8054) facts and conversions. Pure: no I/O, no React.
 // Measured on a VB-8034, firmware 18.0.0f0.
+import { bodeSettle } from '../bodeSweep';
 import type { Frame } from '../frame';
 import { lanesCsv, type Logic } from '../lanes';
 import { N_ } from '../i18n';
@@ -312,21 +313,11 @@ export { refsFromCsv } from '../lanes';
 export const GEN_SINE_MAX = 20e6;
 // A point's record: six periods of the tone, both channels in one acquisition (bodeTone finds the tone within a bin).
 export const bodeRecord = (f: number) => 6 / f;
-// The wait after a frequency change before the record: five periods for the circuit to settle, at least 50 ms.
-export const bodeSettle = (f: number) => Math.max(0.05, 5 / f);
 // The samples a channel of the record (two channels share the link's budget, as on the scope).
 export const bodePoints = (via: VbVia) => Math.round(TARGET_POINTS[via] / Math.SQRT2);
 
-// A Bode channel's next V/div after a record (probe included, as VbChannel's), or null to keep it: a step up when
-// it clipped; kept while the peak fills 1–3.6 of the 4 divisions above the centre (room to spare, no hunting);
-// else the smallest V/div that holds the peak within 3 divisions. `peak`: the record's largest |v|.
-export function bodeRange(vdiv: number, probe: number, peak: number, clipped: boolean): number | null {
-  const steps = VDIVS.map((v) => +(v * probe).toPrecision(6)), at = steps.findIndex((v) => v >= vdiv * 0.9999);
-  if (clipped) return at >= 0 && at < steps.length - 1 ? steps[at + 1] : null;
-  if (peak <= 3.6 * vdiv && peak >= vdiv) return null;
-  const want = steps.find((v) => peak <= 3 * v) ?? steps.at(-1)!;
-  return Math.abs(want - vdiv) <= vdiv * 1e-4 ? null : want;
-}
+// A channel's V/div steps with its probe, for the sweep's ranging (bodeRange).
+export const bodeSteps = (probe: number) => VDIVS.map((v) => +(v * probe).toPrecision(6));
 
 // A sweep's time (s): per point the settle, the record, and the calls and the read around it (two channels of
 // bodePoints bytes; USB HID ~0.5 MB/s and ~2.6 ms a call, Ethernet ~4 MB/s and ~4 ms). An estimate from those link

@@ -103,7 +103,13 @@ export class FakeTek {
   private dvmRanged = 0;
 
   // A channel's signal at t (s from the trigger).
+  // dutFc: with the AFG on, CH2 is its sine through an RC low-pass of this corner (Hz; 0: the 10 kHz sine), for the Bode sweep.
+  dutFc = 0;
   signal(k: number, t: number) {
+    if (k === 1 && this.dutFc && this.afg.on) {
+      const { freq, amp, offset } = this.afg, x = freq / this.dutFc;
+      return offset + (amp / 2 / Math.hypot(1, x)) * Math.sin(2 * Math.PI * freq * t - Math.atan(x));
+    }
     if (k < 2) return SIGNALS[k](t);
     const a = this.afg, p = ((t * a.freq) % 1 + 1) % 1;
     if (k === 2) return this.aux === 'AFG' ? (a.on && p < 0.5 ? AUX_HIGH : 0) : t < 0 ? AUX_HIGH : 0;
@@ -132,15 +138,17 @@ export class FakeTek {
   // next one, while the setting queries answer the new values at once.
   vxiClears = 0; // VXI-11 device_clear calls
   verbose = true; // the scope's power-on default: long words in answers (BINARY, LINEAR, TIME)
-  held = { horiz: { ...this.horiz }, ch: this.ch.map((c) => ({ ...c })), dig: [...this.dig.on], mode: 'SAMPLE' };
+  held = { horiz: { ...this.horiz }, ch: this.ch.map((c) => ({ ...c })), dig: [...this.dig.on], mode: 'SAMPLE', shift: 0 };
 
   // Acquisitions go on while running (~20 a second here); a single one stops after one.
-  tick() {
-    if (!this.acq.on) return;
+  // lineUp: the AC line there to trigger on (at any phase of the signals: shift); without it, only a forced trigger.
+  lineUp = true;
+  tick(forced = false) {
+    if (!this.acq.on || (!this.lineUp && !forced && this.trig.src === 'LINE' && this.trig.mode === 'NORMAL')) return;
     if (this.rf.shown() && !this.rf.capture()) return;
     this.acq.count++;
     this.unscaled = this.rf.shown();
-    this.held = { horiz: { ...this.horiz }, ch: this.ch.map((c) => ({ ...c })), dig: [...this.dig.on], mode: this.acq.mode };
+    this.held = { horiz: { ...this.horiz }, ch: this.ch.map((c) => ({ ...c })), dig: [...this.dig.on], mode: this.acq.mode, shift: this.trig.src === 'LINE' ? Math.random() / 60 : 0 };
     if (this.acq.stopAfter === 'SEQUENCE' && --this.acq.left <= 0) this.acq.on = false;
   }
 
@@ -339,9 +347,9 @@ export class FakeTek {
       [header('HORizontal:DELay:TIMe'), () => f(this.horiz.delay), (_m, a) => { this.horiz.delay = num(a); }],
       [header('HORizontal:POSition'), () => f(this.horiz.pos), (_m, a) => { this.horiz.pos = Math.min(100, Math.max(0, num(a))); }],
       [header('HORizontal:RECOrdlength'), () => String(this.horiz.recLen), (_m, a) => { this.horiz.recLen = RECORD_LENGTHS.find((n) => n >= num(a)) ?? 10_000_000; this.acq.fast = false; }],
-      [header('HORizontal:SAMPLERate'), () => f(this.horiz.recLen / (10 * this.horiz.scale)), null],
-      ...this.trig.table({ header, f, event: (code, text) => this.event(code, text, code === 221 ? 0x10 : 0x20), long: () => this.verbose, dig: this.dig }),
-      [header('TRIGger'), null, (_m, a) => { if (/^FORC/i.test(a)) { this.forces++; this.tick(); } }],
+      [header('HORizontal:SAMPLERate'), () => f(Math.min(1 / MIN_XINCR, this.horiz.recLen / (10 * this.horiz.scale))), null],
+      ...this.trig.table({ header, f, event: (code, text) => this.event(code, text, code === 221 ? 0x10 : 0x20), long: () => this.verbose, dig: this.dig, reach: (k) => 8 * this.ch[k].scale }),
+      [header('TRIGger'), null, (_m, a) => { if (/^FORC/i.test(a)) { this.forces++; this.tick(true); } }],
       [header('TRIGger:STATE'), () => (this.acq.on ? 'TRIGGER' : 'SAVE'), null],
       [header('ACQuire:STATE'), () => (this.acq.on ? '1' : '0'), (_m, a) => { this.acq.on = /^(RUN|ON|1)$/i.test(a); const { mode, navg, nenv } = this.acq; this.acq.left = mode === 'AVERAGE' ? navg : mode === 'ENVELOPE' ? nenv || 1 : 1; }],
       [header('ACQuire:STOPAfter'), () => (this.acq.stopAfter === 'SEQUENCE' ? 'SEQ' : 'RUNST'), (_m, a) => { this.acq.stopAfter = a.toUpperCase().startsWith('SEQ') ? 'SEQUENCE' : 'RUNSTOP'; }],
@@ -449,7 +457,7 @@ export class FakeTek {
     const two = this.data.width === 2, fine = this.held.mode === 'HIRES' || this.held.mode === 'AVERAGE', spread = this.pairs() ? 2 : 0;
     const out = new Uint8Array(two ? 2 * n : n), view = new DataView(out.buffer);
     for (let i = 0; i < n; i++) {
-      const at = (this.signal(k, x0 + i * dx) - c.offset) / y + c.pos * 25 + (i % 2 ? spread : -spread); // as the MDO3104: position 2 div, 0 V → code 50
+      const at = (this.signal(k, x0 + this.held.shift + i * dx) - c.offset) / y + c.pos * 25 + (i % 2 ? spread : -spread); // as the MDO3104: position 2 div, 0 V → code 50
       // High resolution and averages keep a fraction of a code: only 2 bytes carry it, one byte is cut down to whole codes.
       const code = Math.max(-128, Math.min(127, fine ? (two ? Math.round(at * 256) / 256 : Math.floor(at)) : Math.round(at)));
       if (two) view.setInt16(2 * i, code * 256); else view.setInt8(i, code);

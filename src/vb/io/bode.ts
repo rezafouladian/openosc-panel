@@ -4,32 +4,18 @@
 // each channel's V/div fitted on the record. Runs on the Bode page, where the scope's live loop is off
 // (index.ts scopeFollowsTab), inside withScopeHeld, which puts the panel's scope settings back after; the generator's
 // own settings and output state go back too. The last sweep and the references R1/R2 are kept in the browser (bodeKept).
-import { bodeKeep } from '../../bodeKeep';
-import { bodeTone, type BodePt } from '../../bodeMath';
-import { bodeSweepPlan } from '../../device';
-import type { Frame } from '../../frame';
-import { bodePoints, bodeRange, bodeRecord, bodeSettle, CHANNEL_NAMES, GEN_SINE_MAX, pickRate, rangeFor, readTraces, type ScopeRead } from '../model';
-import { useVb, type VbBode } from '../store';
+import { bodeRange, bodeSettle, chanSweeper, peakOf, type BodeRecorder, type ChanBode } from '../../bodeSweep';
+import { bodePoints, bodeRecord, bodeSteps, CHANNEL_NAMES, GEN_SINE_MAX, pickRate, rangeFor, readTraces, type ScopeRead } from '../model';
+import { useVb } from '../store';
 import type { VbConn } from './conn';
-import { conns, errText, fail, get, handles, set, sleep } from './core';
+import { conns, fail, get, handles } from './core';
 import { readGen } from './gen';
 import { withScopeHeld } from './scope';
 
 const READ_MS = 30_000; // a 1 Hz point's six-second record over USB
-const TRIES = 8; // records a point may take to range both channels; still clipped after them: skipped
 
-const patchBode = (p: Partial<VbBode>) => set({ bode: { ...get().bode, ...p } });
-
-export const bodeKept = bodeKeep({
-  store: useVb,
-  storage: 'openosc-panel-vb-bode',
-  swept: () => 'points',
-  live: (s) => ({ running: s.bode.running, pts: s.bode.points, ran: s.bode.ran }),
-  show: (_key, last) => patchBode({ points: last.pts, ran: last.ran ?? null }),
-  fail,
-});
-
-const sweeping = () => get().bode.running && !get().bode.stopping && get().link === 'connected';
+const sweeper = chanSweeper({ store: useVb, storage: 'openosc-panel-vb-bode', fail, sineMax: GEN_SINE_MAX });
+export const { kept: bodeKept, stop: vbBodeStop } = sweeper;
 
 // The sweep's channel: on, its V/div, the user's probe, the coupling chosen, centred.
 type BodeChan = { i: number; vdiv: number; probe: number };
@@ -39,31 +25,19 @@ const chanArgs = (c: BodeChan, coup: 'AC' | 'DC') => ({
 });
 
 export async function vbBodeSweep() {
-  const b = get().bode;
-  if (b.running) return;
   if (handles.scope < 0 || handles.gen < 0 || !conns.aux) return fail('Bode needs both the oscilloscope and the function generator');
-  if (b.inp === b.out) return fail('Bode: the input and output must be different channels');
-  const plan = bodeSweepPlan(b, GEN_SINE_MAX), g0 = get().gen;
-  const ran: VbBode['ran'] = { start: plan[0], stop: plan[plan.length - 1], n: plan.length, ppd: b.custom ? null : b.ppd, chans: [b.inp, b.out] };
-  patchBode({ running: true, stopping: false, progress: 0, at: null, points: [], ran });
-  let skipped = 0;
-  try {
-    await withScopeHeld(async (c, h) => {
-      skipped = await sweep(c, h, plan, b);
-    });
-  } catch (e) {
-    if (get().link === 'connected') fail(`Bode sweep stopped: ${errText(e)}`);
-  } finally {
-    await restoreGen(g0).catch((e) => { if (get().link === 'connected') fail(`Bode: the generator's settings were not put back: ${errText(e)}`); });
-    patchBode({ running: false, stopping: false, at: null });
-  }
-  if (skipped && get().link === 'connected') fail(`Bode: ${skipped} point(s) skipped: a channel still clipped at its largest V/div, or no record of both.`);
+  const g0 = get().gen;
+  await sweeper.run({
+    during: (points, plan, b) => withScopeHeld(async (c, h) => {
+      const chans = await setUp(c, h, plan[0], b);
+      await points((f) => recorder(c, h, f, chans, b.coup));
+    }),
+    after: () => restoreGen(g0),
+  });
 }
 
-export const vbBodeStop = () => { if (get().bode.running) patchBode({ stopping: true }); };
-
-// The points, in order; the number skipped.
-async function sweep(c: VbConn, h: number, plan: number[], b: VbBode): Promise<number> {
+// The sweep's two channels on alone, and the generator's sine running.
+async function setUp(c: VbConn, h: number, f: number, b: ChanBode): Promise<BodeChan[]> {
   const ch = get().scope.ch, n = get().info?.channels ?? 4;
   // Both start at 1 V/div at the tip (× probe), as the ZOYI's sweep: on the same signal they range alike.
   const chans: BodeChan[] = [b.inp, b.out].map((i) => ({ i, probe: ch[i].probe, vdiv: ch[i].probe }));
@@ -72,54 +46,38 @@ async function sweep(c: VbConn, h: number, plan: number[], b: VbBode): Promise<n
   for (const x of chans) await c.call('LCI_MSO_ConfigureAnalogChannel', chanArgs(x, b.coup));
   await c.call('LCI_MSO_ConfigureAutoTriggerTimeout', { InstrumentHandle: h, AutoTriggerTimeout: 0.04 }); // acquire without waiting for a trigger
   // The generator: a sine at the amplitude and offset the Generator page has, output on.
-  await conns.aux!.call('LCI_FGEN_ConfigureStandardWaveform', { InstrumentHandle: handles.gen, WaveformFunction: 'Sine', Frequency: plan[0] });
+  await conns.aux!.call('LCI_FGEN_ConfigureStandardWaveform', { InstrumentHandle: handles.gen, WaveformFunction: 'Sine', Frequency: f });
   await conns.aux!.call('LCI_FGEN_Run', { InstrumentHandle: handles.gen });
-  let skipped = 0;
-  for (let k = 0; k < plan.length && sweeping(); k++) {
-    const f = plan[k];
-    patchBode({ at: f });
-    const p = await point(c, h, f, chans, b.coup);
-    if (p) patchBode({ points: [...get().bode.points, p] });
-    else if (sweeping()) skipped++;
-    patchBode({ progress: (k + 1) / plan.length });
-  }
-  return skipped;
+  return chans;
 }
 
-// One frequency: the generator there, a record that fits it, the settle, then records until both channels are
-// ranged; null when they never are (or the sweep stopped).
-async function point(c: VbConn, h: number, f: number, chans: BodeChan[], coup: 'AC' | 'DC'): Promise<BodePt | null> {
+// One frequency: the generator there, a record that fits it, the settle; then its records and their ranging.
+async function recorder(c: VbConn, h: number, f: number, chans: BodeChan[], coup: 'AC' | 'DC'): Promise<BodeRecorder> {
   await conns.aux!.call('LCI_FGEN_ConfigureStandardWaveform', { InstrumentHandle: handles.gen, Frequency: f });
   const acq = bodeRecord(f);
   await c.call('LCI_MSO_Stop', { InstrumentHandle: h }); // ConfigureTiming after a capture needs it (−375907)
   await c.call('LCI_MSO_ConfigureTiming', { InstrumentHandle: h, SampleRate: pickRate(acq, bodePoints(get().via)), AcquisitionTime: acq, PretriggerTime: acq / 2 }); // the trigger mid-record: the device refuses a pretrigger under one tick (0 included)
-  await sleep(bodeSettle(f) * 1000);
-  for (let tries = 0; tries < TRIES && sweeping(); tries++) {
-    const r = await record(c, h);
-    const traces = r ? readTraces(r, 0) : [], [a, b] = chans.map((x) => traces.find((t) => t.ch === x.i)?.frame);
-    if (!a || !b) return null;
-    if (await rerange(c, [a, b], chans, coup)) continue;
-    if (a.clipped || b.clipped) return null; // at the largest V/div and still clipped
-    const p = bodeTone(a, b, f);
-    return Number.isFinite(p.db) && Number.isFinite(p.ph) ? p : null;
-  }
-  return null;
+  await sweeper.wait(bodeSettle(f));
+  return {
+    async record() {
+      const r = await record(c, h);
+      const traces = r ? readTraces(r, 0) : [], [a, b] = chans.map((x) => traces.find((t) => t.ch === x.i)?.frame);
+      return a && b ? [a, b] : null;
+    },
+    // Each channel's next V/div from its record; a change is sent.
+    async rerange(frames) {
+      let moved = false;
+      for (const [k, x] of chans.entries()) {
+        const next = bodeRange(bodeSteps(x.probe), x.vdiv, peakOf(frames[k].volts), !!frames[k].clipped);
+        if (next === null) continue;
+        x.vdiv = next;
+        moved = true;
+        await c.call('LCI_MSO_ConfigureAnalogChannel', chanArgs(x, coup));
+      }
+      return moved;
+    },
+  };
 }
-
-// Each channel's next V/div from its record (bodeRange); a change is sent. Whether any moved (then record again).
-async function rerange(c: VbConn, frames: Frame[], chans: BodeChan[], coup: 'AC' | 'DC') {
-  let moved = false;
-  for (const [k, x] of chans.entries()) {
-    const next = bodeRange(x.vdiv, x.probe, peakOf(frames[k].volts), !!frames[k].clipped);
-    if (next === null) continue;
-    x.vdiv = next;
-    moved = true;
-    await c.call('LCI_MSO_ConfigureAnalogChannel', chanArgs(x, coup));
-  }
-  return moved;
-}
-
-const peakOf = (v: Float32Array) => { let p = 0; for (let j = 0; j < v.length; j++) p = Math.max(p, Math.abs(v[j])); return p; };
 
 // One acquisition of the record: Run, then Read until it completes (the daemon holds a Read ~250 ms, then answers
 // TimedOut and stays armed), then Stop; null when the sweep stopped meanwhile.
@@ -129,7 +87,7 @@ async function record(c: VbConn, h: number): Promise<ScopeRead | null> {
     for (;;) {
       const r = await c.call<ScopeRead>('LCI_MSO_Read', { InstrumentHandle: h }, READ_MS);
       if (!r.TimedOut) return r;
-      if (!sweeping()) return null;
+      if (!sweeper.sweeping()) return null;
     }
   } finally {
     await c.call('LCI_MSO_Stop', { InstrumentHandle: h }).catch(() => {});

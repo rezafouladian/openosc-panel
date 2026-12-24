@@ -2,13 +2,14 @@
 // and `ps` slices into LCI calls (diffed, as the ZOYI side does with SCPI) and writes the device's answers back.
 // Separate from the ZOYI store (../store.ts): the two never run at once, and neither knows the other's model.
 import { create } from 'zustand';
-import { IMP_R, type BodePt } from '../bodeMath';
-import { NO_SAVED, type BodeKept } from '../bodeRefs';
+import { IMP_R } from '../bodeMath';
+import type { BodeKept } from '../bodeRefs';
+import { BODE_PAGE, CHAN_BODE, type ChanBode } from '../bodeSweep';
 import type { FftSpan, FftWindow } from '../fft';
 import type { Persist } from '../device';
 import { CH_MATH_OFF, type ChMath, type Interp } from '../frame';
 import { METER_LOG, type MeterLogState } from '../meterLog';
-import type { BodeRan, CursorMode, FftScale, SaveState, XyStyle } from '../store';
+import type { CursorMode, FftScale, SaveState, XyStyle } from '../store';
 import { dropMark } from '../scopeAnalysis';
 import { BUS_SLOTS, type VbBus, type VbBuses } from './bus';
 import { ANALYSIS_VIEW, keepView, oneOf, PLOT_VIEW } from '../viewPrefs';
@@ -18,13 +19,6 @@ import { DIG_LINES, PATTERN_ANY, PS_LIMITS, type VbCmp, type VbDmmFunc, type VbP
 export type VbTab = 'dmm' | 'scope' | 'gen' | 'ps';
 // The pages: the four instruments, and the Bode sweep (the generator and the scope together: io/bode.ts).
 export type VbPage = VbTab | 'bode';
-// The Bode sweep: its settings (as the ZOYI's), progress, the points measured (wrapped phase) and the plan and channels
-// they were swept with (`ran`: the settings may change after), the input and output channels (0–3) and their coupling.
-export type VbBode = {
-  start: number; stop: number; custom: boolean; ppd: number; count: number;
-  running: boolean; stopping: boolean; progress: number; at: number | null;
-  points: BodePt[]; ran: BodeRan | null; inp: number; out: number; coup: 'AC' | 'DC';
-};
 type VbLinkState = 'disconnected' | 'connecting' | 'connected';
 // imp: the input's impedance (Ω); bwLimit: the 20 MHz bandwidth limit (else the device's full bandwidth).
 export type VbChannel = { on: boolean; vdiv: number; offsetDiv: number; probe: 1 | 10; coup: 'DC' | 'AC'; imp: 50 | 1e6; bwLimit: boolean };
@@ -99,7 +93,7 @@ export type VbState = BodeKept & {
   gen: { shape: VbShape; freq: number; amp: number; offset: number; duty: number; out: boolean };
   ps: { out: PsOut[]; on: boolean; tracking: boolean };
   psRead: PsRead[] | null; // null while the outputs are off (the daemon reads nothing then)
-  bode: VbBode; bodeCursors: boolean;
+  bode: ChanBode; bodeCursors: boolean;
 
   patch: <K extends 'dmm' | 'scope' | 'gen' | 'ps'>(k: K, p: Partial<VbState[K]>) => void;
   set: (p: Partial<VbState>) => void;
@@ -144,7 +138,7 @@ export const VB_INITIAL = {
   gen: { shape: 'Sine' as VbShape, freq: 1000, amp: 1, offset: 0, duty: 50, out: false },
   ps: { out: PS_LIMITS.map((l) => ({ v: 0, i: l.i[0] })), on: false, tracking: false },
   psRead: null,
-  bode: { start: 10, stop: 100_000, custom: false, ppd: 10, count: 100, running: false, stopping: false, progress: 0, at: null, points: [], ran: null, inp: 0, out: 1, coup: 'AC' } as VbBode,
+  bode: CHAN_BODE,
   bodeCursors: false,
   bodeRestored: {},
 } satisfies Omit<VbState, 'patch' | 'set' | PageKeys>;
@@ -157,7 +151,7 @@ export const useVb = create<VbState>((set) => ({
   savedOffer: null,
   saveState: { kind: 'idle' },
   restored: null,
-  bodeSaved: NO_SAVED, bodeNorm: null, bodeUnstored: false,
+  ...BODE_PAGE,
   patch: (k, p) => set((s) => ({ [k]: { ...s[k], ...p } }) as Partial<VbState>),
   set: (p) => set(p),
 }));

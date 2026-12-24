@@ -1,7 +1,7 @@
 // The Bode references (R1/R2) and the last finished sweeps of one instrument: kept in its store's `BodeKept` fields and
 // in the browser (one localStorage key, a few KB), read at `start` and written whenever `bodeSaved` changes. A write
 // that fails says so and the copy in memory stays. Two tabs: the last write wins. The ZOYI's is bodeSaved.ts, the
-// VirtualBench's vb/io/bode.ts.
+// VirtualBench's and the Tektronix's in bodeSweep.ts.
 import type { BodePt } from './bodeMath';
 import { parseSaved, refFromCsv, refPts, savedJson, type BodeKept, type BodeKey, type LastSweep, type RefPt, type Slots } from './bodeRefs';
 import { t } from './i18n';

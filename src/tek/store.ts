@@ -2,6 +2,8 @@
 // commands (diffed, as the VirtualBench side does) and writes the scope's answers back. Separate from the other
 // panels' stores: only one runs at a time.
 import { create } from 'zustand';
+import type { BodeKept } from '../bodeRefs';
+import { BODE_PAGE, CHAN_BODE, type ChanBode } from '../bodeSweep';
 import { METER_LOG, type MeterLogState } from '../meterLog';
 import type { Persist } from '../device';
 import type { Interp } from '../frame';
@@ -16,10 +18,11 @@ type TekLink = 'disconnected' | 'connecting' | 'connected';
 // lines: digital lines (0 without the MSO option); afg: the AFG option (*OPT?), with AUX OUT's choice of it; dvm: the
 // DVM option; rf: an MDO's spectrum analyzer, its highest frequency (Hz, 0 without one)
 type TekInfo = { maker: string; model: string; serial: string; fw: string; channels: number; lines: number; bandwidth: number; via: TekVia; link: string; afg: boolean; dvm: boolean; rf: number };
-// The pages: the scope, the spectrum analyzer (MDO), the DVM and the AFG with AUX OUT (each only with its option).
-export type TekPage = 'scope' | 'spectrum' | 'dvm' | 'afg';
+// The pages: the scope, the spectrum analyzer (MDO), the DVM, the AFG with AUX OUT and the Bode
+// sweep of the two together (each only with its option).
+export type TekPage = 'scope' | 'spectrum' | 'dvm' | 'afg' | 'bode';
 
-export type TekState = AnalysisState & XyState & {
+export type TekState = AnalysisState & XyState & BodeKept & {
   link: TekLink;
   info: TekInfo | null;
   error: string | null;
@@ -37,6 +40,7 @@ export type TekState = AnalysisState & XyState & {
   // The spectrum analyzer's settings (synced as `afg`), rfSeq: bumped as its traces change (io/rf.ts), and the panel's
   // two markers (Hz).
   rf: TekRf; rfSeq: number; rfMarks: { on: boolean; a: number; b: number };
+  bode: ChanBode; bodeCursors: boolean; // the Bode sweep (io/bode.ts)
   tab: TekPage;
   frameSeq: number; // captures read: the plot redraws on it
   // The plot, view-only: interpolation, persistence (ms, 0 off), the capture shown (0 the scope's own, k ≥ 1 the k-th
@@ -66,16 +70,18 @@ export const TEK_INITIAL = {
   dvm: { mode: 'OFF', src: 0, auto: false } satisfies TekDvm as TekDvm,
   dvmReading: null as TekDvmReading | null, dvmCount: 0, dvmNote: null as string | null, dvmRanging: false, dvmPaused: false, dvmLog: METER_LOG, dbRef: null as number | null,
   rf: RF_INITIAL, rfSeq: 0, rfMarks: { on: false, a: NaN, b: NaN },
+  bode: CHAN_BODE, bodeCursors: false, bodeRestored: {},
   tab: 'scope' as TekPage,
   frameSeq: 0,
   interp: 'sinc' as Interp, persist: 0 as Persist, back: 0, refSeq: 0,
   trigState: '',
   ...XY_OFF,
   ...analysisDefaults(),
-} satisfies Omit<TekState, 'patch' | 'set'>;
+} satisfies Omit<TekState, 'patch' | 'set' | keyof typeof BODE_PAGE>;
 
 export const useTek = create<TekState>((set) => ({
   ...TEK_INITIAL,
+  ...BODE_PAGE,
   patch: (k, p) => set((s) => ({ [k]: { ...s[k], ...p } }) as Partial<TekState>),
   set: (p) => set(p),
 }));

@@ -1,6 +1,7 @@
 // Tektronix MDO3000 / MDO4000 / MSO-DPO4000 scopes: the SCPI response format, the waveform preamble and data, the
 // panel's settings and the values the scope accepts. Pure, no device access (src/tek/io talks to the scope).
 // Programmer manual: "MDO4000/B, MSO/DPO4000B and MDO3000 Series Oscilloscopes Programmer Manual" (Rev A).
+import { bodeSettle } from '../bodeSweep';
 import type { Frame, Interp } from '../frame';
 import { logicRuns, type Logic } from '../lanes';
 import { N_ } from '../i18n';
@@ -409,3 +410,9 @@ export function dvmReadingOf(u: readonly (string | Uint8Array)[], d: TekDvm): Te
 // the queue (350 "Queue overflow"). The panel shows them on the DVM's readout, not as errors.
 export const eventCode = (e: string) => parseInt(e, 10);
 export const isMeasEvent = (e: string) => { const k = eventCode(e); return (k >= 540 && k < 560) || (k >= 2200 && k < 2240) || k === 350; };
+
+// ---------------------------------------------------------------- Bode (io/bode.ts)
+// A point's timebase: at least four periods on the screen's 10 divisions (4 to 10 with the 1-2-4 steps).
+export const bodeTdiv = (f: number) => TDIVS.find((x) => DIVS_X * x >= 3.999 / f) ?? TDIVS[TDIVS.length - 1];
+// A sweep's time (s), from the MDO3104's: the settle, the acquisition, two waveforms.
+export const tekBodeEta = (plan: number[]) => plan.reduce((s, f) => s + bodeSettle(f) + 0.37 + 1.2 * DIVS_X * bodeTdiv(f), 0);

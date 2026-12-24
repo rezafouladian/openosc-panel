@@ -4,7 +4,7 @@
 // edge's coupling is refused while another type is on (221), and setup and hold's data on its clock's source; a source
 // made the clock leaves the pattern and the data. It fires whatever is set (the signals sit at the trigger).
 type Row = [RegExp, ((m: RegExpExecArray) => string) | null, ((m: RegExpExecArray, arg: string) => void) | null];
-type Env = { header: (path: string) => RegExp; f: (v: number) => string; event: (code: number, text: string) => void; long: () => boolean; dig: { thr: number[] } };
+type Env = { header: (path: string) => RegExp; f: (v: number) => string; event: (code: number, text: string) => void; long: () => boolean; dig: { thr: number[] }; reach: (k: number) => number };
 
 const WORDS: Record<string, string[]> = {
   slope: ['RISe', 'FALL', 'EITHer'], coup: ['DC', 'AC', 'HFRej', 'LFRej', 'NOISErej'], mode: ['AUTO', 'NORMal'], type: ['EDGE', 'LOGIc', 'PULSe', 'BUS', 'VIDeo'],
@@ -43,7 +43,7 @@ export class FakeTrig {
   get mode() { return this.word.MODe[1].toUpperCase(); }
   get type() { return this.word.TYPe[1].toUpperCase(); }
 
-  table({ header, f, event, long, dig }: Env): Row[] {
+  table({ header, f, event, long, dig, reach }: Env): Row[] {
     const say = (w: string) => (long() ? w.toUpperCase() : short(w)), bad = (what: string) => event(141, `Invalid character data; Invalid enumeration; ${what}`);
     const words = Object.keys(this.word).map((path): Row => [header(`TRIGger:A:${path}`), () => say(this.word[path][1]), (_m, a) => {
       const u = a.toUpperCase(), w = WORDS[this.word[path][0]].find((x) => x.toUpperCase().startsWith(u) && u.startsWith(short(x)));
@@ -60,12 +60,14 @@ export class FakeTrig {
     }]);
     const source = (path: string, ok: RegExp): Row => [header(`TRIGger:A:${path}:SOUrce`), () => this.src, (_m, a) => { const u = a.toUpperCase(); if (ok.test(u)) this.src = u; else bad(`${path}:SOUrce ${a}`); }];
     const any = /^(CH[1-4]|D(\d|1[0-5])|LINE)$/, channel = /^CH[1-4]$/;
+    // Within ±8 divisions as read; the level itself stays, and is back with the V/div (live).
+    const shown = (k: number, v: number) => f(Math.min(reach(k), Math.max(-reach(k), v)));
     const lower = (k: number, v: number) => { this.levels[k] = v; this.uppers[k] = Math.max(this.uppers[k], v); };
     const upper = (k: number, v: number) => { this.uppers[k] = v; this.levels[k] = Math.min(this.levels[k], v); };
     return [
       ...words, ...times, source('EDGE', any), source('PULSEWidth', any), source('TIMEOut', any), source('RUNT', channel), source('TRANsition', channel), source('VIDeo', channel),
-      [/^TRIG(?:GER)?:A:(?:LEV(?:EL)?|LOW(?:ERTHRESHOLD)?):CH([1-4])$/, (m) => f(this.levels[+m[1] - 1]), (m, a) => lower(+m[1] - 1, +a)],
-      [/^TRIG(?:GER)?:A:UPP(?:ERTHRESHOLD)?:CH([1-4])$/, (m) => f(this.uppers[+m[1] - 1]), (m, a) => upper(+m[1] - 1, +a)],
+      [/^TRIG(?:GER)?:A:(?:LEV(?:EL)?|LOW(?:ERTHRESHOLD)?):CH([1-4])$/, (m) => shown(+m[1] - 1, this.levels[+m[1] - 1]), (m, a) => lower(+m[1] - 1, +a)],
+      [/^TRIG(?:GER)?:A:UPP(?:ERTHRESHOLD)?:CH([1-4])$/, (m) => shown(+m[1] - 1, this.uppers[+m[1] - 1]), (m, a) => upper(+m[1] - 1, +a)],
       [/^TRIG(?:GER)?:A:LEV(?:EL)?:D(\d+)$/, (m) => f(dig.thr[+m[1] < 8 ? 0 : 1]), (m, a) => { dig.thr[+m[1] < 8 ? 0 : 1] = +a; }],
       [header('TRIGger:A:PULSEWidth:LOWLimit'), () => f(this.limits[0]), (_m, a) => { this.limits = [+a, Math.max(this.limits[1], +a)]; }],
       [header('TRIGger:A:PULSEWidth:HIGHLimit'), () => f(this.limits[1]), (_m, a) => { this.limits = [Math.min(this.limits[0], +a), +a]; }],

@@ -1,51 +1,21 @@
-// The VirtualBench Bode page: the shared view (views/BodeView.tsx) over io/bode.ts's sweep, with the input and output
-// channels picked from the scope's, and their coupling.
-import { fmtHz, fmtVolt } from '../../format';
+// The VirtualBench Bode page: the shared view (views/ChanBode.tsx) over io/bode.ts's sweep.
+import { useShallow } from 'zustand/react/shallow';
+import type { ChanBode } from '../../bodeSweep';
 import { t } from '../../i18n';
-import { Row, Seg, Select } from '../../ui';
-import { SweepWiring, type BodeCtl } from '../../views/BodeKit';
-import type { RefsCtl } from '../../views/BodeRefs';
-import { BodeView, useSweepView } from '../../views/BodeView';
+import { ChanBodeView } from '../../views/ChanBode';
 import * as vb from '../io';
 import { GEN_SINE_MAX, vbBodeEta } from '../model';
-import { useVb, type VbBode as Sweep } from '../store';
+import { useVb } from '../store';
 
-const setBode = (p: Partial<Sweep>) => { const s = useVb.getState(); s.set({ bode: { ...s.bode, ...p } }); };
-const name = (i: number) => `CH${i + 1}`;
+const setBode = (p: Partial<ChanBode>) => { const s = useVb.getState(); s.set({ bode: { ...s.bode, ...p } }); };
+const setCursors = (bodeCursors: boolean) => useVb.getState().set({ bodeCursors });
 
 export function VbBode() {
-  const b = useVb((s) => s.bode), via = useVb((s) => s.via), cursors = useVb((s) => s.bodeCursors);
-  const gen = useVb((s) => s.gen);
-  const refs: RefsCtl = { saved: useVb((s) => s.bodeSaved), norm: useVb((s) => s.bodeNorm), restored: useVb((s) => s.bodeRestored), keeper: vb.bodeKept };
-  // The channels the result was swept with: the pickers may have moved since.
-  const [inp, out] = (b.points.length ? b.ran?.chans : null) ?? [b.inp, b.out];
-  const view = useSweepView({ points: b.points, ran: b.points.length ? b.ran : null, refs, gain: t('Gain {out}/{inp}', { out: name(out), inp: name(inp) }), file: 'virtualbench-bode' });
-  const ctl: BodeCtl = {
-    sweep: b, set: setBode, sineMax: GEN_SINE_MAX, eta: (plan) => vbBodeEta(plan, via),
-    run: () => void vb.vbBodeSweep(), stop: vb.vbBodeStop, cursors, setCursors: (bodeCursors) => useVb.getState().set({ bodeCursors }),
-  };
-  const limits = [
-    t('Sine, up to {top}, at the Generator page\'s amplitude ({amp} Vpp) and offset ({offset}). Its output turns on for the sweep and goes back as it was after.', { top: fmtHz(GEN_SINE_MAX, true), amp: gen.amp.toFixed(2), offset: fmtVolt(gen.offset) }),
-    t('Both channels come from one acquisition: the phase needs no trigger.'),
-    t('AC coupling: the two channels\' own low-frequency roll-off cancels in the ratio. DC: a gain at 0 Hz too, if the circuit\'s output stays within the range.'),
-    t('Margins assume {out}/{inp} is an open-loop gain: meaningless for a filter.', { out: name(b.out), inp: name(b.inp) }),
-    t('A narrow peak can fall between points: raise points / decade.'),
-    t('Accuracy and timing not yet measured on a live VirtualBench.'),
-  ];
+  const { b, via, cursors, gen, channels } = useVb(useShallow((s) => ({ b: s.bode, via: s.via, cursors: s.bodeCursors, gen: s.gen, channels: s.info?.channels ?? 4 })));
+  const kept = useVb(useShallow((s) => ({ bodeSaved: s.bodeSaved, bodeNorm: s.bodeNorm, bodeRestored: s.bodeRestored, bodeUnstored: s.bodeUnstored })));
   return (
-    <BodeView {...view} ctl={ctl} refs={refs} limits={limits} wiring={<SweepWiring gen="FGEN" inp={name(b.inp)} out={name(b.out)} />} field={<Channels b={b} />} />
-  );
-}
-
-// The input and output channels (two different ones of the device's) and their coupling.
-function Channels({ b }: { b: Sweep }) {
-  const n = useVb((s) => s.info?.channels ?? 4);
-  const opts = (other: number) => Array.from({ length: n }, (_, i) => ({ id: i, label: name(i), disabled: i === other }));
-  return (
-    <>
-      <Row label={t('Input')}><Select label={t('Input channel')} value={b.inp} options={opts(b.out)} onChange={(inp) => setBode({ inp })} /></Row>
-      <Row label={t('Output')}><Select label={t('Output channel')} value={b.out} options={opts(b.inp)} onChange={(out) => setBode({ out })} /></Row>
-      <Row label={t('Coupling')}><Seg size="xs" value={b.coup} options={[{ id: 'AC', label: 'AC' }, { id: 'DC', label: 'DC' }]} onChange={(coup) => setBode({ coup })} /></Row>
-    </>
+    <ChanBodeView b={b} set={setBode} channels={channels} kept={kept} keeper={vb.bodeKept} file="virtualbench-bode"
+      gen={{ name: 'FGEN', amp: gen.amp, offset: gen.offset, max: GEN_SINE_MAX }} notes={[t('Accuracy and timing not yet measured on a live VirtualBench.')]}
+      eta={(plan) => vbBodeEta(plan, via)} run={() => void vb.vbBodeSweep()} stop={vb.vbBodeStop} cursors={cursors} setCursors={setCursors} />
   );
 }

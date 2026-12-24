@@ -28,7 +28,8 @@ import { dataReady, deepRate, joinedSpans, mainRead, readThumb, THUMB_POINTS, zo
 import { deepOf, devFft } from '../src/vb/io/index.ts';
 import { devFftArgs, devSpectrum, DEV_FFT_POINTS } from '../src/vb/devFft.ts';
 import { findPeak, spectrumOf } from '../src/fft.ts';
-import { bodeRange, VB_SHAPES, voltsPerCode } from '../src/vb/model.ts';
+import { bodeRange } from '../src/bodeSweep.ts';
+import { bodeSteps, VB_SHAPES, voltsPerCode } from '../src/vb/model.ts';
 import { bodeKept, vbBodeStop, vbBodeSweep } from '../src/vb/io/index.ts';
 import { NO_SAVED, parseSaved } from '../src/bodeRefs.ts';
 import { sweepCsv } from '../src/views/bodeText.ts';
@@ -1562,11 +1563,11 @@ await until(() => vb().stat === 'STOP' && fake.acq.state === 0, 'leaving the sco
 // Bode: the ranging rule, then the generator into CH2 (its output) and CH4 (the simulator's RC low-pass at DUT_FC):
 // gain and phase against the circuit's, the page held while it runs, Stop, and the scope and generator as before.
 {
-  assert.equal(bodeRange(10, 10, 25, false), null, 'a peak of 2.5 div keeps the V/div');
-  assert.equal(bodeRange(10, 10, 25, true), 20, 'clipped: a step up');
-  assert.equal(bodeRange(50, 10, 400, true), null, 'clipped at the largest: nothing to step to');
-  assert.equal(bodeRange(10, 10, 0.5, false), 0.2, 'small: the smallest V/div holding it within 3 div');
-  assert.equal(bodeRange(0.2, 10, 0.5, false), null, 'and then kept');
+  assert.equal(bodeRange(bodeSteps(10), 10, 25, false), null, 'a peak of 2.5 div keeps the V/div');
+  assert.equal(bodeRange(bodeSteps(10), 10, 25, true), 20, 'clipped: a step up');
+  assert.equal(bodeRange(bodeSteps(10), 50, 400, true), null, 'clipped at the largest: nothing to step to');
+  assert.equal(bodeRange(bodeSteps(10), 10, 0.5, false), 0.2, 'small: the smallest V/div holding it within 3 div');
+  assert.equal(bodeRange(bodeSteps(10), 0.2, 0.5, false), null, 'and then kept');
 
   const scope0 = vb().scope, gen0 = vb().gen, chans0 = JSON.stringify(fake.ch), timing0 = JSON.stringify(fake.timing), auto0 = fake.autoTimeout;
   const asBefore = (what: string) => {

@@ -14,6 +14,7 @@ import { TEK_INITIAL, tekView, useTek, type TekState } from '../store';
 import { NoAnswer, QUERY_MS, TekConn, wsLink } from './conn';
 import { dropCaptures, recordPass, scopeData, type TekTrace } from './captures';
 import { clearDvm, dvmChanged, readDvm, showDvmEvents } from './dvm';
+import { bodeKept, sweepWith, tekBodeStop } from './bode';
 import { readRf, startRf } from './rf';
 import { pickUsb, usbLink, type UsbTmcKind } from '../../io/usbtmc';
 import { vxi11Link } from './vxi11';
@@ -50,7 +51,7 @@ function remoteOpt<K extends 'afg' | 'dvm' | 'rf'>(k: K, v: TekState[K] | null) 
   optSent[k] = get()[k];
 }
 function remote({ scope, afg, dvm, rf, asked }: Settings) {
-  if (asked !== sent) return;
+  if (holding || asked !== sent) return;
   applying = true;
   try {
     // A change made on the scope (a probe's gain, a coupling…) may change the scaling: preambles are read again.
@@ -171,6 +172,7 @@ export async function dvmReset() {
 }
 export { clearHistory, clearPersist, clearRef, freezeRef, historyOn, loadRefCsv, resetStats, scopeData, showHistory } from './captures';
 export { rfData } from './rf';
+export { bodeKept, tekBodeStop } from './bode';
 export { dvmCsv, dvmFull, dvmLog, dvmTrend, pauseDvm } from './dvm';
 
 export async function force() {
@@ -239,6 +241,46 @@ async function switchRf() {
   }
 }
 useTek.subscribe((s, prev) => { if (s.tab !== prev.tab && s.link === 'connected' && !applying) void switchRf(); });
+
+// ---------------------------------------------------------------- the Bode sweep
+// The scope and the AFG are its alone while it runs: no settings are read into the panel, whose own (the store's) go back
+// after, whatever the sweep changed or the scope moved with it (a trigger level follows its channel's V/div): the
+// scope's settings are read and the differences sent, until none are left. The AFG's output goes back first.
+let holding: Promise<void> | null = null, parked = false; // parked: the capture loop has seen it and reads nothing
+async function withScopeHeld(run: (c: TekConn) => Promise<void>) {
+  const c = conn;
+  if (!c) return;
+  flush(); // edits not sent yet, before it
+  while (flushing) await flushing;
+  // Its pass under way ends first: a waveform asked of a channel the sweep turned off is never answered.
+  while (!parked && !c.closed) await sleep(5);
+  const { scope, afg, dvm, rf } = get(), [after] = await c.query('ACQuire:STOPAfter?');
+  sent++; // a reading on its way is dropped
+  try {
+    await run(c);
+  } finally {
+    if (!c.closed) {
+      await c.write([...(afg.out ? [] : ['AFG:OUTPut:STATE OFF']), `ACQuire:STOPAfter ${after}`]);
+      for (let tries = 0; tries < 3; tries++) {
+        const now = await readSettings(c);
+        const cmds = [...afgCommands(now.afg ?? afg, afg), ...settingCommands(now.scope, scope), ...dvmCommands(now.dvm ?? dvm, dvm), ...rfCommands(now.rf ?? rf, rf)];
+        if (!cmds.length) break;
+        await c.write(cmds);
+      }
+      report(await c.errors());
+    }
+    sent++;
+    invalidate();
+  }
+}
+export function tekBodeSweep() {
+  if (holding || !conn || !get().info?.afg) return Promise.resolve();
+  parked = false;
+  holding = sweepWith(withScopeHeld).finally(() => { holding = null; });
+  return holding;
+}
+// A page picked: not while a sweep runs, which keeps its own.
+export const setTab = (tab: TekState['tab']) => { if (!get().bode.running) set({ tab }); };
 
 // The spectrum's own buttons: the reference level set once from the input's level, and the Average, Max hold and Min
 // hold traces started over. What the scope sets is read back within a second.
@@ -316,7 +358,7 @@ async function newCapture(c: TekConn, n: number, lines: number, w: Watch) {
 
 // A pass's captures; null: read again (also a stopped scope's capture); undefined: nothing to read yet.
 async function nextPass(c: TekConn, n: number, lines: number, w: Watch, seq: number) {
-  if (get().tab !== 'scope') { await elsewhere(c, w); return undefined; }
+  if (holding || get().tab !== 'scope') { await elsewhere(c, w); return undefined; }
   if (!(await newCapture(c, n, lines, w))) { await sleep(15); return undefined; }
   return readPass(c, w, seq);
 }
@@ -324,6 +366,7 @@ async function nextPass(c: TekConn, n: number, lines: number, w: Watch, seq: num
 // Another page shown (the spectrum, the DVM, the AFG): no waveforms, the settings still read once a second (changes made on the
 // scope); the spectrum's traces and the DVM read at their own pace; back on the scope, the capture is read afresh.
 async function elsewhere(c: TekConn, w: Watch) {
+  if (holding) { wake = parked = true; return sleep(50); }
   if (performance.now() - w.polled > SETTINGS_POLL_MS && !flushing) {
     w.polled = performance.now();
     remote(await readSettings(c));
@@ -539,6 +582,7 @@ export async function connect(to: TekTarget) {
   startRf(false);
   pre = [];
   dropCaptures();
+  bodeKept.start();
   preDig = null;
   wide = false;
   let c: TekConn | null = null;
@@ -585,10 +629,12 @@ function lost(s: number, why: string) {
   session++;
   conn = null;
   set({ link: 'disconnected' });
-  fail(`The Tektronix link was lost: ${why}`);
+  fail(`The Tektronix link was lost: ${why}${holding ? '. The Bode sweep was cut off: the generator\'s output may still be on, with the sweep\'s settings' : ''}`);
 }
 
+// A sweep first ends its point and puts the scope and the AFG back.
 export function disconnect() {
+  if (holding) { tekBodeStop(); void holding.finally(disconnect); return; }
   session++;
   void conn?.closeAfterPending(curveLimit(get().scope.recLen));
   conn = null;

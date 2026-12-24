@@ -1,6 +1,6 @@
 // The Tektronix panel's frame: the ZOYI and VirtualBench panels' header, status bar and toast around the scope and,
-// with their options, its DVM, spectrum analyzer and generator (a tab each).
-import { Activity, AudioWaveform, Gauge, Radio } from 'lucide-react';
+// with their options, its DVM, spectrum analyzer, generator and Bode sweep (a tab each).
+import { Activity, AudioWaveform, ChartSpline, Gauge, Radio } from 'lucide-react';
 import { fmtHz } from '../../format';
 import { N_, t } from '../../i18n';
 import { ErrorNote } from '../../ui';
@@ -10,11 +10,12 @@ import { HeaderTabs, LinkUp, OutputBadge, PanelHeader, StatusLine } from '../../
 import { LanguagePicker, ReadoutFonts, ThemePicker } from '../../views/Pickers';
 import { FrameRate } from '../../views/ScopeRun';
 import { ViewCatch } from '../../views/ViewCatch';
-import { disconnect } from '../io';
+import { disconnect, setTab } from '../io';
 import { afgFn } from '../model';
 import { fmtRfHz } from '../rf';
 import { useTek, type TekPage, type TekState } from '../store';
 import { AFG_LABEL, TekAfgView } from './TekAfg';
+import { TekBodeView } from './TekBode';
 import { TekDvmView } from './TekDvm';
 import { TekScopeView } from './TekScope';
 import { TekSpectrumView } from './TekSpectrum';
@@ -25,6 +26,7 @@ const TABS: { id: TekPage; label: string; icon: React.ReactNode; body: () => Rea
   { id: 'scope', label: N_('Oscilloscope'), icon: <Activity size={15} />, body: TekScopeView },
   { id: 'spectrum', label: N_('Spectrum'), icon: <Radio size={15} />, body: TekSpectrumView, opt: 'rf' },
   { id: 'afg', label: N_('Generator'), icon: <AudioWaveform size={15} />, body: TekAfgView, opt: 'afg' },
+  { id: 'bode', label: N_('Bode'), icon: <ChartSpline size={15} />, body: TekBodeView, opt: 'afg' },
 ];
 
 type Info = TekState['info'];
@@ -65,9 +67,9 @@ export function TekErrorToast() {
 
 // The scope and, with their options, the DVM, the spectrum analyzer and the generator.
 function Tabs() {
-  const tab = useTek((s) => s.tab), info = useTek((s) => s.info);
-  const tabs = TABS.filter((x) => !x.opt || info?.[x.opt]).map((x) => ({ ...x, label: t(x.label) }));
-  return <HeaderTabs tabs={tabs} current={tab} onPick={(id) => useTek.getState().set({ tab: id })} />;
+  const tab = useTek((s) => s.tab), info = useTek((s) => s.info), sweeping = useTek((s) => s.bode.running); // a sweep keeps its page
+  const tabs = TABS.filter((x) => !x.opt || info?.[x.opt]).map((x) => ({ ...x, label: t(x.label), off: sweeping && tab !== x.id }));
+  return <HeaderTabs tabs={tabs} current={tab} onPick={setTab} />;
 }
 
 // The AFG output on while another page is shown: a badge that leads to the generator.
@@ -75,7 +77,7 @@ function AfgBadge() {
   const g = useTek((s) => (s.info?.afg && s.afg.out && s.tab !== 'afg' ? s.afg : null));
   if (!g) return null;
   const settings = `${t(AFG_LABEL[g.fn])}${afgFn(g.fn).maxHz ? ` ${fmtHz(g.freq, true)}` : ''}`;
-  return <OutputBadge name="AFG" settings={settings} title={`${t('The AFG output is on')}: ${settings}`} onClick={() => useTek.getState().set({ tab: 'afg' })} />;
+  return <OutputBadge name="AFG" settings={settings} title={`${t('The AFG output is on')}: ${settings}`} onClick={() => setTab('afg')} />;
 }
 
 // The frames read, the scope's and the spectrum's, for the status bar's frames/s.
