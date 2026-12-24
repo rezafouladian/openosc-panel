@@ -14,6 +14,7 @@ import { decodeCall, encodeReply, type Value } from '../src/vb/thrift.ts';
 import { framed, framedCut } from '../src/vb/io/pipes.ts';
 import { Inbox } from '../src/inbox.ts';
 import { listening } from './fake-net.mts';
+import { DigError, FakeDig } from './vb-fake-dig.mts';
 import { BusError, busLine, busPeriod, FakeBuses, type Rec } from './vb-fake-bus.mts';
 
 const RANGES = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 0.02];
@@ -88,11 +89,18 @@ export class FakeVb {
   current = { jack: 0, amps: 0 }; // a current into one of the two inputs
   product = 30686; // another model's ID, for its limits
   gen = { shape: 0, freq: 1000, duty: 50, amp: 2, offset: 0, running: false };
+  pins = new FakeDig(); // digital I/O, SPI and I2C
   ps = { v: [0, 0, 0], i: [0.5, 0.5, 0.5], on: false, tracking: false };
 
   // ---- one call; throws LciError for the device's refusals
   handle(conn: number, method: Method, a: Req): Value | undefined {
     this.calls.push({ method, args: a });
+    const io = method.match(/^LCI_(Dig|SPI|I2C)_(\w+)/);
+    if (io) {
+      try { return this.pins.handle(conn, io[1] as 'Dig' | 'SPI' | 'I2C', io[2], a); } catch (e) {
+        throw e instanceof DigError ? new LciError(e.code, '{}') : e;
+      }
+    }
     const inst = method.match(/^LCI_(MSO|DMM|FGEN|PS)_/)?.[1].toLowerCase();
     if (method.endsWith('_Initialize')) return this.init(conn, inst!, a);
     if (method === 'LCI_GetNextEvent') return this.nextEvent(a.InstrumentHandleIn as number);
@@ -119,6 +127,7 @@ export class FakeVb {
   }
 
   dropConnection(conn: number) {
+    this.pins.drop(conn);
     for (const [h, s] of this.handles) if (s.conn === conn) { this.handles.delete(h); if (!s.monitor) this.holders[s.inst] = null; }
   }
 
@@ -577,7 +586,7 @@ export class FakeVb {
 }
 
 // A TCP server for `fake` (framed transport). Returns a closer.
-export function serveFakeVb(fake: FakeVb, port = 9090, host = '127.0.0.1'): Promise<{ close: () => Promise<void> }> {
+export function serveFakeVb(fake: FakeVb, port = 9090, host = '127.0.0.1'): Promise<{ close: () => Promise<void>; port: number }> {
   let nextConn = 0;
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {

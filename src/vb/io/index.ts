@@ -1,5 +1,5 @@
 // VirtualBench I/O entry point for the views: connect / disconnect, the store → device sync, and the loops.
-// All four instruments run at once on the device (no mode switch as on the ZOYI); the panel reads the meter and the
+// All five instruments run at once on the device (no mode switch as on the ZOYI); the panel reads the meter and the
 // supply all the time, and acquires with the scope while its view is shown.
 import { productOf } from '../model';
 import { useVb, VB_INITIAL, vbView, type VbPage, type VbState, type VbTab } from '../store';
@@ -10,6 +10,7 @@ const RESERVED = -375915; // MSO_Initialize: another SFP client holds the instru
 import { applying, conns, errText, fail, get, handles, type Key, KEYS, lastSent, remote, set, sleep } from './core';
 import { bodeKept } from './bode';
 import { autoRestore, dmmLog, dmmLoop, flushDmm, openDmm, startSaving } from './dmm';
+import { closeDig, digLoop, flushDig, forgetDig, openDig } from './dig';
 import { flushGen, openGen } from './gen';
 import { hidPipe, pickHid, wsPipe, type MsgPipe } from './pipes';
 import { hostOs } from '../../platform';
@@ -23,6 +24,7 @@ export { hid } from './pipes';
 export { devFft, type DevFft } from './fft';
 export { MATH_KEY } from '../model';
 export { benchResults, benchRows, benchText, runBench } from './bench';
+export { allInputs, busSend } from './dig';
 export { bodeKept, vbBodeStop, vbBodeSweep } from './bode';
 
 type VbTarget = { via: 'net'; host: string; bridge: string } | { via: 'usb' };
@@ -34,7 +36,7 @@ function bridgeUrl(bridge: string, host: string) {
 }
 
 // ---------------------------------------------------------------- sync: store edits → device
-const FLUSH: { [K in Key]: (a: VbState[K], b: VbState[K]) => Promise<void> } = { dmm: flushDmm, scope: flushScope, gen: flushGen, ps: flushPs };
+const FLUSH: { [K in Key]: (a: VbState[K], b: VbState[K]) => Promise<void> } = { dmm: flushDmm, scope: flushScope, gen: flushGen, ps: flushPs, dig: flushDig };
 const timers: Partial<Record<Key, ReturnType<typeof setTimeout>>> = {};
 
 // One run at a time; calls while it runs make one more run after it, so edits made during a slow flush (behind a
@@ -110,13 +112,13 @@ async function openPipes(t: VbTarget): Promise<MsgPipe[]> {
   return pipes;
 }
 
-const NAMES: Record<VbTab, string> = { scope: 'oscilloscope', dmm: 'multimeter', gen: 'function generator', ps: 'power supply' };
+const NAMES: Record<VbTab, string> = { scope: 'oscilloscope', dmm: 'multimeter', gen: 'function generator', ps: 'power supply', dig: 'digital I/O' };
 
 // Each instrument on its own: one another program holds (−375903) stays unavailable, the others work.
 async function openInstruments() {
-  const open = { dmm: false, scope: false, gen: false, ps: false };
+  const open = { dmm: false, scope: false, gen: false, ps: false, dig: false };
   const problems: string[] = [];
-  const tries: [VbTab, () => Promise<void>][] = [['dmm', openDmm], ['scope', openScope], ['gen', openGen], ['ps', openPs]];
+  const tries: [VbTab, () => Promise<void>][] = [['dmm', openDmm], ['scope', openScope], ['gen', openGen], ['ps', openPs], ['dig', openDig]];
   await Promise.all(tries.map(async ([k, run]) => {
     try { await run(); open[k] = true; } catch (e) { problems.push(`${NAMES[k]}: ${errText(e)}`); }
   }));
@@ -153,7 +155,7 @@ export async function connect(t: VbTarget) {
     if (s !== session) return;
     set({ link: 'connected' });
     const alive = live(s);
-    loops = [dmmLoop(alive), auxLoop(alive)];
+    loops = [dmmLoop(alive), auxLoop(alive), digLoop(alive)];
   } catch (e) {
     if (s !== session) return;
     for (const p of pipes) { p.onClose = null; p.close(); }
@@ -187,6 +189,7 @@ function reset() {
   if (conns.events) { conns.events.pipe.onClose = null; conns.events.close(); }
   conns.scope = conns.dmm = conns.aux = conns.events = null;
   handles.scope = handles.dmm = handles.gen = handles.ps = -1;
+  forgetDig();
   set({ ...VB_INITIAL, ...vbView(), tab: get().tab, error: get().error });
 }
 
@@ -200,13 +203,14 @@ function lost(s: number, why: string) {
   fail(connecting ? why : `The VirtualBench link was lost: ${why}`);
 }
 
-// The sessions end; the outputs stay as they are (a running generator or supply keeps running, as on the ZOYI).
+// The sessions end; the outputs stay as they are (a running generator or supply keeps running, as on the ZOYI; ./dig closeDig).
 export async function disconnect() {
   const s = ++session;
   set({ link: 'disconnected' });
   scopeToken++;
   await Promise.race([Promise.all([scopeRun, ...loops]), sleep(3000)]);
   await closeMonitor();
+  if (conns.aux) await Promise.race([closeDig(), sleep(1500)]);
   const close: [VbConn | null, Parameters<VbConn['call']>[0], number][] = [
     [conns.scope, 'LCI_MSO_Close', handles.scope], [conns.dmm, 'LCI_DMM_Close', handles.dmm], [conns.aux, 'LCI_FGEN_Close', handles.gen], [conns.aux, 'LCI_PS_Close', handles.ps],
   ];

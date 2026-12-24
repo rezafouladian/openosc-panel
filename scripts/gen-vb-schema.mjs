@@ -30,6 +30,12 @@ const METHODS = [
   'LCI_FGEN_QueryGenerationStatus', 'LCI_FGEN_Run', 'LCI_FGEN_Stop', 'LCI_FGEN_Close',
   'LCI_PS_Initialize', 'LCI_PS_ConfigureVoltageOutput', 'LCI_PS_QueryVoltageOutput', 'LCI_PS_EnableAllOutputs', 'LCI_PS_QueryOutputsEnabled',
   'LCI_PS_EnableTracking', 'LCI_PS_QueryTracking', 'LCI_PS_ReadOutputs', 'LCI_PS_Close',
+  // Digital I/O pins, and the SPI and I2C instruments on them.
+  'LCI_Dig_Initialize', 'LCI_Dig_TristateLines', 'LCI_Dig_ExportSignal', 'LCI_Dig_QueryLineConfiguration', 'LCI_Dig_QueryExportSignal',
+  'LCI_Dig_Write', 'LCI_Dig_Read', 'LCI_Dig_Close',
+  'LCI_SPI_Initialize', 'LCI_SPI_ConfigureBus', 'LCI_SPI_QueryBusConfiguration', 'LCI_SPI_WriteRead', 'LCI_SPI_PollTransfer', 'LCI_SPI_Close',
+  'LCI_I2C_Initialize', 'LCI_I2C_ConfigureBus', 'LCI_I2C_QueryBusConfiguration', 'LCI_I2C_Read', 'LCI_I2C_Write', 'LCI_I2C_WriteRead',
+  'LCI_I2C_PollTransfer', 'LCI_I2C_Close',
 ];
 
 if (!process.argv[2]) {

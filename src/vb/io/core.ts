@@ -1,5 +1,5 @@
 // Shared VirtualBench I/O plumbing: the connections, instrument handles, errors to the toast, device → store without
-// echo, and range clamping. The instruments (./dmm ./scope ./gen ./ps) build on it; ./index wires them up.
+// echo, and range clamping. The instruments (./dmm ./scope ./gen ./ps ./dig) build on it; ./index wires them up.
 export { download } from '../../download';
 import { API_VERSION } from '../model';
 import type { Method } from '../schema';
@@ -13,7 +13,7 @@ export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 // Three connections, each with its own instrument sessions, so a slow scope read never holds up the meter: the
-// scope; the DMM; the generator and supply. Over USB with fewer HID interfaces granted they share. A fourth (over USB
+// scope; the DMM; the generator, supply and digital I/O. Over USB with fewer HID interfaces granted they share. A fourth (over USB
 // the fourth HID interface) carries deep memory's event session (./deep).
 export const conns: { scope: VbConn | null; dmm: VbConn | null; aux: VbConn | null; events: VbConn | null } = { scope: null, dmm: null, aux: null, events: null };
 export const handles = { scope: -1, dmm: -1, gen: -1, ps: -1 };
@@ -27,8 +27,8 @@ export function fail(msg: string) {
 }
 
 // ---- store sync: edits go out diffed against what was last sent (./index flush); device answers come in without echo
-export type Key = 'dmm' | 'scope' | 'gen' | 'ps';
-export const KEYS: readonly Key[] = ['dmm', 'scope', 'gen', 'ps'];
+export type Key = 'dmm' | 'scope' | 'gen' | 'ps' | 'dig';
+export const KEYS: readonly Key[] = ['dmm', 'scope', 'gen', 'ps', 'dig'];
 export const lastSent: Partial<Pick<VbState, Key>> = {};
 export let applying = false;
 

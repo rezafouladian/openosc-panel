@@ -1,5 +1,5 @@
-// The VirtualBench session's state: what the views show and edit. src/vb/io turns edits of the `dmm`, `scope`, `gen`
-// and `ps` slices into LCI calls (diffed, as the ZOYI side does with SCPI) and writes the device's answers back.
+// The VirtualBench session's state: what the views show and edit. src/vb/io turns edits of the `dmm`, `scope`, `gen`,
+// `ps` and `dig` slices into LCI calls (diffed, as the ZOYI side does with SCPI) and writes the device's answers back.
 // Separate from the ZOYI store (../store.ts): the two never run at once, and neither knows the other's model.
 import { create } from 'zustand';
 import { IMP_R } from '../bodeMath';
@@ -13,11 +13,12 @@ import type { CursorMode, FftScale, SaveState, XyStyle } from '../store';
 import { dropMark } from '../scopeAnalysis';
 import { BUS_SLOTS, type VbBus, type VbBuses } from './bus';
 import { ANALYSIS_VIEW, keepView, oneOf, PLOT_VIEW } from '../viewPrefs';
+import { BUS_FORM, DIG_INITIAL, PIN_GROUPS, type BusForm, type VbDig, type VbXfer } from './dig';
 import { DEV_WINDOWS, type DevWindow } from './devFft';
 import { DIG_LINES, PATTERN_ANY, psLimits, type VbCmp, type VbDmmFunc, type VbJack, type VbPolarity, type VbVia, type VbModel, type VbShape, type VbSweep, type VbTrigSlope, type VbTrigType, type VbView } from './model';
 
-export type VbTab = 'dmm' | 'scope' | 'gen' | 'ps';
-// The pages: the four instruments, and the Bode sweep (the generator and the scope together: io/bode.ts).
+export type VbTab = 'dmm' | 'scope' | 'gen' | 'ps' | 'dig';
+// The pages: the five instruments, and the Bode sweep (the generator and the scope together: io/bode.ts).
 export type VbPage = VbTab | 'bode';
 type VbLinkState = 'disconnected' | 'connecting' | 'connected';
 // imp: the input's impedance (Ω); bwLimit: the 20 MHz bandwidth limit (else the device's full bandwidth).
@@ -92,10 +93,14 @@ export type VbState = BodeKept & {
   fftDev: boolean; fftDevWin: DevWindow; fftRecord: boolean;
   gen: { shape: VbShape; freq: number; amp: number; offset: number; duty: number; out: boolean };
   ps: { out: PsOut[]; on: boolean; tracking: boolean };
+  dig: VbDig; // the digital I/O pins, and SPI and I2C on them (dig.ts)
+  digHeld: boolean[]; // the pin groups the panel holds (dig.ts PIN_GROUPS); not one a bus or another program has
+  digLevels: boolean[] | null; // each pin's level, read while its page is shown
+  busForm: BusForm; busBusy: boolean; xfers: VbXfer[]; // the send fields, a transfer under way, the last ones (newest first)
   psRead: PsRead[] | null; // null while the outputs are off (the daemon reads nothing then)
   bode: ChanBode; bodeCursors: boolean;
 
-  patch: <K extends 'dmm' | 'scope' | 'gen' | 'ps'>(k: K, p: Partial<VbState[K]>) => void;
+  patch: <K extends VbTab>(k: K, p: Partial<VbState[K]>) => void;
   set: (p: Partial<VbState>) => void;
 };
 
@@ -106,7 +111,7 @@ export const VB_INITIAL = {
   via: 'net' as VbVia,
   error: null,
   info: null,
-  open: { dmm: false, scope: false, gen: false, ps: false },
+  open: { dmm: false, scope: false, gen: false, ps: false, dig: false },
   tab: 'dmm' as VbPage,
   dmm: { func: 'DCV' as VbDmmFunc, auto: true, range: 10, hiZ: false, jack: 'mA' as VbJack },
   reading: null,
@@ -138,6 +143,10 @@ export const VB_INITIAL = {
   gen: { shape: 'Sine' as VbShape, freq: 1000, amp: 1, offset: 0, duty: 50, out: false },
   ps: { out: psLimits(undefined).map((l) => ({ v: 0, i: l.i[0] })), on: false, tracking: false },
   psRead: null,
+  dig: DIG_INITIAL,
+  digHeld: PIN_GROUPS.map(() => false),
+  digLevels: null,
+  busForm: BUS_FORM, busBusy: false, xfers: [],
   bode: CHAN_BODE,
   bodeCursors: false,
   bodeRestored: {},

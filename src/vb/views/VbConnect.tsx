@@ -17,7 +17,7 @@ export function VbConnect() {
       onConnect={(c) => void vb.connect(c.via === 'usb' ? { via: 'usb' } : { via: 'net', host: c.host, bridge: c.bridge })}
       text={{
         title: t('Connect your NI VirtualBench'),
-        intro: t('VB-8012, VB-8034 or VB-8054, or Digilent Analog Discovery Pro ADP5250, ADP5470 or ADP5490: multimeter, oscilloscope, function generator and power supply.'),
+        intro: t('VB-8012, VB-8034 or VB-8054, or Digilent Analog Discovery Pro ADP5250, ADP5470 or ADP5490: multimeter, oscilloscope, function generator, power supply and digital I/O.'),
         host: t('VirtualBench address (IP or host name)'),
         placeholder: '192.168.1.50',
         ownBridge: t('The bridge serving this page relays to the VirtualBench (TCP 9090).'),

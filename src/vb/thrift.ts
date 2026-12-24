@@ -246,6 +246,8 @@ const CODES: Record<number, string> = {
   [-375945]: 'outputs are off',
   [-375958]: 'no scope channel is on',
   [-375948]: 'low-level access is off',
+  [-375988]: 'the I2C lines stay low: no pull-ups, or a device holds them',
+  [-375989]: 'no acknowledge from the I2C device',
   [-375915]: 'reserved by another program', // NI's app calls it Reservation Failure
 };
 const describe = (code: number) => (CODES[code] ? ` (${CODES[code]})` : '');

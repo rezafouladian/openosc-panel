@@ -474,7 +474,7 @@ assert.deepEqual([genMaxHz('VB-8034', 'Square'), genMaxHz('VB-8034', 'Triangle')
 // The Digilent Analog Discovery Pro 5000 IDs are the VirtualBenches' counterparts; an unknown one is taken as a VB-8034.
 assert.deepEqual([31417, 31418, 31419, 12345].map((id) => [productOf(id).model, productOf(id).channels]),
   [['ADP5250', 2], ['ADP5470', 4], ['ADP5490', 4], ['VB-8034', 4]]);
-assert.deepEqual(vb().open, { dmm: true, scope: true, gen: true, ps: true });
+assert.deepEqual(vb().open, { dmm: true, scope: true, gen: true, ps: true, dig: true });
 // Zoom (deep memory) is on from the start over the network; the checks up to its own part below use a screen's record.
 await until(() => deepOf(vb()), 'zoom on by default', 5000);
 assert.ok((vb().timing?.points ?? 0) > 500_000, `the record at connection is deep memory's (${vb().timing?.points} points)`);
@@ -1741,7 +1741,7 @@ await connect({ via: 'net', host: '127.0.0.1', bridge });
 assert.equal(vb().link, 'connected');
 assert.deepEqual([deepOf(vb()), vb().scope.tdiv, vb().scope.pos], [true, 2e-3, 30], 'the kept view at connection');
 near(vb().timing!.points / vb().timing!.rate, deepWindow({ tdiv: 2e-3, pos: 30 }).span, 1e-4, 'its record');
-assert.deepEqual(vb().open, { dmm: true, scope: true, gen: true, ps: false });
+assert.deepEqual(vb().open, { dmm: true, scope: true, gen: true, ps: false, dig: true });
 assert.match(vb().error ?? '', /power supply: .*-375903/);
 await disconnect();
 fake.holders.ps = null;

@@ -51,6 +51,7 @@
     "check:i18n": "node --import ./scripts/ts-resolve.mjs scripts/check-i18n.mts",
     "check:transports": "node --import ./scripts/ts-resolve.mjs scripts/check-transports.mts",
     "check:vb": "node --import ./scripts/ts-resolve.mjs scripts/check-vb.mts",
+    "check:vb-dig": "node --import ./scripts/ts-resolve.mjs scripts/check-vb-dig.mts",
     "check:tek": "node --import ./scripts/ts-resolve.mjs scripts/check-tek.mts",
     "check:tek-arb": "node --import ./scripts/ts-resolve.mjs scripts/check-tek-arb.mts",
     "check:tek-bode": "node --import ./scripts/ts-resolve.mjs scripts/check-tek-bode.mts",
