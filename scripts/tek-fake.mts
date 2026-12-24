@@ -16,6 +16,7 @@ import { createServer, type Socket } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { listening } from './fake-net.mts';
 import { FakeUsbTmc } from './fake-usbtmc.mts';
+import { FakeTrig } from './tek-fake-trig.mts';
 import { FakeRf } from './tek-fake-rf.mts';
 
 type Ch = { on: boolean; scale: number; pos: number; offset: number; coupling: string; bw: number; term: number; gain: number };
@@ -55,11 +56,16 @@ const mn = (w: string) => {
 };
 const header = (path: string) => new RegExp(`^${path.split(':').map((p) => p.replace(/[A-Za-z_]+/g, (w) => (w === 'CH' ? 'CH' : mn(w)))).join(':')}$`);
 
+// The acquisition modes as a waveform's WFId names them.
+const ACQ_NAME: Record<string, string> = { SAMPLE: 'Sample', PEAKDETECT: 'Pk Detect', HIRES: 'Hi Res', AVERAGE: 'Average', ENVELOPE: 'Envelope' };
+
 export class FakeTek {
   ch: Ch[] = [0, 1, 2, 3].map((k) => ({ on: k === 0, scale: k === 0 ? 1 : 0.2, pos: 0, offset: 0, coupling: 'DC', bw: FULL_BW, term: 1e6, gain: k === 0 ? 0.1 : 1 }));
   horiz = { scale: 4e-4, delayOn: true, delay: 0, pos: 50, recLen: 10_000 };
-  trig = { src: 'CH1', slope: 'RISE', mode: 'AUTO', levels: [1.2, 0, 0, 0] };
-  acq = { on: true, stopAfter: 'RUNSTOP', mode: 'SAMPLE', count: 0 };
+  trig = new FakeTrig(); // scripts/tek-fake-trig.mts
+  // navg: a power of two; nenv: 0 for INFINITE; fast: FastAcq, an MDO's: a 1000-point record and no CURVe? answered
+  // (event 221) while on, turned off by another mode or record length. left: captures a single run still takes.
+  acq = { on: true, stopAfter: 'RUNSTOP', mode: 'SAMPLE', count: 0, navg: 16, nenv: 0, fast: false, left: 0 };
   data = { source: 'CH1', enc: 'RIBINARY', width: 1, start: 1, stop: 10_000 };
   // The digital lines: on, and the two thresholds (D0–D7's, D8–D15's; a line's trigger level is its group's).
   dig = { on: Array<boolean>(16).fill(false), thr: [1.4, 1.4] };
@@ -126,7 +132,7 @@ export class FakeTek {
   // next one, while the setting queries answer the new values at once.
   vxiClears = 0; // VXI-11 device_clear calls
   verbose = true; // the scope's power-on default: long words in answers (BINARY, LINEAR, TIME)
-  held = { horiz: { ...this.horiz }, ch: this.ch.map((c) => ({ ...c })), dig: [...this.dig.on] };
+  held = { horiz: { ...this.horiz }, ch: this.ch.map((c) => ({ ...c })), dig: [...this.dig.on], mode: 'SAMPLE' };
 
   // Acquisitions go on while running (~20 a second here); a single one stops after one.
   tick() {
@@ -134,8 +140,8 @@ export class FakeTek {
     if (this.rf.shown() && !this.rf.capture()) return;
     this.acq.count++;
     this.unscaled = this.rf.shown();
-    this.held = { horiz: { ...this.horiz }, ch: this.ch.map((c) => ({ ...c })), dig: [...this.dig.on] };
-    if (this.acq.stopAfter === 'SEQUENCE') this.acq.on = false;
+    this.held = { horiz: { ...this.horiz }, ch: this.ch.map((c) => ({ ...c })), dig: [...this.dig.on], mode: this.acq.mode };
+    if (this.acq.stopAfter === 'SEQUENCE' && --this.acq.left <= 0) this.acq.on = false;
   }
 
   private chOf(s: string) { return +s - 1; }
@@ -311,7 +317,6 @@ export class FakeTek {
       [header('CONFIGuration:DIGITAl:NUMCHANnels'), () => '16', null],
       [/^SEL(?:ECT)?:D(\d+)$/, (m) => (this.dig.on[+m[1]] ? '1' : '0'), (m, a) => { this.dig.on[+m[1]] = onOff(a); if (onOff(a)) this.rf.off(); }],
       [/^D(\d+):THR(?:ESHOLD)?$/, (m) => f(this.dig.thr[+m[1] < 8 ? 0 : 1]), (m, a) => { this.dig.thr[+m[1] < 8 ? 0 : 1] = Math.min(25, Math.max(-15, num(a))); }],
-      [/^TRIG(?:GER)?:A:LEV(?:EL)?:D(\d+)$/, (m) => f(this.dig.thr[+m[1] < 8 ? 0 : 1]), (m, a) => { this.dig.thr[+m[1] < 8 ? 0 : 1] = num(a); }],
       [header('HEADer'), () => (this.headerOn ? '1' : '0'), (_m, a) => { this.headerOn = onOff(a); }],
       [header('VERBose'), () => (this.verbose ? '1' : '0'), (_m, a) => { this.verbose = onOff(a); }],
       [header('AUTOSet'), null, () => {
@@ -333,17 +338,20 @@ export class FakeTek {
       [header('HORizontal:DELay:MODe'), () => (this.horiz.delayOn ? '1' : '0'), (_m, a) => { this.horiz.delayOn = onOff(a); }],
       [header('HORizontal:DELay:TIMe'), () => f(this.horiz.delay), (_m, a) => { this.horiz.delay = num(a); }],
       [header('HORizontal:POSition'), () => f(this.horiz.pos), (_m, a) => { this.horiz.pos = Math.min(100, Math.max(0, num(a))); }],
-      [header('HORizontal:RECOrdlength'), () => String(this.horiz.recLen), (_m, a) => { this.horiz.recLen = RECORD_LENGTHS.find((n) => n >= num(a)) ?? 10_000_000; }],
+      [header('HORizontal:RECOrdlength'), () => String(this.horiz.recLen), (_m, a) => { this.horiz.recLen = RECORD_LENGTHS.find((n) => n >= num(a)) ?? 10_000_000; this.acq.fast = false; }],
       [header('HORizontal:SAMPLERate'), () => f(this.horiz.recLen / (10 * this.horiz.scale)), null],
-      [header('TRIGger:A:EDGE:SOUrce'), () => this.trig.src, (_m, a) => { this.trig.src = a.toUpperCase(); }],
-      [header('TRIGger:A:EDGE:SLOpe'), () => this.trig.slope.slice(0, this.trig.slope === 'FALL' ? 4 : 3), (_m, a) => { const s = a.toUpperCase(); this.trig.slope = s.startsWith('F') ? 'FALL' : s.startsWith('E') ? 'EITHER' : 'RISE'; }],
-      [header('TRIGger:A:MODe'), () => (this.trig.mode === 'AUTO' ? 'AUTO' : 'NORMAL'), (_m, a) => { this.trig.mode = a.toUpperCase().startsWith('N') ? 'NORMAL' : 'AUTO'; }],
-      [/^TRIG(?:GER)?:A:LEV(?:EL)?:CH([1-4])$/, (m) => f(this.trig.levels[this.chOf(m[1])]), (m, a) => { this.trig.levels[this.chOf(m[1])] = num(a); }],
+      ...this.trig.table({ header, f, event: (code, text) => this.event(code, text, code === 221 ? 0x10 : 0x20), long: () => this.verbose, dig: this.dig }),
       [header('TRIGger'), null, (_m, a) => { if (/^FORC/i.test(a)) { this.forces++; this.tick(); } }],
       [header('TRIGger:STATE'), () => (this.acq.on ? 'TRIGGER' : 'SAVE'), null],
-      [header('ACQuire:STATE'), () => (this.acq.on ? '1' : '0'), (_m, a) => { this.acq.on = /^(RUN|ON|1)$/i.test(a); }],
+      [header('ACQuire:STATE'), () => (this.acq.on ? '1' : '0'), (_m, a) => { this.acq.on = /^(RUN|ON|1)$/i.test(a); const { mode, navg, nenv } = this.acq; this.acq.left = mode === 'AVERAGE' ? navg : mode === 'ENVELOPE' ? nenv || 1 : 1; }],
       [header('ACQuire:STOPAfter'), () => (this.acq.stopAfter === 'SEQUENCE' ? 'SEQ' : 'RUNST'), (_m, a) => { this.acq.stopAfter = a.toUpperCase().startsWith('SEQ') ? 'SEQUENCE' : 'RUNSTOP'; }],
-      [header('ACQuire:MODe'), () => this.acq.mode.slice(0, 3), (_m, a) => { this.acq.mode = a.toUpperCase(); }],
+      [header('ACQuire:MODe'), () => (this.verbose ? this.acq.mode : /^(PEAK|SAM|HIR|AVE|ENV)/.exec(this.acq.mode)![0]), (_m, a) => {
+        this.acq.mode = Object.keys(ACQ_NAME).find((m) => m.startsWith(a.toUpperCase())) ?? this.acq.mode;
+        if (this.acq.mode !== 'SAMPLE') this.acq.fast = false;
+      }],
+      [header('ACQuire:NUMAVg'), () => String(this.acq.navg), (_m, a) => { this.acq.navg = 2 ** Math.min(9, Math.max(1, Math.floor(Math.log2(num(a))))); }],
+      [header('ACQuire:NUMEnv'), () => (this.acq.nenv ? String(this.acq.nenv) : 'INFINITE'), (_m, a) => { const n = /^INF/i.test(a) ? 0 : num(a); this.acq.nenv = n > 2000 ? 0 : /^INF/i.test(a) ? 0 : Math.max(1, n); }],
+      ...(this.hasRf() ? [[header('ACQuire:FASTAcq:STATE'), () => (this.acq.fast ? '1' : '0'), (_m, a) => { this.acq.fast = onOff(a); if (onOff(a)) { this.acq.mode = 'SAMPLE'; this.horiz.recLen = 1000; } }] as ReturnType<FakeTek['table']>[number]] : []),
       [header('ACQuire:NUMACq'), () => String(this.acq.count), null],
       [header('DATa:SOUrce'), () => this.data.source, (_m, a) => { this.data.source = /^DIG/i.test(a) ? 'DIGITAL' : a.toUpperCase(); const rf = /^RF_/i.test(a); this.data.width = rf ? 4 : 1; this.data.enc = rf ? 'FPBINARY' : 'RIBINARY'; }],
       [header('DATa:ENCdg'), () => this.data.enc.slice(0, 3), (_m, a) => { this.data.enc = a.toUpperCase(); }],
@@ -383,6 +391,8 @@ export class FakeTek {
   private zoomRange() { return [Math.max(10 * this.xincr(), this.recSpan() / 50_000), this.recSpan() / 20]; }
   // 25 codes a division at 1 byte; YOFF is +pos·25 (live: position 2 div put 0 V at code 50), offset subtracted first.
   private ymult(c: Ch) { return this.unscaled ? 1 : c.scale / 25; }
+  // Peak detect and envelopes: low and high in turn, as pairs.
+  private pairs() { return this.held.mode === 'PEAKDETECT' || this.held.mode === 'ENVELOPE'; }
 
   private preamble() {
     this.preambles++;
@@ -390,10 +400,11 @@ export class FakeTek {
     const k = this.source();
     if (k < 0 || !this.ch[k].on) return this.inactive();
     const c = this.held.ch[k];
-    const id = `"Ch${k + 1}, ${c.coupling} coupling, ${eng(c.scale)}V/div, ${eng(this.held.horiz.scale)}s/div, ${this.held.horiz.recLen} points, Sample mode"`;
+    const id = `"Ch${k + 1}, ${c.coupling} coupling, ${eng(c.scale)}V/div, ${eng(this.held.horiz.scale)}s/div, ${this.held.horiz.recLen} points, ${ACQ_NAME[this.held.mode]} mode"`;
     const [bin, lin, tim] = this.verbose ? ['BINARY', 'LINEAR', 'TIME'] : ['BIN', 'LINEA', 'TIM'];
-    return ['1', '8', bin, 'RI', 'MSB', id, String(this.points()), 'Y', lin, '"s"', this.xincr().toExponential(4), this.xzero().toExponential(4), '0',
-      '"V"', this.ymult(c).toExponential(4), String(c.pos * 25), c.offset.toExponential(4), tim, 'ANALOG', '0.0E+0', '0.0E+0', '0.0E+0'].join(';');
+    const two = this.data.width === 2 ? 256 : 1; // 2 bytes: the 8-bit code is the upper one
+    return [String(this.data.width), String(8 * this.data.width), bin, 'RI', 'MSB', id, String(this.points()), this.pairs() ? 'ENV' : 'Y', lin, '"s"', this.xincr().toExponential(4), this.xzero().toExponential(4), '0',
+      '"V"', (this.ymult(c) / two).toExponential(4), String(c.pos * 25 * two), c.offset.toExponential(4), tim, 'ANALOG', '0.0E+0', '0.0E+0', '0.0E+0'].join(';');
   }
 
   // The digital collection (as the MDO3104's, 2 ms/div: "Digital, unknown coupling, 2.000ms/div, 100000 points,
@@ -425,6 +436,7 @@ export class FakeTek {
     return out;
   }
   private waveform() {
+    if (this.acq.fast) { this.event(221, 'Settings conflict; CH1-CH4 curve query not allowed in fast acquisition mode', 0x10); return undefined; }
     if (this.data.source === 'DIGITAL') return this.digCurve();
     if (this.data.source.startsWith('RF_')) {
       this.acq.count++; // the read moves the count (live)
@@ -434,11 +446,13 @@ export class FakeTek {
     if (k < 0 || !this.ch[k].on) return this.inactive();
     const c = this.held.ch[k], n = this.points(), y = this.ymult(c), dx = this.xincr(), x0 = this.xzero() + (this.data.start - 1) * dx;
     if (this.data.start > 1) this.parts++;
-    const out = new Uint8Array(n);
-    const view = new DataView(out.buffer);
+    const two = this.data.width === 2, fine = this.held.mode === 'HIRES' || this.held.mode === 'AVERAGE', spread = this.pairs() ? 2 : 0;
+    const out = new Uint8Array(two ? 2 * n : n), view = new DataView(out.buffer);
     for (let i = 0; i < n; i++) {
-      const code = Math.round((this.signal(k, x0 + i * dx) - c.offset) / y + c.pos * 25); // as the MDO3104: position 2 div, 0 V → code 50
-      view.setInt8(i, Math.max(-128, Math.min(127, code)));
+      const at = (this.signal(k, x0 + i * dx) - c.offset) / y + c.pos * 25 + (i % 2 ? spread : -spread); // as the MDO3104: position 2 div, 0 V → code 50
+      // High resolution and averages keep a fraction of a code: only 2 bytes carry it, one byte is cut down to whole codes.
+      const code = Math.max(-128, Math.min(127, fine ? (two ? Math.round(at * 256) / 256 : Math.floor(at)) : Math.round(at)));
+      if (two) view.setInt16(2 * i, code * 256); else view.setInt8(i, code);
     }
     return out;
   }

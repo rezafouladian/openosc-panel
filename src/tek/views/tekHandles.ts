@@ -5,8 +5,9 @@
 import { clamp } from '../../format';
 import { along, mathGrab, type Grab } from '../../views/grab';
 import { DIVS_Y, recordWindow, screenWindow, stepIn, TDIVS, vdivs, zoomScales, type TekRecord, type TekScope } from '../model';
+import { hasLevel, hasUpper, isDigSrc, type TekTrig } from '../trig';
 
-export type TekHandleId = 'trig' | 'ch0' | 'ch1' | 'ch2' | 'ch3' | 'level' | 'math';
+export type TekHandleId = 'trig' | 'ch0' | 'ch1' | 'ch2' | 'ch3' | 'level' | 'upper' | 'math';
 
 export const POS_RANGE = { min: -5, max: 5 }; // CH<x>:POSition, divisions
 const POS_STEP = 0.02; // div, the sidebar slider's
@@ -18,9 +19,16 @@ type Vertical = Pick<TekScope['ch'][number], 'scale' | 'pos' | 'offset'>;
 const yAt = (c: Vertical, v: number) => clamp(0.5 - ((v - c.offset) / c.scale + c.pos) / DIVS_Y, 0, 1);
 
 // The trigger level across its source's screen, in steps of a 25th of a division.
-export function levelRange(s: TekScope) {
-  const c = s.ch[s.trig.src];
+export function levelRange(s: TekScope, ch = s.trig.src) {
+  const c = s.ch[ch];
   return { min: c.offset + (-DIVS_Y / 2 - c.pos) * c.scale, max: c.offset + (DIVS_Y / 2 - c.pos) * c.scale, step: c.scale / 25 };
+}
+
+// The levels drawn on the source's trace: one, or a runt's and a rise time's two; none for a type without (a pattern's
+// are several channels') or a source without a trace.
+export function plotLevels(tr: TekTrig): { level?: number; upper?: number } {
+  if (!hasLevel(tr.type) || tr.src < 0 || isDigSrc(tr.src)) return {};
+  return { level: tr.levels[tr.src], ...(hasUpper(tr.type) ? { upper: tr.uppers[tr.src] } : {}) };
 }
 
 // Where the trigger point sits across the plot (a fraction of its width; outside 0–1 when the delay moved it off).
@@ -41,8 +49,9 @@ function handles(s: TekScope, math: { offsetDiv: number } | null): Grab<TekHandl
   const trig: Grab<TekHandleId> = { id: 'trig', value: s.delayOn ? s.delay : s.pos, axis: 'x', style: { left: along(clamp(trigAt(s), 0, 1)), top: 0 } };
   const chans = s.ch.flatMap((c, i): Grab<TekHandleId>[] =>
     (c.on ? [{ id: `ch${i}` as TekHandleId, value: c.pos, axis: 'y', style: { top: along(yAt(c, 0)), left: 0 } }] : []));
-  const src = s.ch[s.trig.src];
-  const level: Grab<TekHandleId>[] = src?.on ? [{ id: 'level', value: s.trig.level, axis: 'y', style: { top: along(yAt(src, s.trig.level)), right: 0 } }] : [];
+  const { level: at0, upper } = plotLevels(s.trig), src = s.ch[s.trig.src];
+  const grab = (id: TekHandleId, v: number): Grab<TekHandleId> => ({ id, value: v, axis: 'y', style: { top: along(yAt(src, v)), right: 0 } });
+  const level = src?.on && at0 !== undefined ? [...(upper === undefined ? [] : [grab('upper', upper)]), grab('level', at0)] : [];
   const m = math ? [mathGrab(math.offsetDiv, DIVS_Y)] : [], at = trigAt(s);
   return at < 0 || at > 1 ? [...chans, ...m, ...level, trig] : [trig, ...chans, ...m, ...level];
 }
@@ -54,9 +63,9 @@ export function tekDragPatch(s: TekScope, id: TekHandleId, from: number, dx: num
     // The trigger moved right: the screen's middle, `delay` after it, is that much earlier.
     return { delay: snap(from - dx * 10 * s.tdiv, s.tdiv / 25) };
   }
-  if (id === 'level') {
-    const { min, max, step } = levelRange(s);
-    return { trig: { ...s.trig, level: clamp(snap(from - dy * DIVS_Y * s.ch[s.trig.src].scale, step), min, max) } };
+  if (id === 'level' || id === 'upper') {
+    const { min, max, step } = levelRange(s), v = clamp(snap(from - dy * DIVS_Y * s.ch[s.trig.src].scale, step), min, max), key = id === 'level' ? 'levels' : 'uppers';
+    return { trig: { ...s.trig, [key]: s.trig[key].map((x, k) => (k === s.trig.src ? v : x)) } };
   }
   const i = Number(id.slice(2)), pos = clamp(snap(from - dy * DIVS_Y, POS_STEP), POS_RANGE.min, POS_RANGE.max);
   return { ch: s.ch.map((c, k) => (k === i ? { ...c, pos } : c)) };

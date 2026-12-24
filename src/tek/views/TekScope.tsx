@@ -13,7 +13,7 @@ import { CH_COLOR, Columns, M, MenuItem, Panel, Row, Seg, Select, SIDE, SiField,
 import { ItemText } from '../../views/exports';
 import { CURSOR_CLASS, hasT, useCursorPointer } from '../../views/cursors';
 import { CursorPick, InterpPick } from '../../views/Pickers';
-import { FIELD, LevelField, StepField, typed } from '../../views/ScopeFields';
+import { FIELD, StepField, typed } from '../../views/ScopeFields';
 import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, StateBadge, SweepPick, useFolds, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
 import { Fold } from '../../views/ScopeCapture';
 import { autoset, exportCsv, force, resetStats, scopeData, setRun } from '../io';
@@ -25,7 +25,7 @@ import { saveTekPng } from './tekPng';
 import { TekMathFold, tekMathLabel, tekMathMissing, TekMathPick } from './TekMath';
 import { MATH_COLOR } from '../../views/ScopeMath';
 import { offsetDrag } from '../../views/grab';
-import { bandwidths, DIG_SRC, digLabel, DIVS_Y, isDigSrc, RECORD_LENGTHS, recordWindow, TDIVS, THRESHOLD, thrGroup, vdivs, viewWindow, zoomScales, type TekChannel, type TekCoupling, type TekScope } from '../model';
+import { bandwidths, digLabel, DIVS_Y, interpFor, RECORD_LENGTHS, recordWindow, TDIVS, THRESHOLD, vdivs, viewWindow, zoomScales, type TekChannel, type TekCoupling, type TekScope } from '../model';
 import { patchTekChannel, patchTekDig, patchTekTrig, useTek, type TekState } from '../store';
 import { drawTekLogic } from './tekLogic';
 import { DIG_COLOR, LineGroup, ThresholdControls } from '../../views/DigLines';
@@ -36,9 +36,11 @@ import { MATH_KEY, measMarkOf, xyTag } from '../../scopeAnalysis';
 import { drawChannels } from '../../views/channelCanvas';
 import { ChanXyControls, drawChanXy } from '../../views/ChanXy';
 import { useXyPointer, xyReadout } from '../../views/ScopeXy';
+import { AcquireFold, FastNote } from './TekAcquire';
+import { TekTriggerFold } from './TekTrigger';
 import { TekZoomBar } from './TekZoomBar';
 import { chLabel, cursorCells, edgeMark, fmtPoints, runState, timeText, trigText } from './tekText';
-import { levelRange, POS_RANGE, tekDragPatch, tekHandles, tekWheel, type TekHandleId } from './tekHandles';
+import { plotLevels, POS_RANGE, tekDragPatch, tekHandles, tekWheel, type TekHandleId } from './tekHandles';
 
 const setScope = (p: Partial<TekScope>) => useTek.getState().patch('scope', p);
 // A step of what is under the pointer or of an arrow key (tekWheel): `over` a channel's V/div, else the time/div.
@@ -59,6 +61,7 @@ export function TekScopeView() {
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_340px]`}>
       <div className="min-w-0 space-y-3">
         <Toolbar />
+        <FastNote />
         <TekZoomBar />
         <div ref={box} className="relative overflow-hidden rounded-lg border border-border bg-plot"
           title={t('Wheel: time/div (zoomed: the zoom\'s); over a channel\'s marker, its V/div. Drag a marker: position, trigger level, trigger point')}>
@@ -92,11 +95,17 @@ function usePlotDraw(canvas: React.RefObject<HTMLCanvasElement | null>, { at, li
     const s = useTek.getState(), c = canvas.current;
     return c && { key: [s.frameSeq, s.mathSeq, s.refSeq, s.measMark, s.math, s.scope, s.cursors, s.cur, s.interp, s.persist, scopeData.persist.version, s.xy, s.xyStyle, s.xyAxes, at.current, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => {
       const { traces, math, refs, persist } = scopeData, win = viewOf(s.scope);
-      if (!s.xy) return drawChannels(c, s.scope, traces, math, win, s, { mark: measMarkOf(scopeData, s.measMark), interp: s.interp, refs, persist: s.persist ? persist : undefined });
+      if (!s.xy) return drawChannels(c, plotScope(s.scope), traces, math, win, s, { mark: measMarkOf(scopeData, s.measMark), interp: interpFor(s.scope.acqMode, s.interp), refs, persist: s.persist ? persist : undefined });
       const shown = drawChanXy(c, s.scope.ch, scopeData, s, at.current, win);
       if (line.current) line.current.textContent = shown ? xyReadout() : '';
     } };
   }, [canvas, at, line]);
+}
+
+// The channels and the trigger's levels as the shared canvas takes them (no level: no source).
+function plotScope({ ch, trig }: TekScope) {
+  const { level, upper } = plotLevels(trig);
+  return { ch, trig: level === undefined ? { src: -1, level: 0 } : { src: trig.src, level, upper } };
 }
 
 // The time the plot shows: the screen, or the zoom's window in the record read.
@@ -270,7 +279,8 @@ function Sidebar() {
       {lines > 0 && <DigitalFold {...fold('dig')} />}
       <TekMathFold {...fold('math')} />
       <HorizontalFold {...fold('hor')} />
-      <TriggerFold {...fold('trig')} />
+      <AcquireFold {...fold('acq')} />
+      <TekTriggerFold {...fold('trig')} />
     </aside>
   );
 }
@@ -368,51 +378,3 @@ function ZoomControls() {
     </>
   );
 }
-
-const SLOPE_OPTS = [{ id: 'RIS', label: '↑', title: 'Rising' }, { id: 'FALL', label: '↓', title: 'Falling' }, { id: 'EITH', label: '↕', title: 'Either' }] as const;
-
-function TriggerFold({ open, onToggle }: FoldProps) {
-  const scope = useTek((s) => s.scope), tr = scope.trig, n = scope.ch.length, lines = useTek((s) => s.info?.lines ?? 0);
-  const digital = isDigSrc(tr.src);
-  // A source the panel does not set (chosen on the scope: AUX, AC line) shows as Other; a line as Digital, then which.
-  const sources = [...Array.from({ length: n }, (_, k) => ({ id: k, label: `CH${k + 1}` })),
-    ...(lines ? [{ id: DIG_SRC, label: t('Digital'), title: t('A logic line') }] : []),
-    ...(tr.src < 0 ? [{ id: -1, label: t('Other'), title: t('Set on the scope'), disabled: true }] : [])];
-  const firstLine = DIG_SRC + Math.max(0, scope.dig.on.indexOf(true));
-  return (
-    <Fold title={t('Trigger')} summary={trigText(tr, scope.dig)} {...{ open, onToggle }}>
-      <div className="space-y-3">
-        <Row label={t('Source')}>
-          <Seg size="xs" value={digital ? DIG_SRC : tr.src} options={sources} onChange={(src) => patchTekTrig({ src: src === DIG_SRC ? (digital ? tr.src : firstLine) : src })} />
-        </Row>
-        {digital && (
-          <Row label={t('Line')}>
-            <Select label={t('Trigger line')} value={tr.src - DIG_SRC} onChange={(k) => patchTekTrig({ src: DIG_SRC + k })}
-              options={Array.from({ length: lines }, (_, k) => ({ id: k, label: scope.dig.on[k] ? digLabel(k) : t('{line} (off)', { line: digLabel(k) }) }))} />
-          </Row>
-        )}
-        <Row label={t('Slope')}>
-          <Seg size="xs" value={tr.slope} options={SLOPE_OPTS.map((o) => ({ ...o, title: t(o.title) }))} onChange={(slope) => patchTekTrig({ slope })} />
-        </Row>
-        {digital ? <LineLevel scope={scope} /> : tr.src >= 0 && <LevelControls scope={scope} />}
-      </div>
-    </Fold>
-  );
-}
-
-// A line's level is its group's threshold (the MDO3000's): set here, it moves the group's, as in the Digital fold.
-function LineLevel({ scope }: { scope: TekScope }) {
-  const k = scope.trig.src - DIG_SRC, i = thrGroup(k), a = 8 * i;
-  return (
-    <div className="space-y-1">
-      <Slider label={t('Level')} value={scope.dig.thr[i]} min={THRESHOLD.min} max={THRESHOLD.max} step={0.05} show={fmtVolt(scope.dig.thr[i])} color={DIG_COLOR}
-        onChange={(v) => patchTekDig({ thr: scope.dig.thr.map((x, j) => (j === i ? v : x)) as [number, number] })} />
-      <p className="text-xs text-muted">{t('The threshold of D{a}–D{b}: the scope has one a group.', { a, b: a + 7 })}</p>
-    </div>
-  );
-}
-
-// The level typed, or slid across its source's screen (25 steps a division, as a drag of its marker).
-const LevelControls = ({ scope }: { scope: TekScope }) => (
-  <LevelField {...levelRange(scope)} value={scope.trig.level} color={CH_COLOR[scope.trig.src]} onChange={(level) => patchTekTrig({ level })} />
-);

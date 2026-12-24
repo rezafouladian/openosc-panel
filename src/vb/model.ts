@@ -211,9 +211,7 @@ export function widthLimits(cmp: VbCmp, lo: number, hi: number) {
 
 // A pattern over all the lines, char k for line k, sent with DIG_MASK_QUERY as its source (the first char is the
 // source's first line).
-export type VbLevel = 'X' | '0' | '1';
 export const PATTERN_ANY = 'X'.repeat(DIG_LINES);
-export const PATTERN_NEXT: Record<VbLevel, VbLevel> = { X: '1', 1: '0', 0: 'X' };
 // The device's pattern for its source, as the panel's: lines the source leaves out are X. Null when it is not lines.
 export function patternOf(source: string, pattern: string): string | null {
   const lines = parseLines(source);

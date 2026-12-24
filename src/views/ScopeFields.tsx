@@ -24,11 +24,11 @@ export function StepField({ label, value, steps, unit, color, snap, onChange }: 
 }
 
 // The trigger level, typed or slid across its source's screen; a double click on the slider: 0 V.
-export function LevelField({ value, min, max, step, color, onChange }: { value: number; min: number; max: number; step: number; color: string; onChange: (v: number) => void }) {
+export function LevelField({ label = t('Level'), value, min, max, step, color, onChange }: { label?: string; value: number; min: number; max: number; step: number; color: string; onChange: (v: number) => void }) {
   return (
     <div className="space-y-1">
-      <Row label={t('Level')}><SiField className={FIELD} label={t('Trigger level')} value={value} fmt={fmtVolt} onCommit={typed('V', onChange)} /></Row>
-      <input type="range" aria-label={t('Trigger level')} min={min} max={max} step={step} value={clamp(value, min, max)}
+      <Row label={label}><SiField className={FIELD} label={`${t('Trigger')}: ${label}`} value={value} fmt={fmtVolt} onCommit={typed('V', onChange)} /></Row>
+      <input type="range" aria-label={`${t('Trigger')}: ${label}`} min={min} max={max} step={step} value={clamp(value, min, max)}
         onChange={(e) => onChange(+e.target.value)} onDoubleClick={() => onChange(clamp(0, min, max))} className="w-full" style={{ accentColor: color }} />
     </div>
   );

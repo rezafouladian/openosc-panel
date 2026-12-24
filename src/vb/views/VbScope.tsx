@@ -13,7 +13,7 @@ import { ItemText } from '../../views/exports';
 import { useCursorPointer, CURSOR_CLASS, hasT, SIDEWAYS } from '../../views/cursors';
 import { Fold } from '../../views/ScopeCapture';
 import * as vb from '../io';
-import { DIG_GROUPS, DIG_LINES, DIG_SRC, digLabel, DIVS_X, EXT_SRC, isDigSrc, isLineSrc, logicPeriod, PATTERN_ANY, PATTERN_NEXT, SLOPES, TDIVS, THRESHOLD, VDIVS, WIDTH, type VbLevel } from '../model';
+import { DIG_GROUPS, DIG_SRC, digLabel, DIVS_X, EXT_SRC, isDigSrc, isLineSrc, logicPeriod, PATTERN_ANY, SLOPES, TDIVS, THRESHOLD, VDIVS, WIDTH } from '../model';
 import { patchVbChannel, useVb, type VbScope as Scope, type VbTrig } from '../store';
 import { NumField } from '../../views/NumField';
 import { saveVbPng } from './vbPng';
@@ -35,7 +35,8 @@ import { useXyPointer, xyReadout, type XyPointer } from '../../views/ScopeXy';
 import { MATH_COLOR } from '../../views/ScopeMath';
 import { drawLogic } from './vbLogic';
 import { LaneGrip, laneHeight, useLaneHeight } from '../../views/LaneGrip';
-import { DIG_COLOR, LineGroup, ThresholdControls } from '../../views/DigLines';
+import { PatternLine } from '../../views/PatternLine';
+import { DIG_COLOR, LineGroup, ThresholdControls, TriggerLine } from '../../views/DigLines';
 import { BUS_LANE, busCount } from './vbBus';
 import { DecodeFold } from './VbDecode';
 import { VbOverview } from './VbOverview';
@@ -481,14 +482,8 @@ function SourceControls({ scope, set }: { scope: Scope; set: SetTrig }) {
   );
 }
 
-function LineRow({ scope, set }: { scope: Scope; set: SetTrig }) {
-  return (
-    <Row label={t('Line')}>
-      <Select label={t('Trigger line')} value={scope.trig.src - DIG_SRC} onChange={(k) => set({ src: DIG_SRC + k })}
-        options={Array.from({ length: DIG_LINES }, (_, k) => ({ id: k, label: scope.dig.on[k] ? digLabel(k) : t('{line} (off)', { line: digLabel(k) }) }))} />
-    </Row>
-  );
-}
+const LineRow = ({ scope, set }: { scope: Scope; set: SetTrig }) =>
+  <TriggerLine label={t('Line')} line={scope.trig.src - DIG_SRC} on={scope.dig.on} name={digLabel} onChange={(k) => set({ src: DIG_SRC + k })} />;
 
 // A glitch: a pulse narrower than one logic sample, which the time/div sets (Automatic logic rate), so the note says
 // how narrow; such a pulse falls between samples and never shows in the record.
@@ -536,7 +531,6 @@ function WidthControls({ trig, set }: { trig: VbTrig; set: SetTrig }) {
 
 // Each line's level: a click steps X → 1 → 0. Lines that are off count too.
 function PatternControls({ pattern, set }: { pattern: string; set: SetTrig }) {
-  const step = (k: number) => set({ pattern: pattern.slice(0, k) + PATTERN_NEXT[pattern[k] as VbLevel] + pattern.slice(k + 1) });
   return (
     <>
       <p className="text-xs text-muted">{t('Triggers as every line reaches its level: 1 high, 0 low, X either. Click a line to change it.')}</p>
@@ -544,24 +538,12 @@ function PatternControls({ pattern, set }: { pattern: string; set: SetTrig }) {
         <div key={a} className="flex items-center gap-2">
           <span className="w-20 shrink-0 font-mono text-[11px] text-muted">{groupName(a, b)}</span>
           <div className="flex flex-wrap gap-1">
-            {Array.from({ length: b - a }, (_, i) => <PatternLine key={a + i} k={a + i} level={pattern[a + i] as VbLevel} onClick={() => step(a + i)} />)}
+            {Array.from({ length: b - a }, (_, i) => <PatternLine key={a + i} pattern={pattern} at={a + i} name={digLabel(a + i)} short={a + i >= 32 ? `C${a + i - 32}` : String(a + i)} onSet={(p) => set({ pattern: p })} />)}
           </div>
         </div>
       ))}
       <Btn onClick={() => set({ pattern: PATTERN_ANY })} disabled={pattern === PATTERN_ANY}>{t('All X')}</Btn>
     </>
-  );
-}
-
-function PatternLine({ k, level, onClick }: { k: number; level: VbLevel; onClick: () => void }) {
-  return (
-    <button onClick={onClick} title={`${digLabel(k)} = ${level}`} aria-label={t('{line} level', { line: digLabel(k) })}
-      className={clsx('flex h-8 min-w-6 flex-col items-center justify-center rounded border px-1 font-mono leading-none',
-        level === '1' ? 'border-transparent text-on-channel' : level === '0' ? 'border-fg text-fg' : 'border-border text-muted hover:text-fg')}
-      style={level === '1' ? { background: DIG_COLOR } : undefined}>
-      <span className="text-[8px] opacity-80">{k >= 32 ? `C${k - 32}` : k}</span>
-      <span className="text-[11px] font-bold">{level}</span>
-    </button>
   );
 }
 

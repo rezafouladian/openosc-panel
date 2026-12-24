@@ -222,24 +222,29 @@ export const clampY = (y: number, H: number) => clamp(y, -2, H + 2);
 // The VirtualBench's and Tektronix scope's marks: each channel's 0 V tag on the left (Y: volts → canvas y), the
 // trigger level on its source (`level`, null elsewhere: a dashed line tagged T), the trigger point's triangle on top
 // when trigX (canvas x) is on screen.
-export function channelMarks(g: CanvasRenderingContext2D, W: number, H: number, chans: { i: number; left?: number; Y: (v: number) => number; level: number | null }[], trigX: number, dpr: number) {
+export function channelMarks(g: CanvasRenderingContext2D, W: number, H: number, chans: { i: number; left?: number; Y: (v: number) => number; level: number | null; upper?: number }[], trigX: number, dpr: number) {
   const c = colors();
-  for (const { i, Y, level, left = 0 } of chans) {
+  for (const { i, Y, level, upper, left = 0 } of chans) {
     marker(g, left * dpr, clampY(Y(0), H), c.ch[i], String(i + 1), 'right', dpr);
     if (level === null) continue;
-    const y = clampY(Y(level), H);
-    g.strokeStyle = c.ch[i] + c.trigAlpha;
-    g.setLineDash([6 * dpr, 6 * dpr]);
-    g.lineWidth = 1;
-    line(g, 0, y, W, y);
-    g.setLineDash([]);
-    marker(g, W, y, c.ch[i], 'T', 'left', dpr);
+    levelMark(g, W, clampY(Y(level), H), c.ch[i], 'T', dpr);
+    if (upper !== undefined) levelMark(g, W, clampY(Y(upper), H), c.ch[i], 'H', dpr);
   }
   if (trigX < 0 || trigX > W) return;
   g.fillStyle = c.amber;
   g.beginPath();
   g.moveTo(trigX - 6 * dpr, 0); g.lineTo(trigX + 6 * dpr, 0); g.lineTo(trigX, 8 * dpr);
   g.fill();
+}
+
+// A trigger level: a dashed line, its marker at the right edge.
+function levelMark(g: CanvasRenderingContext2D, W: number, y: number, color: string, text: string, dpr: number) {
+  g.strokeStyle = color + colors().trigAlpha;
+  g.setLineDash([6 * dpr, 6 * dpr]);
+  g.lineWidth = 1;
+  line(g, 0, y, W, y);
+  g.setLineDash([]);
+  marker(g, W, y, color, text, 'left', dpr);
 }
 
 // The ZOYI's focused readout, in its trace's colour; Y null: MATH isn't shown.

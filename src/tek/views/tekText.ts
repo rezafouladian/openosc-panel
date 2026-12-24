@@ -3,7 +3,8 @@
 import { t } from '../../i18n';
 import { fmtTime, fmtVolt } from '../../format';
 import type { RunState } from '../../views/ScopeRun';
-import { DIG_SRC, digLabel, DIVS_X, isDigSrc, recordWindow, thrGroup, zoomFactor, type TekChannel, type TekRecord, type TekScope } from '../model';
+import { DIVS_X, recordWindow, thrGroup, zoomFactor, type TekAcqMode, type TekChannel, type TekDig, type TekRecord, type TekScope } from '../model';
+import { DIG_SRC, hasUpper, isDigSrc, srcName, type TekTrig, type TekTrigType } from '../trig';
 
 import { fmtPoints, fmtRate } from '../../views/channelText';
 export { fmtPoints, fmtRate, cursorCells, edgeMark } from '../../views/channelText';
@@ -16,13 +17,43 @@ export function timeText(s: TekScope, xinc?: number, rec?: TekRecord | null) {
   const where = s.delayOn ? (s.delay ? ` · ${t('delay {t}', { t: fmtTime(s.delay) })}` : '') : s.pos !== 50 ? ` · ${t('trigger at {p} %', { p: +s.pos.toFixed(1) })}` : '';
   const k = zoomFactor(s, recordWindow(s, rec));
   const tdiv = s.zoom.on ? `${fmtTime(s.zoom.scale)}/div · ${t('zoom ×{k}', { k: +k.toPrecision(3) })} (${fmtTime(s.tdiv)}/div)` : `${fmtTime(s.tdiv)}/div`;
-  return `${tdiv} · ${fmtRate(rate)} · ${t('{n} pts', { n: fmtPoints(s.recLen) })}${where}`;
+  return `${tdiv} · ${fmtRate(rate)} · ${t('{n} pts', { n: fmtPoints(s.recLen) })}${s.acqMode === 'SAM' ? '' : ` · ${acqText(s)}`}${where}`;
 }
 
-const SLOPE = { RIS: '↑', FALL: '↓', EITH: '↕' } as const;
+const SLOPE = { RIS: '↑', FALL: '↓', EITH: '↕' } as const, EDGE = { POS: '↑', NEG: '↓', EIT: '↕' } as const;
+const SIGN = { LESS: '<', MORE: '>', EQ: '=', UNEQ: '≠', SLOW: '>', FAST: '<' } as const;
+const PULSE = { POS: 'high pulse', NEG: 'low pulse' } as const, RUNT = { POS: 'high runt', NEG: 'low runt', EIT: 'runt' } as const;
+// A pulse width's condition: one limit, or two.
+const widthText = ({ when, t: v, lo, hi }: TekTrig['width']) => (when === 'WIT' ? `${fmtTime(lo)}…${fmtTime(hi)}` : when === 'OUT' ? `<${fmtTime(lo)} >${fmtTime(hi)}` : `${SIGN[when]} ${fmtTime(v)}`);
+const STAYS = { STAYSH: 'high', STAYSL: 'low', EIT: 'still' } as const;
+// What each type looks for, between the source and its level.
+const LOOKS: Partial<Record<TekTrigType, (tr: TekTrig) => string>> = {
+  edge: (tr) => SLOPE[tr.slope],
+  width: (tr) => `${t(PULSE[tr.width.pol])} ${widthText(tr.width)}`,
+  timeout: (tr) => `${t(STAYS[tr.timeout.pol])} > ${fmtTime(tr.timeout.t)}`,
+  runt: ({ runt }) => `${t(RUNT[runt.pol])}${runt.when === 'OCC' ? '' : ` ${SIGN[runt.when]} ${fmtTime(runt.t)}`}`,
+  rise: ({ rise }) => `${EDGE[rise.pol]} ${t('in')} ${SIGN[rise.when]} ${fmtTime(rise.t)}`,
+  video: ({ video }) => `${t('video')} ${video.std === 'NTS' ? 'NTSC' : video.std}`,
+};
 // A line's level: its group's threshold (dig).
-export const trigText = ({ src, slope, level }: TekScope['trig'], dig: TekScope['dig']) => (src < 0 ? t('other source')
-  : isDigSrc(src) ? `${digLabel(src - DIG_SRC)} ${SLOPE[slope]} ${fmtVolt(dig.thr[thrGroup(src - DIG_SRC)])}` : `CH${src + 1} ${SLOPE[slope]} ${fmtVolt(level)}`);
+const levelText = (tr: TekTrig, dig: TekDig) => {
+  if (tr.src < 0 || tr.type === 'video') return '';
+  if (isDigSrc(tr.src)) return ` ${fmtVolt(dig.thr[thrGroup(tr.src - DIG_SRC)])}`;
+  return ` ${fmtVolt(tr.levels[tr.src])}${hasUpper(tr.type) ? ` / ${fmtVolt(tr.uppers[tr.src])}` : ''}`;
+};
+// The pattern's inputs that count ("CH1=1 D3=0"), and its clock.
+const logicText = ({ inputs, clk, edge }: TekTrig['logic']) =>
+  [t('pattern'), ...[...inputs].flatMap((v, i) => (v === 'X' ? [] : [`${srcName(i)}=${v}`])), clk >= 0 && `${srcName(clk)} ${SLOPE[edge]}`].filter(Boolean).join(' ');
+export function trigText(tr: TekTrig, dig: TekDig): string {
+  if (tr.type === 'logic') return logicText(tr.logic);
+  if (tr.type === 'sethold') return `${t('setup/hold')} ${srcName(tr.sethold.clk)} ${SLOPE[tr.sethold.edge]} ${tr.sethold.data}`.trim();
+  if (tr.type === 'bus') return t('bus');
+  return tr.src === -1 ? t('other source') : `${tr.src < 0 ? t('AC line') : srcName(tr.src)} ${LOOKS[tr.type]!(tr)}${levelText(tr, dig)}`;
+}
+
+// How the points are made, with the captures an average or an envelope takes.
+export const ACQ_LABEL: Record<TekAcqMode, string> = { SAM: 'Sample', PEAK: 'Peak detect', HIR: 'High resolution', AVE: 'Average', ENV: 'Envelope' };
+export const acqText = (s: Pick<TekScope, 'acqMode' | 'navg' | 'nenv'>) => t(ACQ_LABEL[s.acqMode]) + (s.acqMode === 'AVE' ? ` ${s.navg}` : s.acqMode === 'ENV' ? ` ${s.nenv || '∞'}` : '');
 
 // TRIGger:STATE? (long words with VERBose on, the scope's default; short without) as the VirtualBench's run state:
 // TRIGGER → TRIG, READY (Normal, waiting) and ARMED → ARM, AUTO (running untriggered) → AUTO, SAVE → STOP. `run` the

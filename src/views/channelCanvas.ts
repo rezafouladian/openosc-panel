@@ -10,7 +10,7 @@ import { drawMeasMarks } from './measMarks';
 import type { PlotChannel } from './channelText';
 
 const DIVS_Y = 8;
-type PlotScope = { ch: PlotChannel[]; trig: { src: number; level: number } };
+type PlotScope = { ch: PlotChannel[]; trig: { src: number; level: number; upper?: number } }; // upper: a second level (the Tektronix's runt, rise time)
 type Trace = { ch: number; frame: Frame };
 // Volts → canvas y: the scope's own vertical, (v − offset) / scale + position divisions above the centre.
 const yOf = (H: number, c: Omit<PlotChannel, 'on'>) => (v: number) => H / 2 - ((v - c.offset) / c.scale + c.pos) * (H / DIVS_Y);
@@ -36,7 +36,7 @@ export function drawChannels(cv: HTMLCanvasElement, s: PlotScope, traces: readon
   }
   const mY = yOf(H, { scale: view.math.scale, pos: view.math.offsetDiv, offset: 0 });
   if (math) drawTrace(g, W, H, math, mY, colors().math, 'old', t0, span, interp, dpr);
-  const marks = s.ch.flatMap((c, i) => (c.on ? [{ i, left: left[i], Y: yOf(H, c), level: s.trig.src === i ? s.trig.level : null }] : []));
+  const marks = s.ch.flatMap((c, i) => (c.on ? [{ i, left: left[i], Y: yOf(H, c), level: s.trig.src === i ? s.trig.level : null, upper: s.trig.upper }] : []));
   const trigX = (-t0 / span) * W;
   channelMarks(g, W, H, marks, trigX, dpr);
   if (mark) drawChanMark(g, W, H, mark, mark.src === MATH_KEY ? mY : yOf(H, s.ch[mark.src]), win, dpr);

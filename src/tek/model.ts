@@ -1,9 +1,11 @@
 // Tektronix MDO3000 / MDO4000 / MSO-DPO4000 scopes: the SCPI response format, the waveform preamble and data, the
 // panel's settings and the values the scope accepts. Pure, no device access (src/tek/io talks to the scope).
 // Programmer manual: "MDO4000/B, MSO/DPO4000B and MDO3000 Series Oscilloscopes Programmer Manual" (Rev A).
-import type { Frame } from '../frame';
+import type { Frame, Interp } from '../frame';
 import { logicRuns, type Logic } from '../lanes';
 import { N_ } from '../i18n';
+import { changed, onOff, type Field } from './commands';
+import { DIG_LINES, trigCommands, type TekTrig } from './trig';
 
 // ---------------------------------------------------------------- SCPI responses (IEEE 488.2)
 // The message framing (src/scpi.ts): an answer is text, a quoted string, or a binary block, possibly several joined
@@ -59,8 +61,8 @@ export function preambleFits(p: Preamble, now: TakenAt) {
 // A preamble of no capture yet: right after the RF input was shown the scope answers a channel's with YMULT 1, whatever
 // the V/div its WFId names (25 codes a division), until the channel's first capture (live).
 export function unscaled(p: Preamble) {
-  const w = takenWith(p.id), ratio = w ? (p.ymult * 25) / w.vdiv : 1; // the name's digits are rounded: far off only
-  return p.bytes === 1 && (ratio > 2 || ratio < 0.5);
+  const w = takenWith(p.id), ratio = w ? (p.ymult * 25 * 256 ** (p.bytes - 1)) / w.vdiv : 1; // the name's digits are rounded: far off only
+  return ratio > 2 || ratio < 0.5;
 }
 // The record's start (XZERO) where the settings put it, within `tol` of the screen or 1.5 samples.
 const startFits = (p: Preamble, now: TakenAt, tol: number) =>
@@ -72,12 +74,13 @@ const startFits = (p: Preamble, now: TakenAt, tol: number) =>
 const recordStart = (h: { delayOn: boolean; delay: number; hpos: number }, span: number) => (h.delayOn ? h.delay - span / 2 : -(h.hpos / 100) * span);
 
 // A channel's CURVe? block as a Frame: volts = (code − YOFF)·YMULT + YZERO, the first sample at XZERO (trigger-relative:
-// the trigger is at time 0). A sample at the ADC's end code is clipped (1-byte data: −128 or 127).
+// the trigger is at time 0). A sample at the ADC's end code is clipped (−128 or 127; at 2 bytes
+// the ADC's code is the upper one).
 export function curveFrame(data: Uint8Array, p: Preamble, seq: number): Frame {
   const n = Math.floor(data.length / p.bytes);
   const volts = new Float32Array(n);
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  const lo = p.signed ? -(2 ** (8 * p.bytes - 1)) : 0, hi = p.signed ? 2 ** (8 * p.bytes - 1) - 1 : 2 ** (8 * p.bytes) - 1;
+  const lo = p.signed ? -(2 ** (8 * p.bytes - 1)) : 0, hi = (p.signed ? 127 : 255) * 256 ** (p.bytes - 1);
   let clipped = false;
   for (let i = 0; i < n; i++) {
     const c = p.bytes === 1 ? (p.signed ? view.getInt8(i) : view.getUint8(i)) : p.signed ? view.getInt16(2 * i, !p.msbFirst) : view.getUint16(2 * i, !p.msbFirst);
@@ -95,8 +98,6 @@ export function curveFrame(data: Uint8Array, p: Preamble, seq: number): Frame {
 // ms too), whatever part is read. WFMOutpre? of it ~180 ms. Its WFId names no V/div ("Digital, unknown coupling,
 // 2.000ms/div, 100000 points, Digital mode"). The MDO3000 has two thresholds, D0–D7's and D8–D15's, −15 to 25 V; a
 // line's edge trigger level is its group's threshold (live: TRIGger:A:LEVel:D2 1.2 moved D0:THReshold to 1.2).
-export const DIG_LINES = 16;
-export const DIG_SRC = 4; // the trigger source: a line k as DIG_SRC + k (0–3: the channels)
 export const THRESHOLD = { min: -15, max: 25 } as const;
 export type TekDig = { on: boolean[]; thr: [number, number] }; // thr: D0–D7's, D8–D15's
 export const thrGroup = (k: number) => (k < 8 ? 0 : 1);
@@ -140,7 +141,14 @@ export type TekChannel = {
 };
 // Where a channel's 0 V sits, divisions above the centre: its position, less its offset.
 export const offsetDivOf = (c: Pick<TekChannel, 'scale' | 'pos' | 'offset'>) => c.pos - c.offset / c.scale;
-export type TekSlope = 'RIS' | 'FALL' | 'EITH';
+export const ACQ_MODES = ['SAM', 'PEAK', 'HIR', 'AVE', 'ENV'] as const;
+export type TekAcqMode = (typeof ACQ_MODES)[number];
+export const NAVGS = [2, 4, 8, 16, 32, 64, 128, 256, 512], NENV_MAX = 2000;
+// Bytes a point: high resolution and averages say more than the ADC's 8 bits (live: at one byte they are cut to whole
+// codes, rounded down).
+export const bytesFor = (mode: string) => (/^(HIR|AVE)/.test(mode) ? 2 : 1);
+// Peak detect and envelopes come as pairs, the lowest and highest: joined straight (a curve through them would swing past).
+export const interpFor = (mode: TekAcqMode, chosen: Interp): Interp => (mode === 'PEAK' || mode === 'ENV' ? 'linear' : chosen);
 type TekRunMode = 'RUN' | 'STOP' | 'SINGLE';
 export type TekScope = {
   ch: TekChannel[];
@@ -149,10 +157,12 @@ export type TekScope = {
   delay: number;
   pos: number;
   recLen: number;
-  trig: { src: number; slope: TekSlope; level: number; mode: 'AUTO' | 'NORM' }; // src: channel index, or DIG_SRC + line
+  trig: TekTrig;
   run: TekRunMode;
   dig: TekDig;
-  acqMode: 'SAM' | 'PEAK' | 'HIR' | 'AVE' | 'ENV';
+  acqMode: TekAcqMode;
+  navg: number; nenv: number; // acquisitions an average or an envelope takes (nenv 0: no end)
+  fast: boolean; // FastAcq (MDO models): while on the scope answers no CURVe?
   zoom: TekZoom;
 };
 // The scope's own zoom (ZOOm:MODe, ZOOm:ZOOM1:SCAle / POSition): its window's s/div, and its centre in % of the record
@@ -194,44 +204,22 @@ export function zoomOf(u: readonly (string | Uint8Array)[]): TekZoom {
   return { on: s(0) === '1', scale: +s(2), pos: +s(3) };
 }
 
-// The edge trigger; its level is per source (TRIGger:A:LEVel:CH<x>), read for the source it names.
-export const TRIG_QUERY = 'TRIGger:A:EDGE:SOUrce?;:TRIGger:A:EDGE:SLOpe?;:TRIGger:A:MODe?';
-export const trigSrcOf = (s: string) => (/^CH[1-4]$/.test(s) ? +s[2] - 1 : /^D\d+$/.test(s) && +s.slice(1) < DIG_LINES ? DIG_SRC + +s.slice(1) : -1);
-export const isDigSrc = (src: number) => src >= DIG_SRC;
-export const ACQ_QUERY = 'ACQuire:STATE?;:ACQuire:STOPAfter?;:ACQuire:MODe?';
-export function acqOf(u: readonly (string | Uint8Array)[]): Pick<TekScope, 'run' | 'acqMode'> {
+// fast: an MDO's (the manual lists FastAcq for these only: another model might not answer).
+export const acqQuery = (fast: boolean) => `ACQuire:STATE?;:ACQuire:STOPAfter?;:ACQuire:MODe?;:ACQuire:NUMAVg?;:ACQuire:NUMEnv?${fast ? ';:ACQuire:FASTAcq:STATE?' : ''}`;
+export function acqOf(u: readonly (string | Uint8Array)[]): Pick<TekScope, 'run' | 'acqMode' | 'navg' | 'nenv' | 'fast'> {
   const s = (k: number) => String(u[k] ?? '');
-  const mode = (['SAM', 'PEAK', 'HIR', 'AVE', 'ENV'] as const).find((m) => s(2).startsWith(m)) ?? 'SAM';
-  return { run: s(0) === '1' ? (s(1).startsWith('SEQ') ? 'SINGLE' : 'RUN') : 'STOP', acqMode: mode };
+  return { run: s(0) === '1' ? (s(1).startsWith('SEQ') ? 'SINGLE' : 'RUN') : 'STOP', acqMode: ACQ_MODES.find((m) => s(2).startsWith(m)) ?? 'SAM', navg: +s(3), nenv: +s(4) || 0, fast: s(5) === '1' };
 }
 
-// What changed between two settings, as commands (each answered by nothing; errors go to the event queue).
-// Each field that differs, as `header value` (value: the new one, through `text`).
-type Field<T> = [keyof T & string, string, ((v: never) => string)?];
-function changed<T>(a: T, b: T, fields: Field<T>[]) {
-  return fields.filter(([k]) => a[k as keyof T] !== b[k as keyof T]).map(([k, head, text]) => `${head} ${text ? text(b[k as keyof T] as never) : b[k as keyof T]}`);
-}
-const onOff = (v: boolean) => (v ? 'ON' : 'OFF');
 const chFields = (n: string): Field<TekChannel>[] => [
   ['on', `SELect:${n}`, onOff], ['scale', `${n}:SCAle`], ['pos', `${n}:POSition`], ['offset', `${n}:OFFSet`],
   ['coupling', `${n}:COUPling`], ['bw', `${n}:BANdwidth`], ['term', `${n}:TERmination`],
 ];
 const SCOPE_FIELDS: Field<TekScope>[] = [
   ['tdiv', 'HORizontal:SCAle'], ['delayOn', 'HORizontal:DELay:MODe', onOff], ['delay', 'HORizontal:DELay:TIMe'],
-  ['pos', 'HORizontal:POSition'], ['recLen', 'HORizontal:RECOrdlength'], ['acqMode', 'ACQuire:MODe'],
+  ['pos', 'HORizontal:POSition'], ['recLen', 'HORizontal:RECOrdlength'], ['fast', 'ACQuire:FASTAcq:STATE', onOff], ['acqMode', 'ACQuire:MODe'],
+  ['navg', 'ACQuire:NUMAVg'], ['nenv', 'ACQuire:NUMEnv', (n: number) => (n ? String(n) : 'INFInite')],
 ];
-// The edge trigger: a new source sets its level too (each channel keeps its own; a line's is its group's threshold,
-// set as the threshold). A source the panel does not offer (src −1: AUX, AC line…) is left alone.
-function trigCommands(u: TekScope['trig'], t: TekScope['trig']) {
-  const out = changed(u, t, [['slope', 'TRIGger:A:EDGE:SLOpe'], ['mode', 'TRIGger:A:MODe']]);
-  if (t.src < 0) return out;
-  if (isDigSrc(t.src)) return t.src === u.src ? out : [`TRIGger:A:EDGE:SOUrce D${t.src - DIG_SRC}`, ...out];
-  if (t.src !== u.src) out.unshift(`TRIGger:A:EDGE:SOUrce CH${t.src + 1}`);
-  // From a line, the level held is its threshold: the channel keeps its own (read back after).
-  if (t.level !== u.level || (t.src !== u.src && !isDigSrc(u.src))) out.push(`TRIGger:A:LEVel:CH${t.src + 1} ${t.level}`);
-  return out;
-}
-
 // Zoom on: MODe ON (the window's STATE goes on with it); off: both off (MODe OFF alone leaves STATE on: SET? differs).
 // Live, turning it on also set REF1–4:HORizontal:SCAle to the main time/div.
 function zoomCommands(u: TekZoom, z: TekZoom) {

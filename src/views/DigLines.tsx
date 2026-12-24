@@ -4,7 +4,7 @@ import { clsx } from 'clsx';
 import { fmtVolt } from '../format';
 import { t } from '../i18n';
 import { THRESHOLD_PRESETS } from '../lanes';
-import { Row, Seg, Slider } from '../ui';
+import { Row, Seg, Select, Slider } from '../ui';
 
 export const DIG_COLOR = 'var(--color-dig)';
 
@@ -43,5 +43,14 @@ export function ThresholdControls({ value, min, max, label, onChange }: { value:
         <Seg size="xs" value={preset?.v ?? NaN} onChange={onChange} options={THRESHOLD_PRESETS.map((p) => ({ id: p.v, label: p.label, title: t('Threshold {v}', { v: fmtVolt(p.v) }) }))} />
       </Row>
     </>
+  );
+}
+
+// Which line triggers; one that is off says so.
+export function TriggerLine({ label, line, on, name, onChange }: { label: string; line: number; on: boolean[]; name: (k: number) => string; onChange: (k: number) => void }) {
+  return (
+    <Row label={label}>
+      <Select label={t('Trigger line')} value={line} onChange={onChange} options={on.map((v, k) => ({ id: k, label: v ? name(k) : t('{line} (off)', { line: name(k) }) }))} />
+    </Row>
   );
 }

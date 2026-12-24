@@ -8,7 +8,7 @@ import { channelRefs, type Logic } from '../../lanes';
 import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { addTraces, clearPersistence, newPersistence } from '../../persist';
 import { analyze, mathStale, updateMath } from '../../scopeAnalysis';
-import { offsetDivOf, viewWindow, type TekRecord, type TekScope } from '../model';
+import { interpFor, offsetDivOf, viewWindow, type TekRecord, type TekScope } from '../model';
 import { useTek, type TekState } from '../store';
 
 const get = useTek.getState;
@@ -120,7 +120,7 @@ function persistPass() {
   const now = performance.now(), dt = Number.isFinite(lastAt) ? now - lastAt : 0;
   lastAt = now;
   const traces = scopeData.traces.map(({ ch, frame }) => ({ k: ch, f: frame, vd: scope.ch[ch].scale, offsetDiv: offsetDivOf(scope.ch[ch]) }));
-  addTraces(scopeData.persist, traces, viewOf(), interp, dt, persist === PERSIST_INFINITE ? Infinity : persist, true);
+  addTraces(scopeData.persist, traces, viewOf(), interpFor(scope.acqMode, interp), dt, persist === PERSIST_INFINITE ? Infinity : persist, true);
 }
 
 // Another connection: only the references stay.

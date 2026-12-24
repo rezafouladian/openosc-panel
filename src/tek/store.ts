@@ -7,7 +7,8 @@ import type { Persist } from '../device';
 import type { Interp } from '../frame';
 import { analysisDefaults, dropMark, XY_OFF, type AnalysisState, type XyState } from '../scopeAnalysis';
 import { ANALYSIS_VIEW, keepView, PLOT_VIEW } from '../viewPrefs';
-import { DIG_LINES, type TekAfg, type TekChannel, type TekDig, type TekDvm, type TekDvmReading, type TekScope, type TekVia } from './model';
+import { type TekAfg, type TekChannel, type TekDig, type TekDvm, type TekDvmReading, type TekScope, type TekVia } from './model';
+import { DIG_LINES, TRIG_INITIAL, type TekTrig } from './trig';
 import { RF_INITIAL, type TekRf } from './rf';
 
 type TekLink = 'disconnected' | 'connecting' | 'connected';
@@ -55,9 +56,9 @@ export const TEK_INITIAL = {
   scope: {
     ch: [channel(true), channel(false), channel(false), channel(false)],
     tdiv: 1e-3, delayOn: true, delay: 0, pos: 50, recLen: 10_000,
-    trig: { src: 0, slope: 'RIS', level: 0, mode: 'AUTO' },
+    trig: TRIG_INITIAL,
     run: 'RUN',
-    acqMode: 'SAM',
+    acqMode: 'SAM', navg: 16, nenv: 0, fast: false,
     zoom: { on: false, scale: 1e-4, pos: 50 },
     dig: { on: Array<boolean>(DIG_LINES).fill(false), thr: [1.4, 1.4] },
   } satisfies TekScope as TekScope,
@@ -92,7 +93,10 @@ export const patchTekDig = (p: Partial<TekDig>) => {
   const s = useTek.getState();
   s.patch('scope', { dig: { ...s.scope.dig, ...p } });
 };
-export const patchTekTrig = (p: Partial<TekScope['trig']>) => {
+// A channel's trigger level, or its upper one.
+export const patchTekLevel = (key: 'levels' | 'uppers', ch: number, v: number) =>
+  patchTekTrig({ [key]: useTek.getState().scope.trig[key].map((x, k) => (k === ch ? v : x)) });
+export const patchTekTrig = (p: Partial<TekTrig>) => {
   const s = useTek.getState();
   s.patch('scope', { trig: { ...s.scope.trig, ...p } });
 };

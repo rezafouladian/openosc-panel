@@ -7,9 +7,10 @@ import { FakeTek, FakeUsbTek, serveFakeTek } from './tek-fake.mts';
 import { fakeWebUsb, noWebUsb } from './fake-usbtmc.mts';
 import { localBridge } from './fake-net.mts';
 import { logicAt, logicBit } from '../src/lanes.ts';
-import { AFG_FUNCS, afgCommands, afgFn, afgOf, bandwidths, dvmCommands, dvmOf, dvmReadingOf, dvmReadQuery, isMeasEvent, DIG_SRC, digLogic, digOf, trigSrcOf, MATH_KEY, chOf, columns, curveFrame, preamble, preambleFits, recordWindow, scpiCut, screenWindow, settingCommands, stepIn, takenWith, TDIVS, units, vdivs, viewWindow, zoomOf, zoomRange, zoomScales, type TekAfg, type TekScope } from '../src/tek/model.ts';
+import { AFG_FUNCS, afgCommands, afgFn, afgOf, bandwidths, dvmCommands, dvmOf, dvmReadingOf, dvmReadQuery, isMeasEvent, digLogic, digOf, MATH_KEY, chOf, columns, curveFrame, preamble, preambleFits, recordWindow, scpiCut, screenWindow, settingCommands, stepIn, takenWith, TDIVS, units, vdivs, viewWindow, zoomOf, zoomRange, zoomScales, type TekAfg, type TekScope } from '../src/tek/model.ts';
+import { DIG_SRC, LINE_SRC, TRIG_INITIAL, trigAnswers, trigCommands, trigOf, trigQuery, trigSrcOf, type TekTrig } from '../src/tek/trig.ts';
 import { autoset, clearHistory, clearRef, connect, csvParts, disconnect, dvmCsv, dvmLog, dvmReset, dvmTrend, force, freezeRef, historyOn, loadRefCsv, pauseDvm, scopeData, setRun, showHistory } from '../src/tek/io/index.ts';
-import { patchTekChannel, patchTekDig, patchTekTrig, TEK_INITIAL, useTek } from '../src/tek/store.ts';
+import { patchTekChannel, patchTekDig, patchTekLevel, patchTekTrig, TEK_INITIAL, useTek } from '../src/tek/store.ts';
 import { PERSIST_INFINITE } from '../src/device.ts';
 import { xyAxisOf, xySamples, xyTag, XY_POINTS } from '../src/scopeAnalysis.ts';
 import { rpcCall, rpcCut, rpcResults } from '../src/tek/io/vxi11.ts';
@@ -96,7 +97,7 @@ const cat = (...p: (string | Uint8Array)[]) => {
 // The plot's drag handles: where they sit (drawTek's markers) and what a drag sends.
 {
   const base = TEK_INITIAL.scope;
-  const s: TekScope = { ...base, ch: base.ch.map((c, k) => (k === 1 ? { ...c, on: true, scale: 0.5, pos: 1, offset: 0.5 } : c)), trig: { ...base.trig, src: 1, level: 0.75 } };
+  const s: TekScope = { ...base, ch: base.ch.map((c, k) => (k === 1 ? { ...c, on: true, scale: 0.5, pos: 1, offset: 0.5 } : c)), trig: { ...base.trig, src: 1, levels: [0, 0.75, 0, 0] } };
   const g = tekHandles(s);
   assert.deepEqual(g.map((x) => x.id), ['trig', 'ch0', 'ch1', 'level'], 'the trigger point, the channels on, the level of an on source');
   const top = (id: string) => String(g.find((x) => x.id === id)!.style.top);
@@ -114,11 +115,11 @@ const cat = (...p: (string | Uint8Array)[]) => {
   assert.equal(tekDragPatch(s, 'ch1', 1, 0, -2).ch![1].pos, 5, 'clamped');
   assert.equal(tekDragPatch(s, 'ch1', 1, 0, 0.25).ch![0], s.ch[0], 'other channels unchanged');
   // Level: an eighth up is one division of its source (0.5 V), in 25ths of a division, within its screen.
-  near(tekDragPatch(s, 'level', 0.76, 0, -0.125).trig!.level, 1.26, 1e-12, 'a division up');
-  near(tekDragPatch(s, 'level', 0.76, 0, -0.1).trig!.level, 1.16, 1e-12, 'on whole steps of 20 mV');
-  near(tekDragPatch(s, 'level', 0.76, 0, -0.101).trig!.level, 1.16, 1e-12, 'on whole steps of 20 mV');
+  near(tekDragPatch(s, 'level', 0.76, 0, -0.125).trig!.levels[1], 1.26, 1e-12, 'a division up');
+  near(tekDragPatch(s, 'level', 0.76, 0, -0.1).trig!.levels[1], 1.16, 1e-12, 'on whole steps of 20 mV');
+  near(tekDragPatch(s, 'level', 0.76, 0, -0.101).trig!.levels[1], 1.16, 1e-12, 'on whole steps of 20 mV');
   assert.deepEqual(levelRange(s), { min: 0.5 + (-4 - 1) * 0.5, max: 0.5 + (4 - 1) * 0.5, step: 0.02 });
-  near(tekDragPatch(s, 'level', 0.75, 0, -5).trig!.level, 2, 1e-12, 'clamped to the screen\'s top');
+  near(tekDragPatch(s, 'level', 0.75, 0, -5).trig!.levels[1], 2, 1e-12, 'clamped to the screen\'s top');
   // The trigger point: with the delay, a tenth of the plot right is a division earlier on screen (delay − 1 div).
   near(tekDragPatch(s, 'trig', 0, 0.1, 0).delay!, -1e-3, 1e-12, 'the delay');
   assert.equal(tekDragPatch({ ...s, delayOn: false }, 'trig', 50, 0.1, 0).pos, 60, 'the trigger position %');
@@ -156,9 +157,9 @@ const cat = (...p: (string | Uint8Array)[]) => {
   assert.deepEqual([1000, 1e5, 1.25e6, 2e7].map(fmtPoints), ['1 k', '100 k', '1.25 M', '20 M']);
   assert.deepEqual([500, 2.5e6, 1.5625e9].map(fmtRate), ['500 S/s', '2.5 MS/s', '1.56 GS/s']);
   const dig = { on: Array<boolean>(16).fill(false), thr: [1.4, 0.9] as [number, number] };
-  assert.equal(trigText({ src: 1, slope: 'FALL', level: 0.12, mode: 'AUTO' }, dig), 'CH2 ↓ 120 mV');
-  assert.equal(trigText({ src: -1, slope: 'RIS', level: 0, mode: 'AUTO' }, dig), 'other source');
-  assert.equal(trigText({ src: DIG_SRC + 9, slope: 'RIS', level: 0, mode: 'AUTO' }, dig), 'D9 ↑ 900 mV', 'a line: its group\'s threshold');
+  assert.equal(trigText({ ...TRIG_INITIAL, src: 1, slope: 'FALL', levels: [0, 0.12, 0, 0] }, dig), 'CH2 ↓ 120 mV');
+  assert.equal(trigText({ ...TRIG_INITIAL, src: -1 }, dig), 'other source');
+  assert.equal(trigText({ ...TRIG_INITIAL, src: DIG_SRC + 9 }, dig), 'D9 ↑ 900 mV', 'a line: its group\'s threshold');
   // TRIGger:STATE? as the MDO3104 answered (VERBose on), and short (off).
   // The VirtualBench's words: TRIG, ARM, AUTO, STOP (long and short forms).
   assert.deepEqual(['TRIGGER', 'AUTO', 'READY', 'SAVE', 'ARMED', 'SAV', 'TRIG', 'REA'].map((x) => runState(x, 'RUN')),
@@ -323,10 +324,10 @@ assert.deepEqual(bandwidths(250e6), [20e6, 250e6], 'a 250 MHz model: 250 is Full
 
   const a: TekScope = TEK_INITIAL.scope;
   assert.deepEqual(settingCommands(a, a), []);
-  const b: TekScope = { ...a, ch: a.ch.map((x, k) => (k === 1 ? { ...x, on: true, scale: 0.5 } : x)), tdiv: 2e-3, trig: { ...a.trig, level: 0.3 } };
+  const b: TekScope = { ...a, ch: a.ch.map((x, k) => (k === 1 ? { ...x, on: true, scale: 0.5 } : x)), tdiv: 2e-3, trig: { ...a.trig, levels: [0.3, 0, 0, 0] } };
   assert.deepEqual(settingCommands(a, b), ['SELect:CH2 ON', 'CH2:SCAle 0.5', 'HORizontal:SCAle 0.002', 'TRIGger:A:LEVel:CH1 0.3']);
   // A new source sets its level (each source keeps its own).
-  assert.deepEqual(settingCommands(a, { ...a, trig: { ...a.trig, src: 2 } }), ['TRIGger:A:EDGE:SOUrce CH3', 'TRIGger:A:LEVel:CH3 0']);
+  assert.deepEqual(settingCommands(a, { ...a, trig: { ...a.trig, src: 2 } }), ['TRIGger:A:EDGE:SOUrce CH3'], 'each channel keeps its level');
   assert.deepEqual(settingCommands(a, { ...a, trig: { ...a.trig, src: -1 } }), [], 'a source the panel does not offer is left alone');
   assert.deepEqual(settingCommands(a, { ...a, run: 'SINGLE' }), ['ACQuire:STOPAfter SEQuence', 'ACQuire:STATE RUN']);
   // The digital lines: on / off, a group's threshold sent to its first line; a line as the trigger source (its level is
@@ -334,8 +335,8 @@ assert.deepEqual(bandwidths(250e6), [20e6, 250e6], 'a 250 MHz model: 250 is Full
   const lines = { ...a.dig, on: a.dig.on.map((_, k) => k === 3), thr: [1.4, 0.9] as [number, number] };
   assert.deepEqual(settingCommands(a, { ...a, dig: lines }), ['SELect:D3 ON', 'D8:THReshold 0.9']);
   assert.deepEqual(settingCommands(a, { ...a, trig: { ...a.trig, src: DIG_SRC + 5 } }), ['TRIGger:A:EDGE:SOUrce D5']);
-  assert.deepEqual(settingCommands({ ...a, trig: { ...a.trig, src: DIG_SRC + 5, level: 1.65 } }, { ...a, trig: { ...a.trig, src: 0, level: 1.65 } }), ['TRIGger:A:EDGE:SOUrce CH1'], 'back from a line: the channel keeps its level');
-  assert.deepEqual([trigSrcOf('D12'), trigSrcOf('D0'), trigSrcOf('D16'), trigSrcOf('CH2'), trigSrcOf('LINE')], [DIG_SRC + 12, DIG_SRC, -1, 1, -1]);
+  assert.deepEqual(settingCommands({ ...a, trig: { ...a.trig, src: DIG_SRC + 5 } }, a), ['TRIGger:A:EDGE:SOUrce CH1'], 'back from a line: the channel keeps its level');
+  assert.deepEqual([trigSrcOf('D12'), trigSrcOf('D0'), trigSrcOf('D16'), trigSrcOf('CH2'), trigSrcOf('LINE'), trigSrcOf('AUX')], [DIG_SRC + 12, DIG_SRC, -1, 1, LINE_SRC, -1]);
   const d = digOf([...Array.from({ length: 16 }, (_, k) => (k % 5 ? '0' : '1')), '1.4000', '-1.3000']);
   assert.deepEqual(d.on.flatMap((x, k) => (x ? [k] : [])), [0, 5, 10, 15]);
   assert.deepEqual(d.thr, [1.4, -1.3]);
@@ -410,7 +411,7 @@ globalThis.WebSocket = class extends Plain {
   assert.equal(tek().scope.ch[0].on, true);
   assert.equal(tek().scope.ch[1].on, false);
   assert.equal(tek().scope.tdiv, 4e-4);
-  assert.equal(tek().scope.trig.level, 1.2);
+  assert.equal(tek().scope.trig.levels[0], 1.2);
   assert.equal(tek().error, null);
 
   // Captures: CH1 only (CH2 is off: never asked for, so no event 2244), the whole record, scaled.
@@ -461,13 +462,13 @@ globalThis.WebSocket = class extends Plain {
   await until(() => fake.dig.thr[0] === 1.65, 'D0–D7\'s threshold sent');
   patchTekTrig({ src: DIG_SRC + 2 });
   await until(() => fake.trig.src === 'D2', 'D2 the trigger source');
-  await until(() => tek().scope.trig.src === DIG_SRC + 2 && tek().scope.trig.level === 1.65, 'read back with its level');
+  await until(() => tek().scope.trig.src === DIG_SRC + 2 && tek().scope.dig.thr[0] === 1.65, 'read back with its level');
   assert.ok(fake.log.some((x) => /^D0:THR(ESHOLD)? 1\.65$/.test(x)), fake.log.join(' | '));
   // Back as it was: lines off (the collection no longer read), CH1 the source, the threshold.
   patchTekTrig({ src: 0 });
   patchTekDig({ on: tek().scope.dig.on.map(() => false), thr: [1.4, 1.4] });
   await until(() => !fake.dig.on.some(Boolean) && scopeData.logic === null && fake.trig.src === 'CH1', 'lines off');
-  await until(() => tek().scope.trig.level === 1.2, 'CH1 keeps its own level (not the threshold)');
+  await until(() => tek().scope.trig.src === 0 && tek().scope.trig.levels[0] === 1.2, 'CH1 keeps its own level (not the threshold)');
   assert.equal(fake.trig.levels[0], 1.2);
   const reads = fake.digCurves;
   const later = tek().frameSeq;
@@ -540,7 +541,8 @@ globalThis.WebSocket = class extends Plain {
   await until(() => fake.horiz.scale === 1e-3, 'a typed timebase lands on the scope\'s step');
   await until(() => tek().scope.tdiv === 1e-3, 'and the panel reads the step back');
   await until(() => near5(scopeData.traces[0]?.frame.xinc, 1e-6), 'captures follow the new timebase (fresh preamble)');
-  patchTekTrig({ src: 1, level: 0.1, slope: 'FALL' });
+  patchTekTrig({ src: 1, slope: 'FALL' });
+  patchTekLevel('levels', 1, 0.1);
   await until(() => fake.trig.src === 'CH2' && fake.trig.levels[1] === 0.1 && fake.trig.slope === 'FALL', 'trigger source, level and slope');
   assert.equal(fake.trig.levels[0], 1.2, 'CH1\'s level is kept');
 
@@ -945,7 +947,7 @@ globalThis.WebSocket = class extends Plain {
   // A refused command shows its error.
   await autoset();
   assert.equal(fake.autosets, 1);
-  assert.equal(tek().scope.trig.level, 1.25, 'Autoset\'s settings read back');
+  assert.equal(tek().scope.trig.levels[0], 1.25, 'Autoset\'s settings read back');
 
   // The scope never answers (a CURVe? of a channel it turned off meanwhile): over VXI-11 that query fails alone (the
   // scope's own timeout, then a device clear), the link stays and captures go on.
