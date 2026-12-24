@@ -11,9 +11,12 @@ import { N_, t } from '../i18n';
 import { axis, legendIn, legendValue, Plot } from '../Plot';
 import { fitTrendZoom, histogram, heldIdx, spanAtLeast, stdDev, stepTrendZoom, windowExtent, type DmmStats, type Span, type ZoomStep } from '../stats';
 import { decimate, type Recording } from '../recording';
-import { useDev, type DmmFont } from '../store';
+import { useDev, type Cond, type DmmFont } from '../store';
 import { colors } from '../theme';
 import { Btn, Panel, Seg, Stat, Toggle, useNow } from '../ui';
+import type { LogPhase, MeterLog, MeterLogState } from '../meterLog';
+import { drawLevels, levelsOf, pressStart, waitingFor, withPreview, type Levels } from './logTrend';
+import { PhaseBadge } from './MeterLogging';
 
 // A multimeter view's main column. Two columns: at least one screen high (100cqh: main inside its padding), the trend
 // growing into what the other panels leave. A fixed height would end the grid there and cut the sticky sidebar when the
@@ -67,7 +70,7 @@ export const histNote = (bins: Bins, n: number) => (bins.some((b) => b.kind !== 
   : t('{n} readings recorded, one bar per display count.', { n: n.toLocaleString('en') }));
 
 // Readings a second, over the last 20 recorded.
-export function readingRate(r: Recording) {
+function readingRate(r: Recording) {
   const n = r.length, k = Math.min(20, n - 1);
   const dt = k > 1 ? r.t(n - 1) - r.t(n - 1 - k) : 0;
   return dt > 0 ? k / dt : 0;
@@ -111,52 +114,80 @@ export function MeterMeta({ label, value }: { label: string; value: string }) {
   return <span className="flex gap-1.5"><span className="text-muted">{label}</span><span className="font-mono text-fg">{value}</span></span>;
 }
 
+// Readings a second: of those recorded, or while armed of those watched. The caller re-renders per reading.
+export function MeterRate({ rec, log, phase }: { rec: Recording; log: MeterLog; phase: LogPhase }) {
+  const perSecond = readingRate(phase === 'armed' ? log.preview : rec);
+  return <MeterMeta label={t('Rate')} value={perSecond ? `${perSecond.toFixed(1)}/s` : '—'} />;
+}
+
 // The manual Y range of a chart, kept per function in the panel's store (`saved`): the one of the function shown, if any.
 export function manualYOf<T extends { func: string }>(saved: T | null | undefined, func: string): T | null {
   return saved?.func === func ? saved : null;
 }
 
-// The trend line: the recording's readings over time, stepped; Y auto (never narrower than ±20 counts) or a typed
-// range (none without setManual). still: nothing is being recorded (paused, full): the chart stands at the last reading
-// and can be zoomed. `empty(shown)`: what to show over the chart (shown: it has a reading in the window, or is zoomed).
-function MeterLine({ legend, win, rec, count, still, unit, lsd, digits, manual, setManual, check, empty }: MeterLineProps & {
+// The line's time window: `win` seconds (0: everything) up to now, or while `still` up to the last reading.
+function useMeterWindow(rec: Recording, preview: Recording, win: number, still: boolean): Span {
+  const now = useNow(!still), last = preview.last ?? rec.last;
+  const end = still && last !== undefined ? last : Math.max(now, last ?? 0);
+  return [win ? end - win : Math.min(rec.first ?? Infinity, preview.first ?? Infinity, end - 10), end];
+}
+
+// The trend line: the recording's readings over time, stepped, then the armed preview; the trigger levels; Y auto (never
+// narrower than ±20 counts, the levels in it) or a typed range (none without setManual). still: nothing is being
+// recorded (paused, full; or the logging stopped): the chart stands at the last reading and can be zoomed. `empty(shown)`: what to show over the chart (shown: it has a reading in the window, or is zoomed).
+function MeterLine({ legend, win, rec, count, log, logState, still: held, unit, lsd, digits, manual, setManual, check, empty }: MeterLineProps & {
   legend: RefObject<HTMLDivElement | null>; win: number; digits: number;
 }) {
   const theme = useDev((s) => s.theme);
-  const now = useNow(!still), last = rec.last;
-  const w1 = still && last !== undefined ? last : Math.max(now, last ?? 0), w0 = win ? w1 - win : Math.min(rec.first ?? Infinity, w1 - 10);
+  const { phase, trig, rev } = logState, { preview } = log, still = held || phase === 'stopped';
+  const [w0, w1] = useMeterWindow(rec, preview, win, still);
   const { zoomable, zoom, setZoom, x0, x1 } = useZoom(rec, still, w0, w1);
-  const trace = useMemo(() => decimate(rec, x0, x1), [count, x0, x1]);
+  const trace = useMemo(() => decimate(rec, x0, x1), [count, rev, x0, x1]);
+  const waiting = useMemo(() => decimate(preview, x0, x1), [count, rev, x0, x1]);
   const gaps = useRef(trace.gaps);
   gaps.current = trace.gaps;
-  const opts = useMemo(() => meterLineOpts({ legend, gaps, manual, lsd, unit, digits, zoom: zoomable ? selectZoom(rec, setZoom) : null }), [unit, digits, theme, legend, manual?.lo, manual?.hi, lsd, zoomable, rec, setZoom]);
+  const fmt = (x: number) => fmtStable(x, unit, digits).text;
+  const opts = useMemo(() => meterLineOpts({ legend, gaps, manual, levels: levelsOf(trig, fmt, zoomable), lsd, unit, digits, zoom: zoomable ? selectZoom(rec, setZoom) : null }), [unit, digits, theme, legend, manual?.lo, manual?.hi, trig, lsd, zoomable, rec, setZoom]);
   const [lo, hi] = windowExtent(trace.t, trace.v, x0, x1);
   const auto = () => yAuto(lo, hi, lsd);
+  const shown = zoom !== null || trace.v.some((v) => v != null);
   return <>
     <TrendBox>
-      <Plot opts={opts} data={[trace.t, trace.v]} x={[x0, x1]} className={TREND_PLOT} />
-      {empty(zoom !== null || trace.v.some((v) => v != null))}
-      {manual && <RangeNotes manual={manual} lo={lo} hi={hi} fmt={(x) => fmtStable(x, unit, digits).text} />}
+      <Plot opts={opts} data={withPreview([trace.t, trace.v], [waiting.t, waiting.v])} x={[x0, x1]} className={TREND_PLOT} />
+      <LineNote phase={phase} start={trig.start} shown={shown} fmt={fmt} empty={empty} />
+      {manual && <RangeNotes manual={manual} lo={lo} hi={hi} fmt={fmt} />}
       {zoomable && <ZoomButtons rec={rec} view={[x0, x1]} zoomed={zoom !== null} k={(w1 - w0) / (x1 - x0)} onZoom={setZoom} />}
     </TrendBox>
     {setManual && check && <ManualY manual={manual} setManual={setManual} sc={meterYScale(auto(), unit, digits, lsd)} auto={auto} check={check} />}
   </>;
 }
 
+// Over a chart without readings: the condition it waits for (at the top, clear of the preview), how to start again, or
+// the panel's own reason.
+function LineNote({ phase, start, shown, fmt, empty }: { phase: LogPhase; start: Cond | null; shown: boolean; fmt: (x: number) => string; empty: (shown: boolean) => ReactNode }) {
+  if (phase !== 'armed' && phase !== 'stopped') return empty(shown);
+  if (shown) return null;
+  return phase === 'armed' && start ? <ChartNote text={waitingFor(start, fmt)} top /> : <ChartNote text={pressStart(start !== null)} />;
+}
+
 // The trend line's uPlot options, for a meter's stepped readings: X the readings' time, Y auto (never narrower than
-// ±20 counts) or `manual`; the axis in `unit` with 4 digits, the cursor's value with `digits`. zoom: takes a drag's span.
-function meterLineOpts({ legend, gaps, manual, lsd, unit, digits, zoom }: {
-  legend: RefObject<HTMLDivElement | null>; gaps: RefObject<number[]>; manual: YRange | null; lsd: number; unit: string; digits: number;
+// ±20 counts, `levels` in it) or `manual`; the axis in `unit` with 4 digits, the cursor's value with `digits`. zoom: takes a drag's span.
+function meterLineOpts({ legend, gaps, manual, levels, lsd, unit, digits, zoom }: {
+  legend: RefObject<HTMLDivElement | null>; gaps: RefObject<number[]>; manual: YRange | null; levels: Levels; lsd: number; unit: string; digits: number;
   zoom: ((u: uPlot) => void) | null;
 }): Omit<uPlot.Options, 'width' | 'height'> {
-  const fmt = (v: number, n = digits) => fmtStable(v, unit, n).text;
+  const fmt = (v: number, n = digits) => fmtStable(v, unit, n).text, at = levels.levels.map((l) => l.v), c = colors();
   return {
     legend: legendIn(legend),
-    hooks: { draw: [gapTicks(gaps)], setSelect: zoom ? [zoom] : [] },
+    hooks: { draw: [gapTicks(gaps), (u) => drawLevels(u, levels)], setSelect: zoom ? [zoom] : [] },
     cursor: { y: false, drag: { x: zoom !== null, setScale: false }, dataIdx: (u, _s, near, x) => heldIdx(u.data[0], near, x) },
-    scales: { x: { time: true, auto: false }, y: { range: manual ? [manual.lo, manual.hi] : (_u, mn, mx) => yAuto(mn, mx, lsd) } },
+    scales: { x: { time: true, auto: false }, y: { range: manual ? [manual.lo, manual.hi] : (_u, mn, mx) => yAuto(Math.min(mn ?? Infinity, ...at), Math.max(mx ?? -Infinity, ...at), lsd) } },
     axes: [{ ...axis(), space: 70 }, { ...axis(), size: 80, values: (_u, ticks) => ticks.map((v) => fmt(v, 4)) }],
-    series: [{}, { label: t('Reading'), value: legendValue((v) => fmt(v)), stroke: colors().accent, width: 1.5, paths: METER_STEPS, points: { show: false } }],
+    series: [
+      {},
+      { label: t('Reading'), value: legendValue((v) => fmt(v)), stroke: c.accent, width: 1.5, paths: METER_STEPS, points: { show: false } },
+      { label: t('Waiting'), value: legendValue((v) => fmt(v)), stroke: `${c.accent}73`, width: 1.5, paths: METER_STEPS, points: { show: false } },
+    ],
   };
 }
 
@@ -168,13 +199,14 @@ function meterYScale([lo, hi]: [number, number], unit: string, digits: number, l
   return { div, unit: text.slice(i + 1), dp: Math.min(6, Math.max(0, Math.round(-Math.log10(lsd / div)))) };
 }
 
-// The readout's state badges, each panel's own state: AUTO, REL Δ, PAUSED, LIVE.
-export function MeterBadges({ auto, rel, paused, live }: { auto?: boolean; rel?: boolean; paused?: boolean; live?: boolean }) {
+// The readout's state badges, each panel's own state: AUTO, REL Δ, the logging's, PAUSED, LIVE.
+export function MeterBadges({ auto, rel, phase, paused, live }: { auto?: boolean; rel?: boolean; phase: LogPhase; paused?: boolean; live?: boolean }) {
   const badge = 'rounded border px-1.5 py-0.5';
   return (
     <div className="flex gap-1.5 text-xs font-semibold">
       {auto && <span className={`${badge} border-border text-muted`}>{t('AUTO')}</span>}
       {rel && <span className={`${badge} border-accent/50 text-accent`}>REL Δ</span>}
+      <PhaseBadge phase={phase} />
       {paused && <span className={`${badge} border-amber/50 text-amber`}>{t('PAUSED')}</span>}
       {live && <span className={`${badge} border-success/50 text-success`}>{t('LIVE')}</span>}
     </div>
@@ -199,7 +231,7 @@ export function FunctionButtons<T extends string>({ funcs, current, pick }: { fu
 // `manual` / `setManual`: the line's typed Y range (left out: auto only); `check` refuses one the meter cannot read; `empty(shown)`: what to
 // show over an empty chart.
 type MeterLineProps = {
-  rec: Recording; count: number; still: boolean; unit: string; lsd: number;
+  rec: Recording; count: number; log: MeterLog; logState: MeterLogState; still: boolean; unit: string; lsd: number;
   manual: YRange | null; setManual?: (r: YRange | null) => void; check?: (x: number) => string | null;
   empty: (shown: boolean) => ReactNode;
 };

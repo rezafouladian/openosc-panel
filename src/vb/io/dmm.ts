@@ -1,7 +1,8 @@
 // VirtualBench multimeter: configuration, the reading loop, and the panel's recording (../../recording.ts, as the
 // ZOYI multimeter's) for the trend, statistics and CSV. The DMM measures on its own; LCI_DMM_Read returns its latest
 // reading.
-import { Recording, REC_MAX } from '../../recording';
+import { meterLog } from '../../meterLog';
+import { Recording, REC_MAX, type SavedLaps } from '../../recording';
 import { t } from '../../i18n';
 import { savedRecording } from '../../savedRec';
 import { addStat, emptyStats, type DmmStats } from '../../stats';
@@ -60,9 +61,13 @@ export const trend = { rec: new Recording(), func: 'DCV' as VbDmmFunc, stats: em
 let sentFunc: VbDmmFunc | null = null;
 
 export const recFull = () => trend.rec.length >= REC_MAX;
+export const dmmLog = meterLog({
+  rec: trend.rec, get: () => get().dmmLog, set: (s) => set({ dmmLog: s }),
+  key: () => get().dmm.func, full: recFull, held: () => get().savedOffer !== null,
+});
 
 export function clearTrend() {
-  trend.rec.clear();
+  dmmLog.clear();
   trend.stats = emptyStats();
   trend.func = get().dmm.func;
   set({ dmmCount: 0, reading: null, restored: null });
@@ -77,7 +82,8 @@ function push(v: number, func: VbDmmFunc | null) {
   const over = !Number.isFinite(v) || Math.abs(v) > 1e30;
   const at = Date.now() / 1000;
   if (trend.func !== func) clearTrend();
-  if (!recFull() && !get().savedOffer) {
+  dmmLog.take(over ? null : v, true, () => {
+    if (recFull()) return;
     if (over) trend.rec.gap(at);
     else {
       trend.rec.push(at, v);
@@ -85,16 +91,16 @@ function push(v: number, func: VbDmmFunc | null) {
       trend.stats = addStat(trend.stats, v, dmmLsd(d.func, v, d.auto ? null : d.range));
     }
     saved.changed();
-  }
+  });
   set({ reading: { v, at, over }, dmmCount: get().dmmCount + 1 });
 }
 
 // ---- the recording's copy in IndexedDB (../../savedRec.ts), its own database: kept across reloads, offered back on
 // the next connection. Restore puts the meter back in the recording's function and range, and readings carry on into it.
-type Saved = { func: VbDmmFunc; dmm: Dmm; stats: DmmStats };
+type Saved = { func: VbDmmFunc; dmm: Dmm; stats: DmmStats } & SavedLaps;
 const saved = savedRecording<Saved>({
   db: 'openosc-panel-vb', lock: 'openosc-panel:vb-dmm-recording', schema: 1, rec: trend.rec,
-  meta: () => ({ func: trend.func, dmm: get().dmm, stats: trend.stats }),
+  meta: () => ({ func: trend.func, dmm: get().dmm, stats: trend.stats, ...trend.rec.savedLaps() }),
   held: () => get().savedOffer !== null,
   status: (saveState) => set({ saveState }),
   found: (m, known) => set({ savedOffer: { func: m.func, valid: m.valid, last: m.last, known } }),
@@ -113,6 +119,7 @@ export async function restoreDmm(settings = true) {
     if (!m) return;
     trend.func = m.func;
     trend.stats = m.stats;
+    dmmLog.restored(m);
     const d = get().dmm;
     if (settings && (d.func !== m.dmm.func || d.auto !== m.dmm.auto || d.range !== m.dmm.range || d.hiZ !== m.dmm.hiZ)) get().patch('dmm', m.dmm);
     set({ savedOffer: null, dmmCount: trend.rec.valid, reading: null, restored: { valid: m.valid, last: m.last } });
@@ -141,7 +148,7 @@ import.meta.hot?.dispose(() => saved.stop());
 
 // A pause is a gap too: the line must not join across it.
 export function pauseDmm(paused: boolean) {
-  if (paused) trend.rec.gap(Date.now() / 1000);
+  if (paused) dmmLog.pause();
   set({ dmmPaused: paused });
 }
 

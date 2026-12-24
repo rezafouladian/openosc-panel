@@ -1,7 +1,7 @@
 // The ZOYI DMM recording's copy in IndexedDB (../savedRec.ts): the only module that touches it. Storage mirrors
 // `dmmRec`, so no other code calls in here except Restore and Discard.
 import { dmmRec, recChanged } from '../dmmlog';
-import type { Session } from '../recording';
+import type { SavedLaps } from '../recording';
 import { savedRecording } from '../savedRec';
 import type { DmmStats } from '../stats';
 import { useDev, type State } from '../store';
@@ -10,12 +10,12 @@ import { errText, fail, get, set } from './core';
 
 const SCHEMA = 1;
 // `laps`/`sessions` are optional: copies saved before 0.51.0 lack them (one session of one lap), and SCHEMA stays.
-type Meta = { recorded: NonNullable<State['recorded']>; dstats: DmmStats; laps?: Uint32Array; sessions?: Session[] };
+type Meta = { recorded: NonNullable<State['recorded']>; dstats: DmmStats } & SavedLaps;
 
 const saved = savedRecording<Meta>({
   db: 'openosc-panel', lock: 'openosc-panel:dmm-recording', schema: SCHEMA, rec: dmmRec,
   // `recorded` is set by every recorded value, and a recording with readings has some.
-  meta: () => ({ recorded: get().recorded!, dstats: get().dstats, laps: dmmRec.laps.slice(0, dmmRec.lapN), sessions: dmmRec.sessions }),
+  meta: () => ({ recorded: get().recorded!, dstats: get().dstats, ...dmmRec.savedLaps() }),
   held: () => get().savedOffer !== null,
   status: (saveState) => set({ saveState }),
   found: (m, known) => set({ savedOffer: { func: m.recorded.func, fahrenheit: m.recorded.fahrenheit, tc: m.recorded.tc, valid: m.valid, last: m.last, known } }),

@@ -8,7 +8,7 @@ import { VbConn } from './conn';
 
 const RESERVED = -375915; // MSO_Initialize: another SFP client holds the instrument
 import { applying, conns, errText, fail, get, handles, type Key, KEYS, lastSent, remote, set, sleep } from './core';
-import { autoRestore, dmmLoop, flushDmm, openDmm, startSaving } from './dmm';
+import { autoRestore, dmmLog, dmmLoop, flushDmm, openDmm, startSaving } from './dmm';
 import { flushGen, openGen } from './gen';
 import { hidPipe, pickHid, wsPipe, type MsgPipe } from './pipes';
 import { hostOs } from '../../platform';
@@ -16,7 +16,7 @@ import { flushPs, openPs, readOutputs } from './ps';
 import { closeMonitor, openMonitor } from './deep';
 import { deepOf, fitTiming, flushScope, openScope, scopeLoop, zoomStart } from './scope';
 
-export { clearTrend, discardDmm, exportDmmCsv, pauseDmm, recFull, restoreDmm, trend } from './dmm';
+export { clearTrend, discardDmm, dmmLog, exportDmmCsv, pauseDmm, recFull, restoreDmm, trend } from './dmm';
 export { clearHistory, clearPersist, clearRef, deepBar, deepOf, exportScopeCsv, freezeRef, historyOn, loadRefCsv, resetScopeStats, showHistory, stepHistory, resetZoom, scopeAuto, scopeData, scopeForce, zoomScope } from './scope';
 export { hid } from './pipes';
 export { devFft, type DevFft } from './fft';
@@ -181,6 +181,7 @@ async function openEvents(t: VbTarget, s: number, spare: MsgPipe | undefined) {
 
 function reset() {
   for (const k of KEYS) delete lastSent[k]; // the next session's first readbacks apply
+  dmmLog.reset(); // a logging session ends with the link
   if (conns.events) { conns.events.pipe.onClose = null; conns.events.close(); }
   conns.scope = conns.dmm = conns.aux = conns.events = null;
   handles.scope = handles.dmm = handles.gen = handles.ps = -1;

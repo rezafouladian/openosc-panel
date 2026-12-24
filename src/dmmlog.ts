@@ -1,9 +1,10 @@
 // DMM logging rules, apart from SCPI: which function the panel shows, which readings join the
-// recording, and the start/stop trigger. io/dmm.ts parses each reading and hands it to logReading.
+// recording, and what the logging session (logTrigger.ts) is of. io/dmm.ts parses each reading and hands it to logReading.
 import { dmmBase, dmmLabel, dmmRangeMax, dmmScale, type DmmFunc } from './device';
 import { addStat } from './stats';
+import { logSession, trigFor, type TrigEvent } from './logTrigger';
 import { Recording, REC_MAX } from './recording';
-import { NO_TRIG, set, useDev, type Cond, type State, type Trig } from './store';
+import { NO_TRIG, set, useDev, type State, type Trig } from './store';
 import type { TcType } from './thermocouple';
 
 const get = useDev.getState;
@@ -13,14 +14,17 @@ export const dmmRec = new Recording();
 // Spread into the `set()` of every change to `dmmRec`, or the chart keeps drawing the old one.
 export const recChanged = () => ({ recRev: get().recRev + 1 });
 // While armed: the readings the trigger watches, charted but never recorded. `previewRev` is its change signal.
-// ponytail: grows while armed (~29 MB after 7 days at 3/s, like dmmRec); trim to the chart window if waits get that long.
 export const dmmPreview = new Recording();
-const previewChanged = () => ({ previewRev: get().previewRev + 1 });
-function clearPreview() {
-  if (!dmmPreview.length) return;
-  dmmPreview.clear();
-  set(previewChanged());
-}
+const session = logSession({
+  rec: dmmRec, preview: dmmPreview, get,
+  set: (p) => set({ ...p, ...(p.logging && !get().dstats.n ? { recorded: null } : {}) }),
+  recChanged: () => set(recChanged()),
+  previewChanged: () => set({ previewRev: get().previewRev + 1 }),
+  // Refused at the limit, and while a saved recording is offered: a new one would overwrite it.
+  canStart: () => !atLimit(get()) && !get().savedOffer,
+});
+export const stopDmmLog = session.stop;
+export const clearLog = session.clear; // Clear data
 
 // What a reading of this function id is with the panel's type other than K: below the 0.22 level DC mV
 // converted here (the meter's own TEMP is then type K), on it the meter's TEMP of that type.
@@ -43,24 +47,15 @@ export const liveReading = (s: State) => {
 export const acVolts = (s: State) => ['VAC', 'MVAC'].includes(shownFunc(s).func);
 useDev.subscribe((s) => { if (s.dmmDbRef !== null && !acVolts(s)) set({ dmmDbRef: null }); });
 
-// What the trigger did with a reading: started a lap on the start condition, or stopped one on the stop condition.
-type TrigEvent = 'start' | 'stop' | null;
-
 // One new reading of meter function `id` (`v` null = OL or blank): the trigger and the recording.
 // `range`: the reading's own range index, 1-based, 0 = unknown. `joins`: false under REL or HOLD.
 export function logReading(id: DmmFunc, v: number | null, range: number, joins: boolean): TrigEvent {
   const { func, tc } = measuredAs(id, get().tc, nativeTc(get()));
-  if (!trigFits(get().trig, func, get().fahrenheit, tc)) {
+  if (trigFor(get().trig, chartKey(func, get().fahrenheit, tc)) !== get().trig) {
     if (get().armed) stopDmmLog();
     set({ trig: NO_TRIG });
   }
-  const { armed, trig } = get();
-  const started = armed && watchStart(trig.start, v);
-  if (get().armed) preview(v, joins);
-  if (!get().logging) return null;
-  record({ func, tc }, v, range, joins);
-  if (get().logging && meets(trig.stop, v)) { autoStop(); return 'stop'; }
-  return started ? 'start' : null;
+  return session.reading(v, joins, () => record({ func, tc }, v, range, joins));
 }
 
 // Whether a reading of this function, temperature unit and thermocouple type belongs with the recorded data.
@@ -77,72 +72,23 @@ function record({ func, tc }: { func: DmmFunc; tc: TcType | null }, v: number | 
   const these: NonNullable<State['recorded']> = { func, fahrenheit, rangeMax, ...(ranges.length ? {} : { bySize: true }), ...(tc ? { tc } : {}) };
   if (v === null) {
     set({ recorded: recorded ?? these });
-    return breakLine();
+    return session.breakLine();
   }
   dmmRec.push(Date.now() / 1000, v, joins);
   set({ ...recChanged(), recorded: these, dstats: addStat(dstats, v, dmmScale(func, rangeMax, false, !ranges.length).lsd) });
   if (atLimit(get())) stopDmmLog();
 }
 
-function preview(v: number | null, joins: boolean) {
-  const now = Date.now() / 1000;
-  if (v !== null) dmmPreview.push(now, v, joins);
-  else if (!dmmPreview.gap(now)) return;
-  set(previewChanged());
-}
-
-// One gap per run of OL, blank or paused (the chart draws the held step to it).
-function breakLine() {
-  if (dmmRec.gap(Date.now() / 1000)) set(recChanged());
-}
-
 export const atLimit = (s: State) => s.dstats.n >= REC_MAX;
 
 let persistAsked = false;
 
-// Refused at the limit, and while a saved recording is offered: a new one would overwrite it.
-const canStart = () => !atLimit(get()) && !get().savedOffer;
-
 // With a start condition this arms; otherwise it starts logging.
 export function startDmmLog() {
-  if (!canStart()) return;
+  const trig = liveTrig(get());
+  if (trig !== get().trig) set({ trig }); // another function's conditions do not arm
   // Asked on a click: Firefox shows a prompt for it. A refusal changes nothing else.
-  if (!persistAsked) { persistAsked = true; navigator.storage?.persist?.().catch(() => {}); }
-  dmmRec.beginSession(Date.now() / 1000);
-  if (liveTrig(get()).start) arm(true);
-  else beginLog();
-}
-
-// A new lap; false when refused.
-function beginLog() {
-  if (!canStart()) return false;
-  dmmRec.startLap();
-  clearPreview();
-  set({ logging: true, armed: false, ...(get().dstats.n ? {} : { recorded: null }) });
-  return true;
-}
-
-// Also the disarm: every path that ends a session (button, function change, limit, lost link) comes here.
-export function stopDmmLog() {
-  const { armed, logging } = get();
-  if (!armed && !logging) return;
-  dmmRec.endSession(Date.now() / 1000);
-  clearPreview();
-  if (armed) set({ armed: false, ...recChanged() }); // recRev: the session's end shows
-  if (logging) endLap();
-}
-
-function endLap() {
-  breakLine();
-  set({ logging: false });
-}
-
-// Clear data: while logging or armed the session goes on, started again from now.
-export function clearLog() {
-  dmmRec.clear();
-  if (!get().logging && !get().armed) return;
-  dmmRec.beginSession(Date.now() / 1000);
-  if (get().logging) dmmRec.startLap();
+  if (session.start() && !persistAsked) { persistAsked = true; navigator.storage?.persist?.().catch(() => {}); }
 }
 
 // ---------------------------------------------------------------- logging trigger
@@ -151,13 +97,10 @@ export function clearLog() {
 // manual Y range belong to one.
 export const chartKey = (func: DmmFunc, fahrenheit: boolean, tc: TcType | null) => `${func}${tc ? ` ${tc}` : ''} ${dmmBase(func, fahrenheit)}`;
 
-// Conditions entered in another function, unit or type don't apply (and are cleared by its first reading).
-const trigFits = (t: Trig, func: DmmFunc, fahrenheit: boolean, tc: TcType | null) => (!t.start && !t.stop) || t.key === chartKey(func, fahrenheit, tc);
-
-// The trigger as the panel shows it: none while the meter measures something else.
+// The trigger as the panel shows it: none while the meter measures something else (its first reading clears it).
 export const liveTrig = (s: State) => {
   const { func, tc } = shownFunc(s);
-  return trigFits(s.trig, func, s.fahrenheit, tc) ? s.trig : NO_TRIG;
+  return trigFor(s.trig, chartKey(func, s.fahrenheit, tc));
 };
 
 export const setTrigSound = (trigSound: boolean) => set({ trigSound });
@@ -168,33 +111,6 @@ export function setTrig(p: Partial<Omit<Trig, 'key'>>) {
   if ('start' in p && (s.armed || s.logging)) return;
   const { func, tc } = shownFunc(s);
   set({ trig: { ...liveTrig(s), ...p, key: chartKey(func, s.fahrenheit, tc) } });
-}
-
-const meets = (c: Cond | null, v: number | null) => c !== null && v !== null && (c.above ? v > c.v : v < c.v);
-
-// False after a Repeat re-arm: the value may still be past the start value, and must leave it first.
-let outside = true;
-
-function arm(fresh: boolean) {
-  outside = fresh;
-  clearPreview();
-  set({ armed: true });
-}
-
-// OL and blank (`v` null) meet nothing and leave `outside` as it is. True when logging began.
-function watchStart(start: Cond | null, v: number | null) {
-  if (v === null || !start) return false;
-  if (!meets(start, v)) outside = true;
-  else if (outside) return beginLog();
-  return false;
-}
-
-// With Repeat the stop ends only the lap: the session goes on, armed.
-function autoStop() {
-  const { trig } = get();
-  if (!(trig.repeat && trig.start)) return stopDmmLog();
-  endLap();
-  arm(false);
 }
 
 // A recording holds one function and unit (`record`), so every row carries the same two.

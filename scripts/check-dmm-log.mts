@@ -6,6 +6,7 @@ import { link, runLoop, stopLoop } from '../src/io/core.ts';
 import { setMode } from '../src/io/index.ts'; // also: the store → SCPI subscription
 import { dmmPreview, dmmRec, logMatches, setTrig, setTrigSound, startDmmLog, stopDmmLog } from '../src/dmmlog.ts';
 import { clearDmmData, dmmLoop } from '../src/io/dmm.ts';
+import { METER_LOG, meterLog, type MeterLogState } from '../src/meterLog.ts';
 import { Recording, REC_MAX } from '../src/recording.ts';
 import { emptyStats } from '../src/stats.ts';
 import { NO_TRIG, useDev } from '../src/store.ts';
@@ -338,6 +339,12 @@ const nulls = () => recValues().filter(Number.isNaN).length;
   useDev.setState({ link: 'disconnected' });
   assert.equal(dmmState().armed, false, 'a lost connection disarms');
 
+  useDev.setState({ trig: { key: 'RES Ω', start: { above: true, v: 9 }, stop: null, repeat: false } });
+  startDmmLog();
+  assert.deepEqual([...state(), dmmState().trig], [false, true, NO_TRIG], 'another function\'s conditions, not shown, do not arm');
+  await idle();
+  setTrig({ start: { above: true, v: 9 } });
+
   startDmmLog();
   Object.assign(m, RES);
   await until(() => !dmmState().armed, 'a reading of another function disarms');
@@ -472,6 +479,88 @@ const nulls = () => recValues().filter(Number.isNaN).length;
   const reads = Date.now() - t;
   assert.deepEqual([many.lapN, many.sessionLaps()], [laps, laps], `${laps} laps counted`);
   assert.ok(fill < 5000 && reads < 200, `${laps} laps: filled in ${fill} ms, 10 000 readouts in ${reads} ms`);
+}
+
+// --- the meters that record from connection (meterLog.ts: VirtualBench, Tektronix DVM, Siglent SDM): conditions act only
+// in a session begun with the button; the free recording before it becomes session 1, and after it is one more
+{
+  const rec = new Recording();
+  let st: MeterLogState = METER_LOG, func = 'DCV', held = false, full = false;
+  const log = meterLog({ rec, get: () => st, set: (s) => { st = s; }, key: () => func, full: () => full, held: () => held });
+  const feed = (...vs: (number | null)[]) => { for (const v of vs) log.take(v, true, () => { if (v === null) rec.gap(Date.now() / 1000); else rec.push(Date.now() / 1000, v); }); };
+  const values = () => Array.from({ length: rec.length }, (_, i) => rec.v(i));
+  const rows = () => rec.csvParts('DC', 'V').join('').trim().split('\n');
+  const numbers = () => rows().slice(1).map((r) => r.split(',').slice(2).join(','));
+  const start = (v: number, above = true) => ({ above, v });
+
+  feed(0.1, null, 0.2);
+  assert.deepEqual([st.phase, values(), rows()[0]], ['free', [0.1, NaN, 0.2], 'time,function,value,unit'], 'records from the first reading, without sessions');
+  log.setTrig({ start: start(1), stop: start(0.5, false), repeat: true });
+  feed(2, 0.4);
+  assert.deepEqual([st.phase, rec.valid, log.preview.length], ['free', 4, 0], 'conditions being set neither stop nor split the free recording');
+
+  log.start();
+  assert.deepEqual([st.phase, rec.sessions.length, rec.sessions[0].end <= rec.last!, Number.isNaN(rec.v(rec.length - 1))], ['armed', 2, true, true], 'Arm: the recording so far is session 1, closed');
+  log.setTrig({ start: start(7) });
+  assert.equal(st.trig.start?.v, 1, 'the start condition is locked while armed');
+  const n = rec.length;
+  feed(0.2, null, 0.3);
+  assert.deepEqual([rec.length, log.preview.valid, log.preview.length], [n, 2, 3], 'armed: watched, not recorded');
+  feed(1.5, 0.4, 0.3, 1.2);
+  assert.deepEqual([st.phase, rec.sessionLaps(), log.preview.length], ['logging', 2, 0], 'Repeat: the second lap after a stop');
+  log.stop();
+  feed(3);
+  assert.deepEqual([st.phase, rec.inSession], ['stopped', false], 'Stop: readings show, none is recorded');
+  assert.deepEqual(numbers(), ['0.1,V,1,1', '0.2,V,1,1', '2,V,1,1', '0.4,V,1,1', '1.5,V,2,1', '0.4,V,2,1', '1.2,V,2,2'], 'CSV: the free recording 1, the triggered laps 2');
+
+  log.setTrig({ start: null, stop: start(0.5, false) });
+  log.start();
+  feed(1, 0.4, 2);
+  assert.deepEqual([st.phase, numbers().slice(-2)], ['stopped', ['1,V,3,1', '0.4,V,3,1']], 'a stop condition alone ends the session with its reading');
+  feed(0.1);
+  assert.equal(st.phase, 'stopped', 'and nothing starts again by itself');
+
+  log.setTrig({ start: start(1) });
+  log.start();
+  log.pause();
+  feed(0.2);
+  log.pause();
+  assert.ok(Number.isNaN(log.preview.v(log.preview.length - 1)), 'a pause breaks the preview too');
+  log.clear();
+  assert.deepEqual([st.phase, rec.length, rec.sessions.length, rec.inSession], ['armed', 0, 1, true], 'Clear while armed keeps waiting, the session from now');
+
+  log.setSound(true);
+  func = 'ACV';
+  feed(0.7);
+  assert.deepEqual([st.phase, st.trig, st.sound, values(), log.preview.length], ['free', NO_TRIG, true, [0.7], 0], 'another function: free recording again, no conditions, the preview gone');
+
+  // Restored after a reload, the free recording goes on as a session of its own.
+  const copy = Array.from({ length: rec.chunks.length }, (_, k) => rec.chunk(k)), laps = rec.savedLaps();
+  assert.equal(laps.sessions?.length, 1, 'the saved copy keeps the sessions');
+  rec.load(copy);
+  log.restored(laps);
+  feed(null, 0.8);
+  assert.deepEqual([st.phase, rec.inSession, numbers()], ['free', true, ['0.7,V,1,1', '0.8,V,2,1']], 'carried on as session 2');
+  log.reset();
+  assert.deepEqual([st.phase, rec.inSession], ['free', false], 'the link gone: its session ends');
+
+  rec.clear();
+  rec.load(copy);
+  log.restored({});
+  feed(0.9);
+  assert.deepEqual([rec.sessions.length, rows()[0]], [0, 'time,function,value,unit'], 'a copy without sessions stays without');
+
+  held = true;
+  log.start();
+  feed(5);
+  assert.deepEqual([st.phase, rec.valid, log.canStart()], ['free', 2, false], 'a saved recording on offer: nothing recorded, no session');
+  held = false;
+  log.start();
+  full = true;
+  feed(5);
+  assert.deepEqual([st.phase, log.canStart()], ['stopped', false], 'the limit ends a session');
+  log.start();
+  assert.equal(st.phase, 'stopped', 'and refuses the next');
 }
 
 passed('check-dmm-log');

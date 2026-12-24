@@ -2,6 +2,7 @@
 // (diffed, as the other panels do) and writes the meter's answers back. Separate from the other panels' stores:
 // only one runs at a time.
 import { create } from 'zustand';
+import { METER_LOG, type MeterLogState } from '../meterLog';
 import type { SaveState } from '../store';
 import { CONT_OHMS, type SdmFunc, type SdmReading } from './model';
 
@@ -19,6 +20,7 @@ export type SdmState = {
   reading: SdmReading | null; // the last one
   count: number; // readings taken since the function changed
   paused: boolean;
+  log: MeterLogState; // logging sessions and their conditions (io/index.ts)
   dbRef: number | null; // dB rel's reference (V), for the session: gone on leaving AC volts
   saveState: SaveState;
   savedOffer: { setup: SdmSetup; valid: number; last: number; known: boolean } | null;
@@ -36,6 +38,7 @@ export const SDM_INITIAL = {
   reading: null as SdmReading | null,
   count: 0,
   paused: false,
+  log: METER_LOG,
   dbRef: null as number | null,
   saveState: { kind: 'idle' } as SaveState,
   savedOffer: null,

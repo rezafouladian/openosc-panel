@@ -2,6 +2,7 @@
 // commands (diffed, as the VirtualBench side does) and writes the scope's answers back. Separate from the other
 // panels' stores: only one runs at a time.
 import { create } from 'zustand';
+import { METER_LOG, type MeterLogState } from '../meterLog';
 import { analysisDefaults, dropMark, type AnalysisState } from '../scopeAnalysis';
 import { DIG_LINES, type TekAfg, type TekChannel, type TekDig, type TekDvm, type TekDvmReading, type TekScope, type TekVia } from './model';
 
@@ -26,6 +27,7 @@ export type TekState = AnalysisState & {
   dvm: TekDvm;
   dvmReading: TekDvmReading | null; dvmCount: number; dvmNote: string | null; dvmRanging: boolean;
   dvmPaused: boolean; // the panel reads and records nothing (the DVM goes on)
+  dvmLog: MeterLogState; // logging sessions and their conditions (io/dvm.ts)
   dbRef: number | null; // dB rel's reference (V), for the session: gone on leaving AC RMS
   tab: TekPage;
   frameSeq: number; // captures read: the plot redraws on it
@@ -51,7 +53,7 @@ export const TEK_INITIAL = {
   } satisfies TekScope as TekScope,
   afg: { out: false, fn: 'SINE', freq: 100e3, amp: 0.5, offset: 0, duty: 50, width: 1e-6, sym: 50, noise: false, noisePct: 0, load: 'HIGHZ', aux: 'ATRIGGER' } satisfies TekAfg as TekAfg,
   dvm: { mode: 'OFF', src: 0, auto: false } satisfies TekDvm as TekDvm,
-  dvmReading: null as TekDvmReading | null, dvmCount: 0, dvmNote: null as string | null, dvmRanging: false, dvmPaused: false, dbRef: null as number | null,
+  dvmReading: null as TekDvmReading | null, dvmCount: 0, dvmNote: null as string | null, dvmRanging: false, dvmPaused: false, dvmLog: METER_LOG, dbRef: null as number | null,
   tab: 'scope' as TekPage,
   frameSeq: 0,
   trigState: '',

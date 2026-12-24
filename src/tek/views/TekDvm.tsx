@@ -9,7 +9,8 @@ import { N_, t } from '../../i18n';
 import { dbViews } from '../../views/DbLevel';
 import { ChartNote, METER_COLUMN, MeterBigValue, MeterStats, MeterTrendViews } from '../../views/meterTrend';
 import { Btn, CH_COLOR, Panel, Seg, SIDE, SPLIT, Stat, Toggle } from '../../ui';
-import { dvmCsv, dvmFull, dvmReset, dvmTrend, pauseDvm } from '../io';
+import { MeterLogging, PhaseBadge } from '../../views/MeterLogging';
+import { dvmCsv, dvmFull, dvmLog, dvmReset, dvmTrend, pauseDvm } from '../io';
 import { DVM_MODES, dvmUnit, type TekDvmMode, type TekDvmReading } from '../model';
 import { useTek, type TekState } from '../store';
 
@@ -60,6 +61,7 @@ function Badges({ live }: { live: boolean }) {
     <div className="flex gap-1.5 text-xs font-semibold">
       <span className={`${badge} border-border`} style={{ color: CH_COLOR[d.src] }}>CH{d.src + 1}</span>
       {d.auto && <span className={`${badge} border-border text-muted`}>{t('AUTO')}</span>}
+      <PhaseBadge phase={useTek((s) => s.dvmLog.phase)} />
       {ranging && <span className={`${badge} border-amber/50 text-amber`}>{t('RANGING')}</span>}
       {paused && <span className={`${badge} border-amber/50 text-amber`}>{t('PAUSED')}</span>}
       {live && <span className={`${badge} border-success/50 text-success`}>{t('LIVE')}</span>}
@@ -67,9 +69,10 @@ function Badges({ live }: { live: boolean }) {
   );
 }
 
-// AC RMS: the reading's dB level and its settings (views/DbLevel.tsx); none while auto range moves the V/div (clipped).
-const dbReading = (s: TekState) => (s.dvmRanging ? null : (s.dvmReading?.v ?? null));
-const Db = dbViews(() => useTek((s) => s.dvm.mode === 'ACRMS'), () => useTek(dbReading), () => useTek((s) => s.dbRef), (dbRef) => useTek.getState().set({ dbRef }));
+// None while auto range moves the V/div (clipped).
+const readingNow = (s: TekState) => (s.dvmRanging ? null : (s.dvmReading?.v ?? null));
+// AC RMS: the reading's dB level and its settings (views/DbLevel.tsx).
+const Db = dbViews(() => useTek((s) => s.dvm.mode === 'ACRMS'), () => useTek(readingNow), () => useTek((s) => s.dbRef), (dbRef) => useTek.getState().set({ dbRef }));
 
 function BigValue({ r, unit, live }: { r: TekDvmReading | null; unit: string; live: boolean }) {
   return <MeterBigValue value={r?.v ?? null} over={false} unit={unit} live={live} digits={unit === 'Hz' ? 5 : DIGITS} />;
@@ -87,9 +90,9 @@ function ReadoutNote({ note, ranging, waiting }: { note: string | null; ranging:
 // the distribution, one bar per count of the readout's last digit
 function Trend() {
   const count = useTek((s) => s.dvmCount), unit = useTek((s) => dvmUnit(s.dvm.mode)), center = useTek((s) => s.dvmReading?.v ?? 0);
-  const paused = useTek((s) => s.dvmPaused);
-  return <MeterTrendViews rec={dvmTrend.rec} count={count} still={paused || dvmFull()} unit={unit} center={center} stats={dvmTrend.stats}
-    lsd={dvmTrend.stats.lsd || 1e-3} digits={DIGITS} manual={null}
+  const paused = useTek((s) => s.dvmPaused), lsd = useTek((s) => dvmTrend.stats.lsd || s.dvmReading?.lsd || 1e-3);
+  return <MeterTrendViews rec={dvmTrend.rec} count={count} log={dvmLog} logState={useTek((s) => s.dvmLog)} still={paused || dvmFull()} unit={unit} center={center} stats={dvmTrend.stats}
+    lsd={lsd} digits={DIGITS} manual={null}
     empty={(shown) => !shown && <ChartNote text={paused ? t('Paused: press "Resume" to chart readings and collect statistics') : t('No readings in this window yet')} />} />;
 }
 
@@ -147,7 +150,9 @@ function InputPanel() {
 }
 
 function RecordPanel() {
-  const count = useTek((s) => s.dvmCount), unit = useTek((s) => dvmUnit(s.dvm.mode)), paused = useTek((s) => s.dvmPaused);
+  const unit = useTek((s) => dvmUnit(s.dvm.mode)), paused = useTek((s) => s.dvmPaused), off = useTek((s) => s.dvm.mode === 'OFF');
+  const log = useTek((s) => s.dvmLog), value = useTek(readingNow);
+  useTek((s) => s.dvmCount); // re-render per reading
   return (
     <Panel title={t('Recording')}>
       <div className="flex flex-wrap gap-2">
@@ -155,11 +160,12 @@ function RecordPanel() {
         <Btn onClick={() => void dvmReset()} title={t('Reset the scope\'s DVM history and minimum / maximum, and clear the panel\'s recording')}>
           <RotateCcw size={13} /> {t('Reset')}
         </Btn>
-        <Btn disabled={!count} onClick={() => downloadCsv('tek-dvm', dvmCsv(unit))} title={t('Download the readings as CSV')}>
+        <Btn disabled={!dvmTrend.rec.valid} onClick={() => downloadCsv('tek-dvm', dvmCsv(unit))} title={t('Download the readings as CSV')}>
           <Download size={13} /> CSV
         </Btn>
       </div>
-      <p className="mt-2 text-xs text-muted">{t('Readings are recorded while this page is shown; a mode or source change starts a new recording.')}</p>
+      <p className="mt-2 text-xs text-muted">{t('Readings are recorded while this page is shown; a mode or source change starts a new recording.')} {t('The conditions below are watched only then too.')}</p>
+      {!off && <MeterLogging log={dvmLog} state={log} rec={dvmTrend.rec} unit={unit} value={value} check={() => null} />}
     </Panel>
   );
 }

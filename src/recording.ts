@@ -16,7 +16,9 @@ type Chunk = {
 export type SavedChunk = { t: Float64Array; v: Float64Array };
 // A logging session, Start/Arm to Stop/Disarm: its press time, its first lap's index in `laps`, its end (NaN while
 // it lasts). A lap is one stretch of logging inside it; with Repeat many.
-export type Session = { t0: number; lap: number; end: number };
+type Session = { t0: number; lap: number; end: number };
+// What a saved copy keeps of them, beside the readings.
+export type SavedLaps = { laps?: Uint32Array; sessions?: Session[] };
 
 const newChunk = (): Chunk => {
   const b = CHUNK / BLOCK;
@@ -106,6 +108,8 @@ export class Recording {
     if (s && Number.isNaN(s.end)) s.end = t;
   }
 
+  get inSession() { const s = this.sessions.at(-1); return !!s && Number.isNaN(s.end); }
+
   // The next valid reading starts a lap.
   startLap() { this.lapDue = true; }
 
@@ -143,6 +147,8 @@ export class Recording {
     return Math.max(this.longest, now === null || !Number.isNaN(s.end) ? this.lapSpan(k) : now - this.t(this.laps[k]));
   }
 
+  savedLaps(): SavedLaps { return this.sessions.length ? { laps: this.laps.slice(0, this.lapN), sessions: this.sessions } : {}; }
+
   // After `load`: the saved laps and sessions, or for a copy saved without them one session of one lap. The last
   // session with a lap is closed at its last valid reading (a crashed page never ended it).
   restoreLaps(laps?: Uint32Array, sessions?: Session[]) {
@@ -171,22 +177,33 @@ export class Recording {
     for (const s of saved) for (let j = 0; j < s.t.length; j++) this.push(s.t[j], s.v[j]);
   }
 
-  // The CSV in one string per chunk: a 1.8 M-row log never becomes one string. Sessions with a lap are
-  // numbered from 1, laps from 1 in each session; a recording without sessions (the other meters') has no such columns.
-  csvParts(label: string, unit: string) {
-    const laps = this.sessions.length > 0, parts = [`time,function,value,unit${laps ? ',session,lap' : ''}\n`];
+  // The CSV's last columns: their header, and `at(i)`, reading i's session and lap, asked for in order. Sessions with a
+  // lap are numbered from 1, laps from 1 in each; a recording without sessions has no such columns.
+  lapColumns(): { head: string; at: (i: number) => string } {
+    if (!this.sessions.length) return { head: '', at: () => '' };
     let li = 0, si = 0, session = 0, lap = 0;
-    this.chunks.forEach(({ t, v }, k) => {
-      let s = '';
-      for (let j = 0; j < Math.min(CHUNK, this.length - k * CHUNK); j++) {
-        if (Number.isNaN(v[j])) continue;
-        for (; li < this.lapN && this.laps[li] <= k * CHUNK + j; li++) {
+    return {
+      head: ',session,lap',
+      at: (i) => {
+        for (; li < this.lapN && this.laps[li] <= i; li++) {
           let begins = false;
           for (; si < this.sessions.length && this.sessions[si].lap <= li; si++) begins = true;
           if (begins) { session++; lap = 0; }
           lap++;
         }
-        s += `${new Date(t[j] * 1000).toISOString()},${label},${v[j]},${unit}${laps ? `,${session},${lap}` : ''}\n`;
+        return `,${session},${lap}`;
+      },
+    };
+  }
+
+  // The CSV in one string per chunk: a 1.8 M-row log never becomes one string.
+  csvParts(label: string, unit: string) {
+    const laps = this.lapColumns(), parts = [`time,function,value,unit${laps.head}\n`];
+    this.chunks.forEach(({ t, v }, k) => {
+      let s = '';
+      for (let j = 0; j < Math.min(CHUNK, this.length - k * CHUNK); j++) {
+        if (Number.isNaN(v[j])) continue;
+        s += `${new Date(t[j] * 1000).toISOString()},${label},${v[j]},${unit}${laps.at(k * CHUNK + j)}\n`;
       }
       parts.push(s);
     });

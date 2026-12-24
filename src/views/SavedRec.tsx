@@ -2,7 +2,7 @@
 // (vb/views/VbDmm.tsx) views show it: whether it would survive a reload, and the one found when the page opened.
 import { Download, Pause, Play, Trash2 } from 'lucide-react';
 import { REC_MAX } from '../recording';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import uPlot from 'uplot';
 import { N_, t } from '../i18n';
 import type { SaveOff, SaveState } from '../store';
@@ -46,8 +46,8 @@ function RestoredNote({ r }: { r: Restored }) {
 }
 
 type Restored = { valid: number; last: number } | null;
-export function MeterRecording({ paused, count, full, offered, saveState, restored, pause, clear, csv, note }: {
-  note?: string;
+export function MeterRecording({ paused, count, full, offered, saveState, restored, pause, clear, csv, note, children }: {
+  note?: string; children: ReactNode; // the logging controls (MeterLogging.tsx)
   paused: boolean; count: number; full: boolean; offered: boolean; saveState: SaveState; restored: Restored;
   pause: () => void; clear: () => void; csv: () => void;
 }) {
@@ -63,6 +63,7 @@ export function MeterRecording({ paused, count, full, offered, saveState, restor
         <Btn onClick={clear} disabled={offered}><Trash2 size={13} /> {t('Clear')}</Btn>
         <Btn onClick={csv} disabled={offered || !count}><Download size={13} /> CSV</Btn>
       </div>
+      {children}
     </Panel>
   );
 }

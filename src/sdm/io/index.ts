@@ -5,7 +5,8 @@
 import { download } from '../../download';
 import { t } from '../../i18n';
 import { savedRecording } from '../../savedRec';
-import { Recording, REC_MAX } from '../../recording';
+import { meterLog } from '../../meterLog';
+import { Recording, REC_MAX, type SavedLaps } from '../../recording';
 import { addStat, emptyStats, type DmmStats } from '../../stats';
 import { bridgeWsUrl, ScpiConn, wsScpiLink } from '../../io/scpi';
 import { pickUsb, usbLink, type UsbTmcKind } from '../../io/usbtmc';
@@ -24,14 +25,20 @@ const fail = errorToast('sdm', (error) => set({ error }));
 // Every reading since the function changed (or Clear), for the trend, statistics and CSV (as the other meters').
 export const trend = { rec: new Recording(), stats: emptyStats() as DmmStats };
 export const recFull = () => trend.rec.length >= REC_MAX;
-type Saved = { setup: SdmSetup; stats: DmmStats };
+// What a recording is of: a reading under NULL is a difference, and temperature has its unit.
+const keyOf = (s: SdmSetup) => `${s.func} ${readingUnit(s)}${s.null ? ' NULL' : ''}`;
+export const meterLogging = meterLog({
+  rec: trend.rec, get: () => get().log, set: (log) => set({ log }),
+  key: () => keyOf(get().setup), full: recFull, held: () => get().savedOffer !== null,
+});
+type Saved = { setup: SdmSetup; stats: DmmStats } & SavedLaps;
 let saved: ReturnType<typeof savedRecording<Saved>> | null = null;
 
 // Separate the recordings of different meters. A reload can resume without changing the instrument.
 async function startSaving(id: string) {
   const log = saved = savedRecording<Saved>({
     db: 'openosc-panel-sdm-' + id, lock: 'openosc-panel:sdm:' + id, schema: 1, rec: trend.rec,
-    meta: () => ({ setup: get().setup, stats: trend.stats }),
+    meta: () => ({ setup: get().setup, stats: trend.stats, ...trend.rec.savedLaps() }),
     held: (): boolean => saved !== log || get().savedOffer !== null,
     status: (saveState) => { if (saved === log) set({ saveState }); },
     found: (m, known) => saved === log && set({ savedOffer: { setup: m.setup, valid: m.valid, last: m.last, known } }),
@@ -42,7 +49,7 @@ async function startSaving(id: string) {
   if (offer?.known && compatible(offer.setup, get().setup)) await restore(false);
 }
 
-const compatible = (a: SdmSetup, b: SdmSetup) => a.func === b.func && a.null === b.null && readingUnit(a) === readingUnit(b);
+const compatible = (a: SdmSetup, b: SdmSetup) => keyOf(a) === keyOf(b);
 
 export async function restore(settings = true) {
   const log = saved;
@@ -53,6 +60,7 @@ export async function restore(settings = true) {
     if (m === 'incomplete') return fail(t('The saved recording is incomplete and cannot be restored. Discard it to start a new one.'));
     if (!m) return;
     trend.stats = m.stats;
+    meterLogging.restored(m);
     if (settings) get().patch(m.setup);
     set({ savedOffer: null, reading: null, count: m.valid, restored: { valid: m.valid, last: m.last } });
   } catch (e) { fail(t('Restore failed: {error}', { error: errText(e) })); }
@@ -67,29 +75,33 @@ export async function discard() {
 
 // Pauses and overloads break both the graph and charge integration.
 export function togglePause() {
-  if (!get().paused && !recFull()) trend.rec.gap(Date.now() / 1000);
+  if (!get().paused) meterLogging.pause();
   set({ paused: !get().paused });
+}
+
+// One display count of a reading: 5½ digits of its range (frequency and period, whose range is a voltage: of itself).
+export function countOf(setup: SdmSetup, v: number) {
+  const magnitude = voltageInput(setup.func) ? Math.abs(v) : setup.range || Math.abs(v);
+  return Math.max(1e-12, 10 ** (Math.floor(Math.log10(magnitude || 1)) - 5));
 }
 
 function take(batch: SdmReading[]) {
   if (!batch.length) return;
   const at = Date.now() / 1000, setup = get().setup;
-  if (!get().savedOffer) {
-    for (const { v } of batch) {
-      if (recFull()) break;
-      if (v === null) { trend.rec.gap(at); continue; }
+  for (const { v } of batch) {
+    meterLogging.take(v, !setup.null, () => {
+      if (recFull()) return;
+      if (v === null) { trend.rec.gap(at); return; }
       trend.rec.push(at, v, !setup.null);
-      const magnitude = voltageInput(setup.func) ? Math.abs(v) : setup.range || Math.abs(v);
-      const lsd = Math.max(1e-12, 10 ** (Math.floor(Math.log10(magnitude || 1)) - 5));
-      trend.stats = addStat(trend.stats, v, lsd);
-    }
-    saved?.changed();
+      trend.stats = addStat(trend.stats, v, countOf(setup, v));
+    });
   }
+  if (!get().savedOffer) saved?.changed();
   set({ reading: batch.at(-1)!, count: get().count + batch.length });
 }
 
 export function clearTrend() {
-  trend.rec.clear();
+  meterLogging.clear();
   trend.stats = emptyStats();
   set({ count: 0, reading: null, restored: null });
 }

@@ -9,7 +9,7 @@ import { localBridge, pageSocket } from './fake-net.mts';
 import { rangeUnit, sdmSpec, confFunc, confRange, readingsOf, scpiCut, units } from '../src/sdm/model.ts';
 import { setupCommands } from '../src/sdm/io/index.ts';
 import { splitMessage } from '../src/io/usbtmc.ts';
-import { connect, disconnect, setFunc, trend, clearTrend, togglePause } from '../src/sdm/io/index.ts';
+import { connect, disconnect, setFunc, trend, clearTrend, meterLogging, togglePause } from '../src/sdm/io/index.ts';
 import { SDM_INITIAL, useSdm } from '../src/sdm/store.ts';
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -158,6 +158,31 @@ const enc = (s: string) => new TextEncoder().encode(s);
 
   await until(() => s().count >= 6, 'multi-reading batches');
   assert.equal(trend.rec.valid, s().count);
+  fake.batch = 1;
+
+  // Logging on a condition: the free recording first, armed on a value, a lap, the meter's function ends it.
+  setFunc('RES');
+  let ohms = 100;
+  const as = fake as unknown as { value: () => string }, value = as.value;
+  as.value = () => String(ohms);
+  const at = (r: number) => { ohms = r; return until(() => s().reading?.v === r, `${r} Ω`); };
+  await at(100);
+  await until(() => trend.rec.valid > 1, 'recorded from the start');
+  meterLogging.setTrig({ start: { above: true, v: 1000 }, stop: { above: false, v: 500 } });
+  meterLogging.start();
+  const free = trend.rec.valid;
+  await at(200);
+  assert.deepEqual([s().log.phase, trend.rec.valid, meterLogging.preview.valid > 0, trend.stats.n], ['armed', free, true, free], 'armed: watched, neither recorded nor counted');
+  await at(2000);
+  await at(300);
+  assert.equal(s().log.phase, 'stopped', 'the stop condition ended it');
+  const kept = trend.rec.valid;
+  await at(400);
+  assert.deepEqual([trend.rec.valid, trend.rec.v(trend.rec.length - 2), trend.rec.sessions.length], [kept, 300, 2], 'its last reading is the one that met it');
+  setFunc('VDC');
+  assert.deepEqual([s().log.phase, s().log.trig.start, trend.rec.length], ['free', null, 0], 'a function change records freely again');
+  as.value = value;
+  await until(() => trend.rec.valid > 0, 'volts recorded');
   assert.deepEqual(fake.errors, []);
   disconnect();
   await device.close();

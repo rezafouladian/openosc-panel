@@ -3,10 +3,11 @@
 import { useState } from 'react';
 import { MeterRecording, SavedOffer } from '../../views/SavedRec';
 import { dbViews } from '../../views/DbLevel';
+import { MeterLogging } from '../../views/MeterLogging';
 import { fmtCharge, fmtStable, parseR } from '../../format';
 import { t } from '../../i18n';
 import { Btn, Panel, Refusal, Row, Seg, SIDE, SiField, SPLIT, Stat, Toggle } from '../../ui';
-import { MeterEmptyNote, FunctionButtons, manualYOf, METER_COLUMN, MeterBadges, MeterBigValue, MeterMeta, MeterSettling, MeterStats, MeterTrendViews, readingRate, type YRange } from '../../views/meterTrend';
+import { MeterEmptyNote, FunctionButtons, manualYOf, METER_COLUMN, MeterBadges, MeterBigValue, MeterMeta, MeterSettling, MeterStats, MeterRate, MeterTrendViews, type YRange } from '../../views/meterTrend';
 import * as sdm from '../io';
 import { CONT_OHMS, rangeUnit, readingUnit, voltageInput, sdmSpec, SDM_FUNCS, SDM_NPLCS, type SdmFunc } from '../model';
 import { useSdm, type SdmState } from '../store';
@@ -38,10 +39,10 @@ function Readout() {
   const paused = useSdm((s) => s.paused);
   const count = useSdm((s) => s.count);
   const spec = sdmSpec(setup.func);
-  const perSecond = readingRate(sdm.trend.rec); // `count` re-renders this per reading
+  const phase = useSdm((s) => s.log.phase);
   const live = reading !== null && reading.v !== null && !paused;
   return (
-    <Panel title={t(spec.label)} right={<MeterBadges auto={setup.auto && spec.ranges.length > 0} rel={setup.null} paused={paused} live={live} />}>
+    <Panel title={t(spec.label)} right={<MeterBadges auto={setup.auto && spec.ranges.length > 0} rel={setup.null} phase={phase} paused={paused} live={live} />}>
       <MeterBigValue value={reading?.v ?? null} over={reading?.over ?? false} unit={readingUnit(setup)} live={live} />
       {reading === null && !paused && <MeterSettling text={t('The meter is settling: the first reading after a change can take a few seconds.')} />}
       {setup.func === 'CONT' && live && reading.v! < setup.cont && <p className="mb-2 text-center text-sm font-semibold text-success">{t('Continuity: below {ohms} Ω', { ohms: setup.cont })}</p>}
@@ -50,7 +51,7 @@ function Readout() {
         {setup.func === 'VDC' && <MeterMeta label={t('Input')} value={setup.hiZ && setup.range <= 2 ? '10 GΩ' : '10 MΩ'} />}
         {spec.nplc && <MeterMeta label="NPLC" value={String(setup.nplc)} />}
         <Db.Level />
-        <MeterMeta label={t('Rate')} value={perSecond ? `${perSecond.toFixed(1)}/s` : '—'} />
+        <MeterRate rec={sdm.trend.rec} log={sdm.meterLogging} phase={phase} />
         <MeterMeta label={t('Samples')} value={count.toLocaleString('en')} />
       </div>
     </Panel>
@@ -68,11 +69,11 @@ function rangeText(func: SdmFunc, auto: boolean, range: number) {
 
 // ---------------------------------------------------------------- trend
 function Trend() {
-  const { setup, count, reading, paused, savedOffer } = useSdm(), func = setup.func, center = reading?.v ?? 0;
-  const lsd = useSdm(() => sdm.trend.stats.lsd || 1);
+  const { setup, count, reading, paused, savedOffer, log } = useSdm(), func = setup.func, center = reading?.v ?? 0;
+  const lsd = sdm.trend.stats.lsd || sdm.countOf(setup, center);
   const manual = manualYOf(useSdm((s) => s.trendY), func);
   const setManual = (r: YRange | null) => useSdm.getState().set({ trendY: r && { func, ...r } });
-  return <MeterTrendViews rec={sdm.trend.rec} count={count} still={paused || sdm.recFull()} unit={readingUnit(setup)} center={center} stats={sdm.trend.stats} lsd={lsd}
+  return <MeterTrendViews rec={sdm.trend.rec} count={count} log={sdm.meterLogging} logState={log} still={paused || sdm.recFull()} unit={readingUnit(setup)} center={center} stats={sdm.trend.stats} lsd={lsd}
     manual={manual} setManual={setManual} check={(x) => unreadable(x, func)}
     empty={(shown) => <MeterEmptyNote shown={shown} offered={!!savedOffer} paused={paused} over={!!reading?.over} full={sdm.recFull()} />} />;
 }
@@ -176,8 +177,10 @@ function SavedNotice() {
 }
 
 function RecordingPanel() {
-  const { paused, savedOffer, saveState, restored } = useSdm();
+  const { paused, savedOffer, saveState, restored, setup, reading, log } = useSdm();
   return <MeterRecording paused={paused} count={sdm.trend.rec.valid} full={sdm.recFull()} offered={!!savedOffer}
     note={t('This browser saves up to 1.8 million readings per meter. Changing the function, temperature unit or NULL setting starts a new recording. Export CSV first to keep the current one.')}
-    saveState={saveState} restored={restored} pause={sdm.togglePause} clear={sdm.clearTrend} csv={sdm.exportCsv} />;
+    saveState={saveState} restored={restored} pause={sdm.togglePause} clear={sdm.clearTrend} csv={sdm.exportCsv}>
+    <MeterLogging log={sdm.meterLogging} state={log} rec={sdm.trend.rec} unit={readingUnit(setup)} value={reading?.v ?? null} check={(x) => unreadable(x, setup.func)} />
+  </MeterRecording>;
 }

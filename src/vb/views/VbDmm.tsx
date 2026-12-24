@@ -4,7 +4,8 @@ import { fmtCharge, fmtStable } from '../../format';
 import { t } from '../../i18n';
 import { dbViews } from '../../views/DbLevel';
 import { SavedOffer, MeterRecording } from '../../views/SavedRec';
-import { MeterEmptyNote, FunctionButtons, manualYOf, METER_COLUMN, MeterBadges, MeterBigValue, MeterMeta, MeterSettling, MeterStats, MeterTrendViews, readingRate, type YRange } from '../../views/meterTrend';
+import { MeterEmptyNote, FunctionButtons, manualYOf, METER_COLUMN, MeterBadges, MeterBigValue, MeterMeta, MeterSettling, MeterStats, MeterRate, MeterTrendViews, type YRange } from '../../views/meterTrend';
+import { MeterLogging } from '../../views/MeterLogging';
 import { Btn, Panel, Row, Seg, SIDE, SPLIT, Stat, Toggle } from '../../ui';
 import * as vb from '../io';
 import { CONT_OHMS, DMM_FUNCS, dmmLsd, dmmReads, dmmSpec, type VbDmmFunc } from '../model';
@@ -38,11 +39,11 @@ function Readout() {
   const paused = useVb((s) => s.dmmPaused);
   const count = useVb((s) => s.dmmCount);
   const spec = dmmSpec(dmm.func);
-  const perSecond = readingRate(vb.trend.rec); // `count` re-renders this per reading
+  const phase = useVb((s) => s.dmmLog.phase);
   const live = reading !== null && !reading.over && !paused;
   const beep = dmm.func === 'CONT' && live && reading.v < CONT_OHMS;
   return (
-    <Panel title={t(spec.label)} right={<MeterBadges auto={auto} paused={paused} live={live} />}>
+    <Panel title={t(spec.label)} right={<MeterBadges auto={auto} phase={phase} paused={paused} live={live} />}>
       <MeterBigValue value={reading && !reading.over ? reading.v : null} over={reading?.over ?? false} unit={spec.unit} live={live} />
       {reading === null && !paused && <MeterSettling text={t('The meter is settling: the first AC reading on auto range takes about 5 s.')} />}
       {beep && <p className="mb-2 text-center text-sm font-semibold text-success">{t('Continuity: below {ohms} Ω', { ohms: CONT_OHMS })}</p>}
@@ -50,16 +51,16 @@ function Readout() {
         <MeterMeta label={t('Range')} value={rangeText(dmm)} />
         {dmm.func === 'DCV' && <MeterMeta label={t('Input')} value={dmm.hiZ ? '> 10 GΩ' : '10 MΩ'} />}
         <Db.Level />
-        <MeterMeta label={t('Rate')} value={perSecond ? `${perSecond.toFixed(1)}/s` : '—'} />
+        <MeterRate rec={vb.trend.rec} log={vb.dmmLog} phase={phase} />
         <MeterMeta label={t('Samples')} value={count.toLocaleString('en')} />
       </div>
     </Panel>
   );
 }
 
+const readingNow = (s: VbState) => (s.reading && !s.reading.over ? s.reading.v : null);
 // AC volts: the reading's dB level and its settings (views/DbLevel.tsx).
-const dbReading = (s: VbState) => (s.reading && !s.reading.over ? s.reading.v : null);
-const Db = dbViews(() => useVb((s) => s.dmm.func === 'ACV'), () => useVb(dbReading), () => useVb((s) => s.dbRef), (dbRef) => useVb.getState().set({ dbRef }));
+const Db = dbViews(() => useVb((s) => s.dmm.func === 'ACV'), () => useVb(readingNow), () => useVb((s) => s.dbRef), (dbRef) => useVb.getState().set({ dbRef }));
 
 function rangeText(dmm: ReturnType<typeof useVb.getState>['dmm']) {
   const spec = dmmSpec(dmm.func);
@@ -78,7 +79,7 @@ function Trend() {
   const paused = useVb((s) => s.dmmPaused);
   const manual = manualYOf(useVb((s) => s.trendY), func);
   const setManual = (r: YRange | null) => useVb.getState().set({ trendY: r && { func, ...r } });
-  return <MeterTrendViews rec={vb.trend.rec} count={count} still={paused || vb.recFull()} unit={dmmSpec(func).unit} center={center} stats={vb.trend.stats} lsd={lsd}
+  return <MeterTrendViews rec={vb.trend.rec} count={count} log={vb.dmmLog} logState={useVb((s) => s.dmmLog)} still={paused || vb.recFull()} unit={dmmSpec(func).unit} center={center} stats={vb.trend.stats} lsd={lsd}
     manual={manual} setManual={setManual} check={(x) => unreadable(x, func)} empty={(shown) => <EmptyNote shown={shown} />} />;
 }
 
@@ -155,8 +156,11 @@ function SavedNotice() {
 }
 
 function LogPanel() {
-  const paused = useVb((s) => s.dmmPaused);
-  return <MeterRecording paused={paused} count={useVb((s) => s.dmmCount)} full={useVb(() => vb.recFull())}
+  const paused = useVb((s) => s.dmmPaused), log = useVb((s) => s.dmmLog), func = useVb((s) => s.dmm.func);
+  useVb((s) => s.dmmCount); // re-render per reading
+  return <MeterRecording paused={paused} count={vb.trend.rec.valid} full={useVb(() => vb.recFull())}
     offered={useVb((s) => !!s.savedOffer)} saveState={useVb((s) => s.saveState)} restored={useVb((s) => s.restored)}
-    pause={() => vb.pauseDmm(!paused)} clear={vb.clearTrend} csv={vb.exportDmmCsv} />;
+    pause={() => vb.pauseDmm(!paused)} clear={vb.clearTrend} csv={vb.exportDmmCsv}>
+    <MeterLogging log={vb.dmmLog} state={log} rec={vb.trend.rec} unit={dmmSpec(func).unit} value={useVb(readingNow)} check={(x) => unreadable(x, func)} />
+  </MeterRecording>;
 }

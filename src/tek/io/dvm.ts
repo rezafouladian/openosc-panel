@@ -4,6 +4,7 @@
 // source change the first ~70 ms answer the old mode's value, then 9.91E+37 until the first of the new one; the scope's
 // history restarts ~0.8 s after. Auto range moves the source channel's V/div one step a second, and the readings
 // until it settles are of a clipped input (wrong, with no qualifier).
+import { meterLog } from '../../meterLog';
 import { Recording, REC_MAX } from '../../recording';
 import { addStat, emptyStats, type DmmStats } from '../../stats';
 import { dvmReadingOf, dvmReadQuery, eventCode, type TekDvmMode, type TekDvmReading } from '../model';
@@ -18,6 +19,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const dvmTrend = { rec: new Recording(), key: '', mode: 'DC' as TekDvmMode, stats: emptyStats() as DmmStats };
 export const dvmFull = () => dvmTrend.rec.length >= REC_MAX;
 const keyOf = () => `${get().dvm.mode}:${get().dvm.src}`;
+export const dvmLog = meterLog({
+  rec: dvmTrend.rec, get: () => get().dvmLog, set: (s) => set({ dvmLog: s }), key: keyOf, full: dvmFull, held: () => false,
+});
 
 // After the panel's own DVM change: readings within SETTLE_MS are the old mode's. Ranging: auto range moved the V/div
 // within RANGING_MS (its readings are left out). A qualifier shown is dropped after NOTE_MS without another.
@@ -30,7 +34,7 @@ let last = { key: '', vdiv: 0 };
 export function dvmChanged() { changedAt = performance.now(); }
 
 export function clearDvm() {
-  dvmTrend.rec.clear();
+  dvmLog.clear();
   dvmTrend.stats = emptyStats();
   dvmTrend.key = keyOf();
   dvmTrend.mode = get().dvm.mode;
@@ -50,7 +54,7 @@ export function showDvmEvents(events: string[]) {
 
 // A pause is a gap in the recording: the line must not join across it.
 export function pauseDvm(dvmPaused: boolean) {
-  if (dvmPaused && !dvmFull()) dvmTrend.rec.gap(Date.now() / 1000);
+  if (dvmPaused) dvmLog.pause();
   set({ dvmPaused, dvmRanging: false });
 }
 
@@ -81,26 +85,27 @@ function take(r: TekDvmReading) {
   if (now - noteAt > NOTE_MS && get().dvmNote) set({ dvmNote: null });
   last = { key, vdiv: r.vdiv };
   if (now - changedAt < SETTLE_MS) { if (ranging !== get().dvmRanging) set({ dvmRanging: ranging }); return; }
-  record(r.v, r.lsd, ranging);
+  const v = ranging ? null : r.v; // a clipped input's reading: neither recorded nor a trigger's
+  dvmLog.take(v, true, () => record(v, r.lsd));
   set({ dvmReading: r, dvmCount: get().dvmCount + 1, dvmRanging: ranging });
 }
 
-// A reading into the recording: none (9.91E+37) or ranging is a gap.
-function record(v: number | null, lsd: number, ranging: boolean) {
+// A reading into the recording; none (9.91E+37, or ranging) is a gap.
+function record(v: number | null, lsd: number) {
   if (dvmFull()) return;
   const at = Date.now() / 1000;
-  if (v === null || ranging) { dvmTrend.rec.gap(at); return; }
+  if (v === null) { dvmTrend.rec.gap(at); return; }
   dvmTrend.rec.push(at, v);
   dvmTrend.stats = addStat(dvmTrend.stats, v, lsd);
 }
 
-// The recording as CSV: time (ISO), seconds from the first, value (empty: none).
+// The recording as CSV: time (ISO), seconds from the first, value (empty: none), and with sessions their numbers.
 export function dvmCsv(unit: string): BlobPart[] {
-  const r = dvmTrend.rec, out: string[] = [`time,seconds,value_${unit}\n`];
+  const r = dvmTrend.rec, laps = r.lapColumns(), out: string[] = [`time,seconds,value_${unit}${laps.head}\n`];
   const t0 = r.first ?? 0;
   for (let i = 0; i < r.length; i++) {
     const t = r.t(i), v = r.v(i);
-    out.push(`${new Date(t * 1000).toISOString()},${(t - t0).toFixed(3)},${Number.isNaN(v) ? '' : v}\n`);
+    out.push(`${new Date(t * 1000).toISOString()},${(t - t0).toFixed(3)},${Number.isNaN(v) ? '' : v}${laps.at(i)}\n`);
   }
   return out;
 }

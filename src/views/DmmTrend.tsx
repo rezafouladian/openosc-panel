@@ -9,10 +9,11 @@ import { fitLevels, heldIdx, histogram, windowExtent, type Span } from '../stats
 import { chartKey, dmmPreview, dmmRec, liveReading, liveTrig, shownFunc } from '../dmmlog';
 import { axis, legendIn, legendValue, Plot } from '../Plot';
 import { decimate, type Trace } from '../recording';
-import { NO_TRIG, useDev, type State, type Trig } from '../store';
+import { NO_TRIG, useDev, type State } from '../store';
 import { colors } from '../theme';
 import { t } from '../i18n';
 import { useNow } from '../ui';
+import { drawLevels, levelsOf, pressStart, waitingFor, withPreview, type Levels } from './logTrend';
 import { ChartNote, gapTicks, histData, histNote, histOpts, ManualY, METER_STEPS, RangeNotes, selectZoom, TREND_PLOT, TrendBox, TrendPanel, useZoom, yAuto, ZoomButtons, type TrendKind, type YRange } from './meterTrend';
 
 const CLOCK = uPlot.fmtDate('{HH}:{mm}:{ss}');
@@ -85,12 +86,9 @@ export function Trend({ sc }: { sc: Scale }) {
 const held = ({ t, v }: Trace, end: number): [number[], (number | null)[]] =>
   v.at(-1) != null && end > t.at(-1)! ? [[...t, end], [...v, v.at(-1)!]] : [t, v];
 
-// [time, recorded, armed preview]: the preview only exists while not logging, so it comes after every recorded
-// reading (a lap ends on a gap) and the two concatenate in time order.
 function lineData(trace: Trace, preview: Trace | null, end: number): uPlot.AlignedData {
   if (!preview) { const [t, v] = held(trace, end); return [t, v, t.map(() => null)]; }
-  const [pt, pv] = held(preview, end);
-  return [[...trace.t, ...pt], [...trace.v, ...pt.map(() => null)], [...trace.t.map(() => null), ...pv]];
+  return withPreview([trace.t, trace.v], held(preview, end));
 }
 
 // The armed preview over the window, while the Line view shows; `previewRev` is its change signal.
@@ -100,12 +98,8 @@ function usePreview(line: boolean, x0: number, x1: number) {
 }
 
 const lineHooks = (gaps: RefObject<number[]>, levels: ReturnType<typeof useLevels>, setZoom: (z: Span) => void): uPlot.Hooks.Arrays => ({
-  ready: [levels.bind], draw: [gapTicks(gaps), drawLevels(levels.drawn)], setSelect: [selectZoom(dmmRec, setZoom)],
+  ready: [levels.bind], draw: [gapTicks(gaps), (u) => drawLevels(u, levels.drawn.current)], setSelect: [selectZoom(dmmRec, setZoom)],
 });
-
-// A trigger level as the chart draws it.
-type Level = { v: number; label: string; start: boolean };
-type Drawn = { levels: Level[]; below: number }; // `below`: CSS px kept clear at the top (the zoom buttons)
 
 // The trigger levels on the Line view: drawn only on a chart of the readings they were set in. A level edit
 // redraws at once (a stopped chart gets no new data) and fits the Y range unless the user typed one.
@@ -113,17 +107,12 @@ function useLevels(kind: 'line' | 'hist', sc: Scale, trace: Trace, preview: Trac
   const trig = useDev(liveTrig);
   const key = useDev(chartIdent);
   const shown = kind === 'line' && trig.key === key ? trig : NO_TRIG;
-  const fmt = (c: NonNullable<Trig['start']>, start: boolean): Level => {
-    const value = fmtIn(c.v, sc);
-    const label = start ? (c.above ? t('Start > {value}', { value }) : t('Start < {value}', { value })) : c.above ? t('Stop > {value}', { value }) : t('Stop < {value}', { value });
-    return { v: c.v, label, start };
-  };
   // Stable for the opts memo: `bind` (uPlot's ready hook) keeps the plot for the redraw.
   const [state] = useState(() => {
     const plot: { current: uPlot | null } = { current: null };
-    return { plot, drawn: { current: { levels: [], below: 0 } as Drawn }, bind: (u: uPlot) => { plot.current = u; } };
+    return { plot, drawn: { current: { levels: [], below: 0 } as Levels }, bind: (u: uPlot) => { plot.current = u; } };
   });
-  state.drawn.current = { levels: [...(shown.start ? [fmt(shown.start, true)] : []), ...(shown.stop ? [fmt(shown.stop, false)] : [])], below: zoomable ? 30 : 0 };
+  state.drawn.current = levelsOf(shown, (v) => fmtIn(v, sc), zoomable);
   const labels = state.drawn.current.levels.map((l) => l.label).join('|');
   useEffect(() => { state.plot.current?.redraw(false); }, [state, labels, zoomable]);
 
@@ -146,45 +135,6 @@ function useLevels(kind: 'line' | 'hist', sc: Scale, trace: Trace, preview: Trac
   }, [trig.key, start, stop, key]); // the extent and the range are read at the edit, not followed
   return state;
 }
-
-// Each level: a dashed line labelled at its left end, or, outside the Y range, a tag at the top or bottom edge.
-const drawLevels = (drawn: RefObject<Drawn>) => (u: uPlot) => {
-  const { levels, below } = drawn.current;
-  if (!levels.length) return;
-  const { ctx, bbox } = u, px = uPlot.pxRatio, c = colors(), { min = 0, max = 0 } = u.scales.y;
-  const left = bbox.left + 4 * px, top = bbox.top + below * px, bottom = bbox.top + bbox.height, row = 16 * px;
-  const edge = { top: top + 13 * px, bottom: bottom - 5 * px };
-  ctx.save();
-  ctx.font = `${11 * px}px "Geist Mono Variable", monospace`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  ctx.lineWidth = Math.max(1, px);
-  for (const l of levels) {
-    const color = l.start ? c.success : c.danger;
-    const inside = l.v >= min && l.v <= max;
-    let y: number, text = l.label;
-    if (inside) {
-      const at = Math.round(u.valToPos(l.v, 'y', true));
-      ctx.strokeStyle = color;
-      ctx.setLineDash([6 * px, 4 * px]);
-      ctx.beginPath();
-      ctx.moveTo(bbox.left, at);
-      ctx.lineTo(bbox.left + bbox.width, at);
-      ctx.stroke();
-      y = at - 4 * px < top + 11 * px ? at + 14 * px : at - 4 * px; // under the line when it runs along the top
-    } else if (l.v > max) {
-      y = edge.top; edge.top += row; text = `▲ ${text}`;
-    } else {
-      y = edge.bottom; edge.bottom -= row; text = `▼ ${text}`;
-    }
-    const w = ctx.measureText(text).width;
-    ctx.fillStyle = `${c.plot}d9`;
-    ctx.fillRect(left - 2 * px, y - 11 * px, w + 4 * px, 14 * px);
-    ctx.fillStyle = color;
-    ctx.fillText(text, left, y);
-  }
-  ctx.restore();
-};
 
 // The line view's x window. A bounded one starts at the first reading while it fills (the trace grows
 // rightward), then rolls with the clock while a session is live: logging (also when HOLD stops new readings)
@@ -217,9 +167,7 @@ function EmptyNote({ sc, top }: { sc: Scale; top: boolean }) {
   const armed = useDev(shownArmed);
   const start = useDev((s) => liveTrig(s).start);
   if (logging) return null;
-  const text = armed && start
-    ? (start.above ? t('Waiting for the start condition: above {value}', { value: fmtIn(start.v, sc) }) : t('Waiting for the start condition: below {value}', { value: fmtIn(start.v, sc) }))
-    : start ? t('Press "Arm" to chart readings and collect statistics') : t('Press "Start logging" to chart readings and collect statistics');
+  const text = armed && start ? waitingFor(start, (v) => fmtIn(v, sc)) : pressStart(!!start);
   return <ChartNote text={text} top={!!(armed && start && top)} />;
 }
 

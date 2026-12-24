@@ -19,7 +19,7 @@ import { Inbox } from '../src/inbox.ts';
 import { VbConn } from '../src/vb/io/conn.ts';
 import { logicAt, logicBit } from '../src/lanes.ts';
 import { DIG_SRC, EXT_SRC, MIN_PRETRIGGER, isDigSrc, isLineSrc, productOf, dmmLsd, dmmReads, logicPeriod, MAX_POINTS, MAX_RATE, parseLines, PATTERN_ANY, patternOf, patternTerms, pickRate, readLogic, readTraces, refsFromCsv, scopeCsv, TARGET_POINTS, TDIVS, DIVS_X, trigSourceLabel, trigSourceName, trigSourceOf, widthLimits, nextVbZoom, screenWindow, deepWindow, deepRescale, nextTdiv, MATH_KEY } from '../src/vb/model.ts';
-import { benchResults, benchText, clearHistory, clearTrend, discardDmm, pauseDmm, recFull, clearPersist, clearRef, connect, disconnect, freezeRef, historyOn, loadRefCsv, showHistory, stepHistory, resetScopeStats, resetZoom, runBench, scopeAuto, scopeData, scopeForce, setTab, trend, zoomScope } from '../src/vb/io/index.ts';
+import { benchResults, benchText, clearHistory, clearTrend, discardDmm, dmmLog, pauseDmm, recFull, clearPersist, clearRef, connect, disconnect, freezeRef, historyOn, loadRefCsv, showHistory, stepHistory, resetScopeStats, resetZoom, runBench, scopeAuto, scopeData, scopeForce, setTab, trend, zoomScope } from '../src/vb/io/index.ts';
 import { patchPsOut, patchVbChannel, useVb, VB_INITIAL } from '../src/vb/store.ts';
 import { levelRange, vbDragPatch, vbHandles } from '../src/vb/views/vbHandles.ts';
 import { BUS_DEFAULTS, BUS_TYPE, busArgs, busLines, busMark, busOf, parallelOf, readBusBlob, sameOnDevice, withPanelSide, withParallel, type VbBus, STATE, zoomWindow, type VbBus, type VbDecoded } from '../src/vb/bus.ts';
@@ -606,6 +606,29 @@ assert.ok(trend.stats.lsd <= 1e-6 + 1e-15, 'one count 1 µV near 0');
   assert.equal(trend.stats.n, n, 'nor counted');
   clearTrend();
   assert.ok(!recFull(), 'Clear starts over');
+}
+// Logging on a condition (DC volts: the simulator's input follows its supply): armed, a lap, the stop, a function change.
+{
+  const was = { on: fake.ps.on, v: [...fake.ps.v] };
+  const at = async (v: number) => { fake.ps.on = true; fake.ps.v[1] = v; await until(() => Math.abs((vb().reading?.v ?? NaN) - v) < 0.1, `${v} V`); const n = vb().dmmCount; await until(() => vb().dmmCount > n, 'and one more'); }; // Repeat waits for a reading outside
+  await at(1);
+  await until(() => trend.rec.valid > 1, 'recorded from the start');
+  dmmLog.setTrig({ start: { above: true, v: 4 }, stop: { above: false, v: 2 }, repeat: true });
+  dmmLog.start();
+  const free = trend.rec.valid;
+  await at(1.5);
+  assert.deepEqual([vb().dmmLog.phase, trend.rec.valid, trend.stats.n, dmmLog.preview.valid > 0], ['armed', free, free, true], 'armed: watched, neither recorded nor counted');
+  await at(5);
+  assert.equal(vb().dmmLog.phase, 'logging', 'started past 4 V');
+  await at(1);
+  await at(6);
+  assert.deepEqual([vb().dmmLog.phase, trend.rec.sessions.length, trend.rec.sessionLaps()], ['logging', 2, 2], 'Repeat: a second lap');
+  vb().patch('dmm', { func: 'RES' });
+  await until(() => trend.func === 'RES' && vb().dmmLog.phase === 'free', 'a function change records freely again');
+  assert.deepEqual([vb().dmmLog.trig.start, trend.rec.sessions.length], [null, 0]);
+  Object.assign(fake.ps, was);
+  vb().patch('dmm', { func: 'DCV', auto: true });
+  await until(() => trend.func === 'DCV' && trend.stats.n > 2, 'back to DC volts');
 }
 
 // Scope: acquires only while shown; CH1 is the 1 kHz 0–5 V square.

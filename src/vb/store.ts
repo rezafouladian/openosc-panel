@@ -6,6 +6,7 @@ import { IMP_R, type BodePt } from '../bodeMath';
 import type { FftSpan, FftWindow } from '../fft';
 import type { Persist } from '../device';
 import { CH_MATH_OFF, type ChMath, type Interp } from '../frame';
+import { METER_LOG, type MeterLogState } from '../meterLog';
 import type { CursorMode, FftScale, SaveState, XyStyle } from '../store';
 import { dropMark } from '../scopeAnalysis';
 import { BUS_SLOTS, type VbBus, type VbBuses } from './bus';
@@ -60,6 +61,7 @@ export type VbState = {
   reading: VbReading | null;
   dmmCount: number; // readings since the function changed (the trend and statistics redraw on it)
   dmmPaused: boolean;
+  dmmLog: MeterLogState; // logging sessions and their conditions (io/dmm.ts)
   dbRef: number | null; // dB rel's reference (V), for the session: gone on leaving AC volts
   trendY: { func: VbDmmFunc; lo: number; hi: number } | null; // the trend's manual Y range, in the function it was set in
   savedOffer: { func: VbDmmFunc; valid: number; last: number; known: boolean } | null; // a recording found in storage
@@ -113,6 +115,7 @@ export const VB_INITIAL = {
   reading: null,
   dmmCount: 0,
   dmmPaused: false,
+  dmmLog: METER_LOG,
   dbRef: null,
   scope: { ch: [channel(true), channel(false), channel(false), channel(false)], tdiv: 1e-3, pos: 50, trig: { type: 'edge', src: 0, level: 0, slope: 'Rising', pol: 'Positive', cmp: 'GreaterThanUpperLimit', lo: 100e-6, hi: 1e-3, pattern: PATTERN_ANY } as VbTrig, sweep: 'AUTO' as VbSweep,
     dig: { on: Array<boolean>(DIG_LINES).fill(false), threshold: 1.4 }, buses: Array<VbBus | null>(BUS_SLOTS).fill(null), deep: true },
