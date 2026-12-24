@@ -8,7 +8,7 @@ import { channelRefs, type Logic } from '../../lanes';
 import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { addTraces, clearPersistence, newPersistence } from '../../persist';
 import { analyze, mathStale, updateMath } from '../../scopeAnalysis';
-import { interpFor, offsetDivOf, viewWindow, type TekRecord, type TekScope } from '../model';
+import { asSeen, interpFor, offsetDivOf, viewWindow, type TekRecord, type TekScope } from '../model';
 import { useTek, type TekState } from '../store';
 
 const get = useTek.getState;
@@ -119,7 +119,7 @@ function persistPass() {
   if (!persist || xy) return;
   const now = performance.now(), dt = Number.isFinite(lastAt) ? now - lastAt : 0;
   lastAt = now;
-  const traces = scopeData.traces.map(({ ch, frame }) => ({ k: ch, f: frame, vd: scope.ch[ch].scale, offsetDiv: offsetDivOf(scope.ch[ch]) }));
+  const traces = scopeData.traces.map(({ ch, frame }) => ({ k: ch, f: frame, vd: scope.ch[ch].scale, offsetDiv: offsetDivOf(asSeen(scope.ch[ch])) }));
   addTraces(scopeData.persist, traces, viewOf(), interpFor(scope.acqMode, interp), dt, persist === PERSIST_INFINITE ? Infinity : persist, true);
 }
 
@@ -134,6 +134,7 @@ export function dropCaptures() {
 const settingsOf = ({ run: _, ...rest }: TekScope) => JSON.stringify(rest);
 useTek.subscribe((s, prev) => {
   const changed = s.scope !== prev.scope && settingsOf(s.scope) !== settingsOf(prev.scope);
+  if (changed && s.scope.ch.some((c, k) => c.inv !== prev.scope.ch[k]?.inv)) clearHistory(true); // their volts are the other way up
   if (changed || s.math !== prev.math || s.mathR !== prev.mathR) resetStats();
   if (s.scope.run !== prev.scope.run) lastAt = NaN;
   if (changed || s.persist !== prev.persist || s.interp !== prev.interp) clearPersist();

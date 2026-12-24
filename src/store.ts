@@ -69,6 +69,9 @@ export const DMM_FONTS = ['MONO', 'SANS'] as const; // DMM readout: bold mono (d
 export type DmmFont = (typeof DMM_FONTS)[number];
 export type SaveOff = 'unavailable' | 'full' | 'other-tab' | 'failed'; // why the DMM recording isn't saved
 export type SaveState = { kind: 'idle' } | { kind: 'saved'; at: number } | { kind: 'off'; why: SaveOff }; // its copy in storage (savedRec.ts)
+// A saved recording as a panel's store shows it (meterSave.ts): the one on offer with its settings, its copy's state, and the
+// one readings carried on from.
+export type MeterSaved<S> = { savedOffer: { setup: S; valid: number; last: number; known: boolean } | null; saveState: SaveState; restored: { valid: number; last: number } | null };
 export type Cond = { above: boolean; v: number }; // a logging trigger condition, `v` in the base unit
 // The logging trigger (dmmlog.ts). `key`: the function and unit the conditions were entered in.
 export type Trig = { key: string; start: Cond | null; stop: Cond | null; repeat: boolean };

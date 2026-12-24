@@ -67,8 +67,8 @@ export function runState(state: string, run: TekScope['run']): RunState | null {
   return null;
 }
 
-// A channel's label: V/div, coupling, the probe; what is not the default besides (50 Ω, a bandwidth limit, an offset).
+// A channel's label: its name on the scope, V/div, coupling, the probe; what is not the default besides (50 Ω, a bandwidth limit, an offset, inverted, a deskew).
 export function chLabel(i: number, c: TekChannel, fullBw: number) {
-  const extra = [c.term < 1000 && '50 Ω', c.bw < fullBw * 0.999 && `BW ${+(c.bw / 1e6).toPrecision(3)} MHz`, c.offset && t('offset {v}', { v: fmtVolt(c.offset) })].filter(Boolean);
-  return [`CH${i + 1} ${fmtVolt(c.scale)}/div ${c.coupling} ×${+(1 / c.probeGain).toPrecision(3)}`, ...extra].join(' · ');
+  const extra = [c.term < 1000 && '50 Ω', c.bw < fullBw * 0.999 && `BW ${+(c.bw / 1e6).toPrecision(3)} MHz`, c.offset && t('offset {v}', { v: fmtVolt(c.offset) }), c.inv && t('inverted'), c.deskew && t('deskew {t}', { t: fmtTime(c.deskew) })].filter(Boolean);
+  return [`CH${i + 1}${c.label && ` “${c.label}”`} ${fmtVolt(c.scale)}/div ${c.coupling} ×${+(1 / c.probeGain).toPrecision(3)}`, ...extra].join(' · ');
 }

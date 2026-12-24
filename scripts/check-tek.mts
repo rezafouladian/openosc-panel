@@ -263,7 +263,7 @@ assert.deepEqual(bandwidths(250e6), [20e6, 250e6], 'a 250 MHz model: 250 is Full
   assert.deepEqual(takenWith(p.id), { vdiv: 1, tdiv: 4e-4, points: 1_000_000 });
   assert.deepEqual(takenWith('Ch2, AC coupling, 20.00mV/div, 4.000ns/div, 10000 points, Hi Res mode'), { vdiv: 0.02, tdiv: 4e-9, points: 10_000 });
   assert.equal(takenWith('Math, 1.000V/div'), null);
-  const at = { vdiv: 1, pos: 0, offset: 0, tdiv: 4e-4, recLen: 1_000_000, delayOn: true, delay: 0, hpos: 50 };
+  const at = { vdiv: 1, pos: 0, offset: 0, tdiv: 4e-4, recLen: 1_000_000, delayOn: true, delay: 0, hpos: 50, rate: 2.5e8 };
   assert.ok(preambleFits(p, at));
   assert.ok(!preambleFits(p, { ...at, tdiv: 1e-3 }), 'another timebase');
   assert.ok(!preambleFits(p, { ...at, recLen: 5_000_000 }), 'another record length');
@@ -278,13 +278,15 @@ assert.deepEqual(bandwidths(250e6), [20e6, 250e6], 'a 250 MHz model: 250 is Full
   assert.ok(preambleFits({ ...p, xzero: -0.8e-3 }, { ...at, delayOn: false, hpos: 20 }), 'its trigger position');
   assert.ok(preambleFits({ ...p, xzero: -2e-3 + 2e-9 }, at), 'a sample apart: the same record');
   // A record longer than the screen (the rate at its limit), as the MDO3104 placed it: 1 M points at 4 µs/div,
-  // 200 ps apart, from −100 µs (delay 0), −90 µs (delay 10 µs), −40 µs (position 20 %).
-  const long = { ...p, id: 'Ch1, DC coupling, 1.000V/div, 4.000us/div, 1000000 points, Sample mode', xincr: 2e-10, xzero: -1e-4 };
-  const at4 = { ...at, tdiv: 4e-6 };
+  // 200 ps apart, from −100 µs (delay 0), −90 µs (delay 10 µs), −40 µs (position 20 %); its WFId names a tenth of it.
+  const long = { ...p, id: 'Ch1, DC coupling, 1.000V/div, 20.00us/div, 1000000 points, Sample mode', xincr: 2e-10, xzero: -1e-4 };
+  const at4 = { ...at, tdiv: 4e-6, rate: 5e9 };
   assert.ok(preambleFits(long, at4), 'five screens about the trigger');
   assert.ok(preambleFits({ ...long, xzero: -9e-5 }, { ...at4, delay: 1e-5 }), 'centred on the delay');
   assert.ok(preambleFits({ ...long, xzero: -4e-5 }, { ...at4, delayOn: false, hpos: 20 }), 'the trigger at 20 % of the record');
   assert.ok(!preambleFits(long, { ...at4, delay: 1e-5 }), 'not after the delay moved');
+  assert.ok(!preambleFits(long, { ...at4, rate: 2.5e9 }), 'nor once more channels halved the rate');
+  assert.ok(!preambleFits(p, { ...at4, delay: 0 }), 'nor an earlier capture at a slower timebase');
 
   const f = curveFrame(new Uint8Array([0, 25, 256 - 25, 100]), { ...p, yoff: 0, yzero: 0.5 }, 3);
   near(f.volts[0], 0.5, 1e-6, 'code 0 is YZERO');
@@ -304,8 +306,8 @@ assert.deepEqual(bandwidths(250e6), [20e6, 250e6], 'a 250 MHz model: 250 is Full
 
 // ---------------------------------------------------------------- settings
 {
-  const c = chOf(['1.0000', '0.0E+0', '0.0E+0', 'DC', '1.0000E+9', '1.0000E+6', '100.0000E-3', '1']);
-  assert.deepEqual(c, { scale: 1, pos: 0, offset: 0, coupling: 'DC', bw: 1e9, term: 1e6, probeGain: 0.1, on: true });
+  const c = chOf(['1.0000', '0.0E+0', '0.0E+0', 'DC', '1.0000E+9', '1.0000E+6', '100.0000E-3', '1', '0', '0.0E+0', '""']);
+  assert.deepEqual(c, { scale: 1, pos: 0, offset: 0, coupling: 'DC', bw: 1e9, term: 1e6, probeGain: 0.1, on: true, inv: false, deskew: 0, label: '' });
   assert.equal(chOf(['1', '0', '0', 'AC', '2E+7', '50', '1', '0']).coupling, 'AC');
 
   // The 1-2-4 timebase, 1 ns to 1000 s; V/div 1-2-5 at the BNC, times the probe.

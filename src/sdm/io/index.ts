@@ -3,10 +3,9 @@
 // The panel reads with READ? (one measurement, blocking: ~200 ms at 10 NPLC, ~6 ms at 0.3, Seconds on AC auto
 // range): the meter's own statistics (CALCulate:AVERage) are cleared by every READ?, so the panel keeps them.
 import { download } from '../../download';
-import { t } from '../../i18n';
-import { savedRecording } from '../../savedRec';
+import { meterSaving } from '../../meterSave';
 import { meterLog } from '../../meterLog';
-import { Recording, REC_MAX, type SavedLaps } from '../../recording';
+import { Recording, REC_MAX } from '../../recording';
 import { addStat, emptyStats, type DmmStats } from '../../stats';
 import { bridgeWsUrl, ScpiConn, wsScpiLink } from '../../io/scpi';
 import { pickUsb, usbLink, type UsbTmcKind } from '../../io/usbtmc';
@@ -31,47 +30,20 @@ export const meterLogging = meterLog({
   rec: trend.rec, get: () => get().log, set: (log) => set({ log }),
   key: () => keyOf(get().setup), full: recFull, held: () => get().savedOffer !== null,
 });
-type Saved = { setup: SdmSetup; stats: DmmStats } & SavedLaps;
-let saved: ReturnType<typeof savedRecording<Saved>> | null = null;
-
 // Separate the recordings of different meters. A reload can resume without changing the instrument.
-async function startSaving(id: string) {
-  const log = saved = savedRecording<Saved>({
-    db: 'openosc-panel-sdm-' + id, lock: 'openosc-panel:sdm:' + id, schema: 1, rec: trend.rec,
-    meta: () => ({ setup: get().setup, stats: trend.stats, ...trend.rec.savedLaps() }),
-    held: (): boolean => saved !== log || get().savedOffer !== null,
-    status: (saveState) => { if (saved === log) set({ saveState }); },
-    found: (m, known) => saved === log && set({ savedOffer: { setup: m.setup, valid: m.valid, last: m.last, known } }),
-  });
-  await log.start();
-  if (saved !== log) { log.stop(); return; }
-  const offer = get().savedOffer;
-  if (offer?.known && compatible(offer.setup, get().setup)) await restore(false);
-}
-
-const compatible = (a: SdmSetup, b: SdmSetup) => keyOf(a) === keyOf(b);
-
-export async function restore(settings = true) {
-  const log = saved;
-  if (!log || !get().savedOffer?.known) return;
-  try {
-    const m = await log.restore();
-    if (saved !== log) return;
-    if (m === 'incomplete') return fail(t('The saved recording is incomplete and cannot be restored. Discard it to start a new one.'));
-    if (!m) return;
+const saving = meterSaving<SdmSetup>({
+  panel: 'sdm', rec: trend.rec, meta: () => ({ setup: get().setup, stats: trend.stats }), get, set, fail,
+  same: (of) => compatible(of, get().setup),
+  restored: (m, settings) => {
     trend.stats = m.stats;
     meterLogging.restored(m);
     if (settings) get().patch(m.setup);
-    set({ savedOffer: null, reading: null, count: m.valid, restored: { valid: m.valid, last: m.last } });
-  } catch (e) { fail(t('Restore failed: {error}', { error: errText(e) })); }
-}
+    set({ reading: null, count: m.valid });
+  },
+});
+export const { restore, discard } = saving;
 
-export async function discard() {
-  try {
-    await saved?.discard();
-    set({ savedOffer: null });
-  } catch (e) { fail(t('Discard failed: {error}', { error: errText(e) })); }
-}
+const compatible = (a: SdmSetup, b: SdmSetup) => keyOf(a) === keyOf(b);
 
 // Pauses and overloads break both the graph and charge integration.
 export function togglePause() {
@@ -96,7 +68,7 @@ function take(batch: SdmReading[]) {
       trend.stats = addStat(trend.stats, v, countOf(setup, v));
     });
   }
-  if (!get().savedOffer) saved?.changed();
+  saving.changed();
   set({ reading: batch.at(-1)!, count: get().count + batch.length });
 }
 
@@ -306,7 +278,7 @@ export async function connect(to: SdmTarget) {
     await readSetup(c, get().setup, funcOf(String(conf)));
     if (conn !== c) return;
     const via = linkOf(to);
-    await startSaving(serial || via.key);
+    await saving.start(serial || via.key);
     if (conn !== c) return;
     set({ link: 'connected', info: { maker, model, serial: serial ?? '', fw: fw ?? '', link: via.name } });
     void loop(c).catch((e) => end(c!, errText(e)));
@@ -323,8 +295,7 @@ export async function connect(to: SdmTarget) {
 function end(c: ScpiConn, reason?: string) {
   if (c !== conn) return;
   conn = null;
-  saved?.stop();
-  saved = null;
+  saving.stop();
   set({ link: 'disconnected' });
   if (reason) fail(`The SDM link was lost: ${reason}`);
   void c.closeAfterPending(12_000);

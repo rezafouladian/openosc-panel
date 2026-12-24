@@ -7,13 +7,14 @@ import { bridgeWsUrl } from '../../io/scpi';
 import { errorToast } from '../../io/errors';
 import type { Frame } from '../../frame';
 import { lanesCsv, type Logic } from '../../lanes';
-import { acqQuery, bytesFor, acqOf, AFG_QUERY, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_QUERY, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, horizOf, partRange, preamble, preambleFits, settingCommands, unscaled, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope } from '../model';
+import { acqQuery, bytesFor, acqOf, AFG_QUERY, CH_ANSWERS, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_QUERY, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, horizOf, partRange, preamble, preambleFits, settingCommands, turned, unscaled, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope } from '../model';
 import { DIG_LINES, trigAnswers, trigOf, trigQuery } from '../trig';
 import { RF_ANSWERS, RF_QUERY, RF_TRACES, rfCommands, rfOf, rfShown, rfSlack, type TekRf } from '../rf';
 import { TEK_INITIAL, tekView, useTek, type TekState } from '../store';
 import { NoAnswer, QUERY_MS, TekConn, wsLink } from './conn';
 import { dropCaptures, recordPass, scopeData, type TekTrace } from './captures';
-import { clearDvm, dvmChanged, readDvm, showDvmEvents } from './dvm';
+import { clearDvm, dvmChanged, dvmSaving, readDvm, showDvmEvents, startDvm } from './dvm';
+import { readArb, recallArb, sendArb, setArb, storeArb } from './arb';
 import { bodeKept, sweepWith, tekBodeStop } from './bode';
 import { readRf, startRf } from './rf';
 import { pickUsb, usbLink, type UsbTmcKind } from '../../io/usbtmc';
@@ -89,7 +90,7 @@ async function readSettings(c: TekConn): Promise<Settings> {
   let at = 0;
   const take = (len: number) => a.slice(at, (at += len)); // the answers, in the queries' order
   const scope: TekScope = {
-    ch: chans.map(() => chOf(take(8))), ...horizOf(take(5)), trig: trigOf(take(trigAnswers(n, lines)), n, lines), ...acqOf(take(hasFast() ? 6 : 5)), zoom: zoomOf(take(5)),
+    ch: chans.map(() => chOf(take(CH_ANSWERS))), ...horizOf(take(5)), trig: trigOf(take(trigAnswers(n, lines)), n, lines), ...acqOf(take(hasFast() ? 6 : 5)), zoom: zoomOf(take(5)),
     dig: lines ? digOf(take(DIG_LINES + 2)) : get().scope.dig,
   };
   const out: Settings = { scope, afg: null, dvm: null, rf: null, asked };
@@ -172,8 +173,30 @@ export async function dvmReset() {
 }
 export { clearHistory, clearPersist, clearRef, freezeRef, historyOn, loadRefCsv, resetStats, scopeData, showHistory } from './captures';
 export { rfData } from './rf';
+export { setArb } from './arb';
 export { bodeKept, tekBodeStop } from './bode';
-export { dvmCsv, dvmFull, dvmLog, dvmTrend, pauseDvm } from './dvm';
+export { dvmCsv, dvmFull, dvmLog, dvmSaving, dvmTrend, pauseDvm } from './dvm';
+
+// The arbitrary waveform's buttons (arb.ts), one at a time; the edit memory and its slots are read again after each. What a
+// job set on the AFG goes into the store as an edit (sent again: the scope has it already).
+async function arbJob(job: (c: TekConn) => Promise<Partial<TekAfg>>) {
+  const c = conn;
+  if (!c || holding || get().arb.busy) return;
+  setArb({ busy: true });
+  try {
+    get().patch('afg', await job(c));
+    await readArb(c);
+    report(await c.errors());
+  } catch (e) {
+    if (!c.closed) fail(errText(e));
+  } finally {
+    setArb({ busy: false });
+  }
+}
+export const loadArb = () => arbJob(async () => ({}));
+export const uploadArb = () => arbJob(sendArb);
+export const recallSlot = (slot: number) => arbJob((c) => recallArb(c, slot));
+export const saveSlot = (slot: number, label: string) => arbJob((c) => storeArb(c, slot, label));
 
 export async function force() {
   try {
@@ -308,11 +331,12 @@ let wake = true;
 
 // ~7 ms: the acquisition count (a new capture to read?), the trigger state, which channels the scope has on (only
 // those can be read: CURVe? of one that is off is never answered), and the settings each frame's scaling depends on.
-// With digital lines, which are on as well (~6 ms more: 16 answers). Last the acquisition mode (bytesFor), and FastAcq.
+// With digital lines, which are on as well (~6 ms more: 16 answers). Last the sample rate (preambleFits), the acquisition mode (bytesFor), and FastAcq.
+const PER = 5; // a channel's answers
 function statusQuery(n: number, lines: number) {
-  const per = Array.from({ length: n }, (_, k) => `SELect:CH${k + 1}?;:CH${k + 1}:SCAle?;:CH${k + 1}:POSition?;:CH${k + 1}:OFFSet?`).join(';:');
+  const per = Array.from({ length: n }, (_, k) => `SELect:CH${k + 1}?;:CH${k + 1}:SCAle?;:CH${k + 1}:POSition?;:CH${k + 1}:OFFSet?;:CH${k + 1}:INVert?`).join(';:');
   const dig = Array.from({ length: lines }, (_, k) => `;:SELect:D${k}?`).join('');
-  const acq = `;:ACQuire:MODe?${hasFast() ? ';:ACQuire:FASTAcq:STATE?' : ''}`;
+  const acq = `;:HORizontal:SAMPLERate?;:ACQuire:MODe?${hasFast() ? ';:ACQuire:FASTAcq:STATE?' : ''}`;
   return `ACQuire:NUMACq?;:TRIGger:STATE?;:HORizontal:SCAle?;:HORizontal:RECOrdlength?;:HORizontal:DELay:TIMe?;:HORizontal:POSition?;:${per};:HORizontal:DELay:MODe?${dig}${acq}`;
 }
 
@@ -323,8 +347,8 @@ const curveLimit = (recLen: number) => QUERY_MS + recLen / 2000;
 // What the loop knows between passes: the last acquisition count and status key, when the settings were last read,
 // the channels on, and per channel the settings a preamble must be of to be kept (preambleFits).
 // writes: the count when this pass's status query was queued; changed: when the status last showed other settings.
-// dig: the lines the scope has on. bytes: a point's.
-type Watch = { acq: string; key: string; polled: number; on: number[]; dig: number[]; recLen: number; bytes: number; at: TakenAt[]; writes: number; changed: number };
+// dig: the lines the scope has on. bytes: a point's. inv: per channel, whether the capture was made inverted.
+type Watch = { acq: string; key: string; polled: number; on: number[]; dig: number[]; recLen: number; bytes: number; at: TakenAt[]; inv: boolean[]; writes: number; changed: number };
 
 // Whether there is a capture to read: a new acquisition, or settings that changed (the screen must follow them even
 // when stopped). Reads the settings once a second, and at once after the status shows a change.
@@ -336,18 +360,20 @@ async function newCapture(c: TekConn, n: number, lines: number, w: Watch) {
   w.writes = writes;
   const st = (await c.query(statusQuery(n, lines))).map(String);
   if (st[1] !== get().trigState) set({ trigState: st[1] });
-  const [mode, fast] = st.slice(7 + 4 * n + lines);
-  const key = [...st.slice(2, 7 + 4 * n), mode, fast].join(';'); // the timebase, channels and mode (not the lines: they scale nothing)
+  const [rate, mode, fast] = st.slice(7 + PER * n + lines);
+  const key = [...st.slice(2, 7 + PER * n), rate, mode, fast].join(';'); // the timebase, channels and mode (not the lines: they scale nothing)
   if (key !== w.key) {
     if (w.key) { w.polled = 0; invalidate(); }
     w.key = key;
     w.changed = performance.now();
   }
-  w.on = Array.from({ length: n }, (_, k) => k).filter((k) => st[6 + 4 * k] === '1');
-  w.dig = Array.from({ length: lines }, (_, k) => k).filter((k) => st[7 + 4 * n + k] === '1');
+  w.on = Array.from({ length: n }, (_, k) => k).filter((k) => st[6 + PER * k] === '1');
+  w.dig = Array.from({ length: lines }, (_, k) => k).filter((k) => st[7 + PER * n + k] === '1');
   w.recLen = +st[3];
-  const h = { tdiv: +st[2], recLen: w.recLen, delayOn: st[6 + 4 * n] === '1', delay: +st[4], hpos: +st[5] };
-  w.at = Array.from({ length: n }, (_, k) => ({ vdiv: +st[7 + 4 * k], pos: +st[8 + 4 * k], offset: +st[9 + 4 * k], ...h }));
+  const h = { tdiv: +st[2], recLen: w.recLen, delayOn: st[6 + PER * n] === '1', delay: +st[4], hpos: +st[5], rate: +rate };
+  w.at = Array.from({ length: n }, (_, k) => ({ vdiv: +st[7 + PER * k], pos: +st[8 + PER * k], offset: +st[9 + PER * k], ...h }));
+  // A stopped scope's capture stays as it was taken, whatever the inversion is set to since (live).
+  if (!w.inv.length || !/^SAV/i.test(st[1]) || (st[0] !== w.acq && st[0] !== '0')) w.inv = w.at.map((_, k) => st[10 + PER * k] === '1');
   w.bytes = bytesFor(mode);
   if (fast === '1') return false; // the scope would leave a CURVe? unanswered (event 221); its end wakes the loop (key)
   const fresh = st[0] !== w.acq || wake;
@@ -484,6 +510,9 @@ function noCapture(p: Preamble) {
   return none;
 }
 
+// Channel k's preamble with its inversion.
+const shownBy = (p: Preamble, k: number, w: Watch) => turned(p, !!w.inv[k], get().scope.ch[k].inv);
+
 async function readWhole(c: TekConn, w: Watch, seq: number) {
   const traces: TekTrace[] = [];
   for (const k of w.on) {
@@ -498,7 +527,7 @@ async function readWhole(c: TekConn, w: Watch, seq: number) {
     const fits = preambleFits(p, w.at[k]);
     pre[k] = fits ? { key, p } : null;
     unsure(w, moved, fits);
-    traces.push({ ch: k, frame: curveFrame(block, p, seq) });
+    traces.push({ ch: k, frame: curveFrame(block, shownBy(p, k, w), seq) });
   }
   return traces;
 }
@@ -514,7 +543,7 @@ async function readParts(c: TekConn, w: Watch, seq: number, s: TekScope, r: TekR
     partial = true;
     const block = a.at(-1), n = Math.min(stop, p.points) - start + 1;
     if (!(block instanceof Uint8Array) || block.length !== n * p.bytes) continue;
-    const f = curveFrame(block, { ...p, points: n }, seq);
+    const f = curveFrame(block, shownBy({ ...p, points: n }, k, w), seq);
     traces.push({ ch: k, frame: { ...f, xorig: f.xorig + (start - 1) * p.xincr } });
   }
   return traces;
@@ -526,7 +555,7 @@ const cut = (f: Frame, { start, stop }: { start: number; stop: number }): Frame 
 
 async function captureLoop(c: TekConn, alive: () => boolean) {
   const n = get().info?.channels ?? 4, lines = get().info?.lines ?? 0;
-  const w: Watch = { acq: '', key: '', polled: 0, on: [], dig: [], recLen: 0, bytes: 1, at: [], writes: 0, changed: 0 };
+  const w: Watch = { acq: '', key: '', polled: 0, on: [], dig: [], recLen: 0, bytes: 1, at: [], inv: [], writes: 0, changed: 0 };
   for (let seq = 1; alive();) {
     let pass: Awaited<ReturnType<typeof nextPass>>;
     const t0 = performance.now();
@@ -575,7 +604,7 @@ async function openLink(to: TekTarget) {
 export async function connect(to: TekTarget) {
   const s = ++session;
   // The panel's own view settings stay from the last session: readouts, MATH, the spectrum.
-  set({ ...TEK_INITIAL, ...tekView(), fft: get().fft, link: 'connecting' });
+  set({ ...TEK_INITIAL, ...tekView(), fft: get().fft, arb: { ...get().arb, loaded: null, slots: null, busy: false }, link: 'connecting' });
   lastSent = null;
   optSent.afg = optSent.dvm = optSent.rf = null;
   channelsOn = tracesOn = [];
@@ -614,7 +643,7 @@ export async function connect(to: TekTarget) {
     optSent.afg = get().afg;
     optSent.dvm = get().dvm;
     optSent.rf = get().rf;
-    clearDvm();
+    await startDvm(serial || c.via, dvm);
     void captureLoop(c, () => s === session && !c!.closed).catch((e) => { if (s === session && !c!.closed) fail(errText(e)); });
   } catch (e) {
     c?.close();
@@ -628,6 +657,7 @@ function lost(s: number, why: string) {
   if (s !== session) return;
   session++;
   conn = null;
+  dvmSaving.stop();
   set({ link: 'disconnected' });
   fail(`The Tektronix link was lost: ${why}${holding ? '. The Bode sweep was cut off: the generator\'s output may still be on, with the sweep\'s settings' : ''}`);
 }
@@ -638,6 +668,7 @@ export function disconnect() {
   session++;
   void conn?.closeAfterPending(curveLimit(get().scope.recLen));
   conn = null;
+  dvmSaving.stop();
   set({ link: 'disconnected' });
 }
 

@@ -19,7 +19,7 @@ import { FakeUsbTmc } from './fake-usbtmc.mts';
 import { FakeTrig } from './tek-fake-trig.mts';
 import { FakeRf } from './tek-fake-rf.mts';
 
-type Ch = { on: boolean; scale: number; pos: number; offset: number; coupling: string; bw: number; term: number; gain: number };
+type Ch = { on: boolean; scale: number; pos: number; offset: number; coupling: string; bw: number; term: number; gain: number; inv: boolean; deskew: number; label: string };
 const FULL_BW = 1e9;
 const MIN_XINCR = 2e-10; // 5 GS/s
 const RECORD_LENGTHS = [1000, 10_000, 100_000, 1_000_000, 5_000_000, 10_000_000];
@@ -60,7 +60,7 @@ const header = (path: string) => new RegExp(`^${path.split(':').map((p) => p.rep
 const ACQ_NAME: Record<string, string> = { SAMPLE: 'Sample', PEAKDETECT: 'Pk Detect', HIRES: 'Hi Res', AVERAGE: 'Average', ENVELOPE: 'Envelope' };
 
 export class FakeTek {
-  ch: Ch[] = [0, 1, 2, 3].map((k) => ({ on: k === 0, scale: k === 0 ? 1 : 0.2, pos: 0, offset: 0, coupling: 'DC', bw: FULL_BW, term: 1e6, gain: k === 0 ? 0.1 : 1 }));
+  ch: Ch[] = [0, 1, 2, 3].map((k) => ({ on: k === 0, scale: k === 0 ? 1 : 0.2, pos: 0, offset: 0, coupling: 'DC', bw: FULL_BW, term: 1e6, gain: k === 0 ? 0.1 : 1, inv: false, deskew: 0, label: '' }));
   horiz = { scale: 4e-4, delayOn: true, delay: 0, pos: 50, recLen: 10_000 };
   trig = new FakeTrig(); // scripts/tek-fake-trig.mts
   // navg: a power of two; nenv: 0 for INFINITE; fast: FastAcq, an MDO's: a 1000-point record and no CURVe? answered
@@ -86,6 +86,9 @@ export class FakeTek {
   hasAfg = true;
   afg = { on: false, fn: 'SINE', freq: 100e3, amp: 0.5, offset: 0, duty: 50, width: 1e-6, sym: 50, noise: false, noisePct: 0, load: 'HIGHZ' };
   aux = 'ATRIGGER';
+  // The arbitrary waveform's edit memory and its slots ARB1–4 (null: empty), as measured on the MDO3104.
+  emem = { points: Array.from({ length: 100 }, (_, i) => (i < 50 ? 1 : -1)), fn: 'SQUARE', bin: false };
+  slots: ({ points: number[]; label: string } | null)[] = [null, null, null, null];
   hasDvm = true;
   model = 'MDO3104';
   // The spectrum analyzer (scripts/tek-fake-rf.mts), an MDO's: a trace on turns the channels and lines off, a channel on
@@ -116,7 +119,7 @@ export class FakeTek {
     if (!a.on) return (Math.random() - 0.5) * 0.02;
     const shape = a.fn === 'DC' ? 0 : a.fn === 'SQUARE' ? (p < a.duty / 100 ? 1 : -1) : a.fn === 'PULSE' ? (p < a.width * a.freq ? 1 : -1)
       : a.fn === 'RAMP' ? (p < a.sym / 100 ? (2 * p) / (a.sym / 100) - 1 : 1 - (2 * (p - a.sym / 100)) / (1 - a.sym / 100))
-        : a.fn === 'NOISE' ? Math.random() * 2 - 1 : Math.sin(2 * Math.PI * p);
+        : a.fn === 'NOISE' ? Math.random() * 2 - 1 : a.fn === 'ARBITRARY' ? this.emem.points[Math.floor(p * this.emem.points.length)] : Math.sin(2 * Math.PI * p);
     const noise = a.noise ? (Math.random() * 2 - 1) * (a.noisePct / 100) : 0;
     return a.offset + (a.amp / 2) * (shape + noise);
   }
@@ -226,11 +229,11 @@ export class FakeTek {
     if (d.mode === 'OFF' || now - this.dvmOut.at < DVM_MS) return;
     this.dvmOut.at = now;
     if (now - this.dvmSince < DVM_MS) { this.dvmOut.v = NaN; return; }
-    const c = this.ch[d.src], lo = c.offset + (-5.08 - c.pos) * c.scale, hi = c.offset + (5.08 - c.pos) * c.scale;
+    const c = this.ch[d.src], off = c.inv ? -c.offset : c.offset, lo = off + (-5.08 - c.pos) * c.scale, hi = off + (5.08 - c.pos) * c.scale;
     const n = 100_000, span = 0.02, x: number[] = new Array(n);
     let sum = 0, sq = 0, mn = Infinity, mx = -Infinity;
     for (let i = 0; i < n; i++) {
-      const raw = this.signal(d.src, (i / n) * span);
+      const raw = this.signal(d.src, (i / n) * span) * (c.inv ? -1 : 1);
       mn = Math.min(mn, raw); mx = Math.max(mx, raw);
       const v = Math.min(hi, Math.max(lo, raw));
       x[i] = v; sum += v; sq += v * v;
@@ -303,6 +306,28 @@ export class FakeTek {
     ];
   }
 
+  private arbTable(): ReturnType<FakeTek['table']> {
+    const e = this.emem, slot = (m: RegExpExecArray) => +m[1] - 1;
+    return [
+      [header('AFG:ARBitrary:EMEM:POINTS'), () => (e.bin ? new Uint8Array(Float32Array.from(e.points).buffer) : e.points.join(',')), (_m, v) => {
+        const p = v.split(',').map(Number);
+        if (!v) return void this.event(109, 'Missing parameter; AFG:ARBitrary:EMEM:POINTS', 0x20);
+        if (p.length < 2) return void this.event(100, 'Command error; Too few points received', 0x20);
+        if (p.some((x) => !(Math.abs(x) <= 1))) return void this.event(120, 'Numeric data error; Values must be >= -1.0 and <= 1.0', 0x20);
+        e.points = p.map((x) => Math.round(x * 2 ** 15) / 2 ** 15);
+        e.fn = 'USER';
+      }],
+      [header('AFG:ARBitrary:EMEM:POINTS:ENCdg'), () => (e.bin ? 'BINARY' : 'ASCII'), (_m, v) => { e.bin = /^BIN/i.test(v); }],
+      [header('AFG:ARBitrary:EMEM:NUMPoints'), () => String(e.points.length), null],
+      [header('AFG:ARBitrary:EMEM:FUNCtion'), () => e.fn, null],
+      [/^AFG:ARB(?:ITRARY)?:ARB([1-4]):LAB(?:EL)?$/, (m) => `"${this.slots[slot(m)]?.label ?? ''}"`, (m, v) => { const s = this.slots[slot(m)]; if (s) s.label = v.replace(/"/g, ''); }],
+      [/^AFG:ARB(?:ITRARY)?:ARB([1-4]):(DATE|TIME?)$/, (m) => `"${this.slots[slot(m)] ? (m[2] === 'DATE' ? '23-12-26' : '14:43:29') : ''}"`, null],
+      // Recalling an empty slot changes nothing and raises no event (live).
+      [header('RECAll:WAVEform'), null, (_m, v) => { const s = this.slots[+(/^ARB([1-4]),EMEM$/i.exec(v)?.[1] ?? 0) - 1]; if (s) { e.points = s.points; e.fn = 'USER'; } }],
+      [header('SAVe:WAVEform'), null, (_m, v) => { const k = +(/^EMEM,ARB([1-4])$/i.exec(v)?.[1] ?? 0) - 1; if (k >= 0) this.slots[k] = { points: e.points, label: '' }; }],
+    ];
+  }
+
   private table(): [RegExp, ((m: RegExpExecArray) => string | Uint8Array | undefined) | null, ((m: RegExpExecArray, a: string) => void) | null][] {
     const c = (m: RegExpExecArray) => this.ch[this.chOf(m[1])];
     const num = (a: string) => +a;
@@ -313,7 +338,7 @@ export class FakeTek {
       [/^\*ESR$/, () => { const v = this.esr; this.esr = 0; return String(v); }, null],
       [/^\*OPC$/, () => '1', null],
       [/^\*OPT$/, () => `MSO:Mixed Signal Oscilloscope,${this.hasAfg ? 'AFG:Arbitrary Function Generator,' : ''}${this.hasDvm ? 'DVM:Digital Voltmeter,' : ''}SA:Spectrum analyzer`, null],
-      ...(this.hasAfg ? this.afgTable(num, onOff, f) : []),
+      ...(this.hasAfg ? [...this.afgTable(num, onOff, f), ...this.arbTable()] : []),
       ...(this.hasDvm ? this.dvmTable(onOff) : []),
       ...(this.hasRf() ? this.rf.table(header, () => this.toRf()) : []),
       [header('ALLEv'), () => {
@@ -342,6 +367,10 @@ export class FakeTek {
       [/^CH([1-4]):BAN(?:DWIDTH)?$/, (m) => f(c(m).bw), (m, a) => { const v = /^FUL/i.test(a) ? FULL_BW : num(a); c(m).bw = v >= FULL_BW ? FULL_BW : v > 20e6 ? 250e6 : 20e6; }],
       [/^CH([1-4]):TER(?:MINATION)?$/, (m) => f(c(m).term), (m, a) => { c(m).term = /^FIF/i.test(a) || num(a) < 1000 ? 50 : 1e6; }],
       [/^CH([1-4]):PRO(?:BE)?:GAIN$/, (m) => f(c(m).gain), null],
+      // As measured (2026-12-23): the deskew ±125 ns in 40 ps steps, a label's first 32 characters, its quotes doubled.
+      [/^CH([1-4]):INV(?:ERT)?$/, (m) => (c(m).inv ? '1' : '0'), (m, a) => { c(m).inv = onOff(a); }],
+      [/^CH([1-4]):DESK(?:EW)?$/, (m) => f(c(m).deskew), (m, a) => { c(m).deskew = Math.round(Math.min(125e-9, Math.max(-125e-9, num(a))) / 40e-12) * 40e-12; }],
+      [/^CH([1-4]):LAB(?:EL)?$/, (m) => `"${c(m).label.replaceAll('"', '""')}"`, (m, a) => { c(m).label = a.replace(/^"|"$/g, '').replaceAll('""', '"').slice(0, 32); }],
       [header('HORizontal:SCAle'), () => f(this.horiz.scale), (_m, a) => { this.horiz.scale = TDIVS.find((x) => x >= num(a) * 0.999) ?? TDIVS[TDIVS.length - 1]; }],
       [header('HORizontal:DELay:MODe'), () => (this.horiz.delayOn ? '1' : '0'), (_m, a) => { this.horiz.delayOn = onOff(a); }],
       [header('HORizontal:DELay:TIMe'), () => f(this.horiz.delay), (_m, a) => { this.horiz.delay = num(a); }],
@@ -408,7 +437,8 @@ export class FakeTek {
     const k = this.source();
     if (k < 0 || !this.ch[k].on) return this.inactive();
     const c = this.held.ch[k];
-    const id = `"Ch${k + 1}, ${c.coupling} coupling, ${eng(c.scale)}V/div, ${eng(this.held.horiz.scale)}s/div, ${this.held.horiz.recLen} points, ${ACQ_NAME[this.held.mode]} mode"`;
+    // The s/div named is a tenth of the record (live: 10 k points at 40 ns/div: "200.0ns/div").
+    const id = `"Ch${k + 1}, ${c.coupling} coupling, ${eng(c.scale)}V/div, ${eng(this.recSpan() / 10)}s/div, ${this.held.horiz.recLen} points, ${ACQ_NAME[this.held.mode]} mode"`;
     const [bin, lin, tim] = this.verbose ? ['BINARY', 'LINEAR', 'TIME'] : ['BIN', 'LINEA', 'TIM'];
     const two = this.data.width === 2 ? 256 : 1; // 2 bytes: the 8-bit code is the upper one
     return [String(this.data.width), String(8 * this.data.width), bin, 'RI', 'MSB', id, String(this.points()), this.pairs() ? 'ENV' : 'Y', lin, '"s"', this.xincr().toExponential(4), this.xzero().toExponential(4), '0',
@@ -457,7 +487,8 @@ export class FakeTek {
     const two = this.data.width === 2, fine = this.held.mode === 'HIRES' || this.held.mode === 'AVERAGE', spread = this.pairs() ? 2 : 0;
     const out = new Uint8Array(two ? 2 * n : n), view = new DataView(out.buffer);
     for (let i = 0; i < n; i++) {
-      const at = (this.signal(k, x0 + this.held.shift + i * dx) - c.offset) / y + c.pos * 25 + (i % 2 ? spread : -spread); // as the MDO3104: position 2 div, 0 V → code 50
+      // Inverted: turned over about the position; the preamble does not tell. Deskewed: that much earlier.
+      const at = ((c.inv ? -1 : 1) * (this.signal(k, x0 + this.held.shift + c.deskew + i * dx) - c.offset)) / y + c.pos * 25 + (i % 2 ? spread : -spread); // as the MDO3104: position 2 div, 0 V → code 50
       // High resolution and averages keep a fraction of a code: only 2 bytes carry it, one byte is cut down to whole codes.
       const code = Math.max(-128, Math.min(127, fine ? (two ? Math.round(at * 256) / 256 : Math.floor(at)) : Math.round(at)));
       if (two) view.setInt16(2 * i, code * 256); else view.setInt8(i, code);
@@ -585,6 +616,7 @@ const opaqueAt = (b: Buffer, at: number) => b.subarray(at + 4, at + 4 + b.readUI
 // One core-channel connection: its link's answers wait in `out` for device_read; calls are answered in turn.
 class VxiLink {
   private out: Buffer | null = null;
+  private part = ''; // a message under way
   private waiters: (() => void)[] = [];
   private session: Session;
   private fake: FakeTek;
@@ -600,7 +632,11 @@ class VxiLink {
     switch (proc) {
       case 10: return reply(xid, [0, 1, 0, 4096]); // create_link: error, lid, abort port, maxRecvSize
       case 11: { // device_write: lid, io_timeout, lock_timeout, flags, data
-        for (const line of opaqueAt(a, 16).toString('latin1').split('\n')) if (line.trim()) this.session.push(line);
+        this.part += opaqueAt(a, 16).toString('latin1');
+        if (a.readUInt32BE(12) & 8) { // END: the message is whole (a long one comes in maxRecvSize parts)
+          for (const line of this.part.split('\n')) if (line.trim()) this.session.push(line);
+          this.part = '';
+        }
         return reply(xid, [0, opaqueAt(a, 16).length]);
       }
       case 12: { // device_read: lid, requestSize, io_timeout, lock_timeout, flags, termChar

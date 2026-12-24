@@ -6,7 +6,7 @@ import { clsx } from 'clsx';
 import { FileSpreadsheet, ImageDown } from 'lucide-react';
 import { useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { fmtTime, fmtVolt } from '../../format';
+import { clamp, fmtTime, fmtVolt } from '../../format';
 import { t } from '../../i18n';
 import { useDev } from '../../store';
 import { CH_COLOR, Columns, M, MenuItem, Panel, Row, Seg, Select, SIDE, SiField, Slider, SPLIT, Stepper, Toggle, useChangedDraw } from '../../ui';
@@ -25,7 +25,7 @@ import { saveTekPng } from './tekPng';
 import { TekMathFold, tekMathLabel, tekMathMissing, TekMathPick } from './TekMath';
 import { MATH_COLOR } from '../../views/ScopeMath';
 import { offsetDrag } from '../../views/grab';
-import { bandwidths, digLabel, DIVS_Y, interpFor, RECORD_LENGTHS, recordWindow, TDIVS, THRESHOLD, vdivs, viewWindow, zoomScales, type TekChannel, type TekCoupling, type TekScope } from '../model';
+import { asLabel, asSeen, bandwidths, DESKEW_MAX, digLabel, DIVS_Y, interpFor, LABEL_MAX, RECORD_LENGTHS, recordWindow, seenLevel, TDIVS, THRESHOLD, vdivs, viewWindow, zoomScales, type TekChannel, type TekCoupling, type TekScope } from '../model';
 import { patchTekChannel, patchTekDig, patchTekTrig, useTek, type TekState } from '../store';
 import { drawTekLogic } from './tekLogic';
 import { DIG_COLOR, LineGroup, ThresholdControls } from '../../views/DigLines';
@@ -96,7 +96,7 @@ function usePlotDraw(canvas: React.RefObject<HTMLCanvasElement | null>, { at, li
     return c && { key: [s.frameSeq, s.mathSeq, s.refSeq, s.measMark, s.math, s.scope, s.cursors, s.cur, s.interp, s.persist, scopeData.persist.version, s.xy, s.xyStyle, s.xyAxes, at.current, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => {
       const { traces, math, refs, persist } = scopeData, win = viewOf(s.scope);
       if (!s.xy) return drawChannels(c, plotScope(s.scope), traces, math, win, s, { mark: measMarkOf(scopeData, s.measMark), interp: interpFor(s.scope.acqMode, s.interp), refs, persist: s.persist ? persist : undefined });
-      const shown = drawChanXy(c, s.scope.ch, scopeData, s, at.current, win);
+      const shown = drawChanXy(c, s.scope.ch.map(asSeen), scopeData, s, at.current, win);
       if (line.current) line.current.textContent = shown ? xyReadout() : '';
     } };
   }, [canvas, at, line]);
@@ -104,8 +104,8 @@ function usePlotDraw(canvas: React.RefObject<HTMLCanvasElement | null>, { at, li
 
 // The channels and the trigger's levels as the shared canvas takes them (no level: no source).
 function plotScope({ ch, trig }: TekScope) {
-  const { level, upper } = plotLevels(trig);
-  return { ch, trig: level === undefined ? { src: -1, level: 0 } : { src: trig.src, level, upper } };
+  const { level, upper } = plotLevels(trig), seen = (v: number) => seenLevel(ch[trig.src], v);
+  return { ch: ch.map(asSeen), trig: level === undefined ? { src: -1, level: 0 } : { src: trig.src, level: seen(level), upper: upper === undefined ? upper : seen(upper) } };
 }
 
 // The time the plot shows: the screen, or the zoom's window in the record read.
@@ -238,7 +238,7 @@ function ChannelLabels() {
 
 const markOf = (i: number, s: TekScope) => {
   const f = scopeData.traces.find((x) => x.ch === i)?.frame;
-  return f ? edgeMark(f, s.ch[i], viewOf(s)) : '';
+  return f ? edgeMark(f, asSeen(s.ch[i]), viewOf(s)) : '';
 };
 
 const CLIP_NOTE = 'The ADC clipped: levels read wrong. Raise volts/div or move the trace.';
@@ -293,7 +293,7 @@ function ChannelFold({ i, open, onToggle }: { i: number } & FoldProps) {
   const color = CH_COLOR[i], probe = +(1 / c.probeGain).toPrecision(3);
   const bws = bandwidths(useTek((s) => s.info?.bandwidth ?? 1e9)), full = bws[bws.length - 1];
   return (
-    <Fold title={`CH${i + 1}`} color={color} summary={c.on ? `${fmtVolt(c.scale)}/div ${c.coupling} ×${probe}` : t('off')} {...{ open, onToggle }}
+    <Fold title={`CH${i + 1}${c.label && ` · ${c.label}`}`} color={color} summary={c.on ? `${fmtVolt(c.scale)}/div ${c.coupling} ×${probe}` : t('off')} {...{ open, onToggle }}
       lead={<input type="checkbox" aria-label={t('CH{n} on', { n: i + 1 })} checked={c.on} onChange={(e) => patchTekChannel(i, { on: e.target.checked })} style={{ accentColor: color }} />}>
       <div className="space-y-3">
         <StepField label={t('Volts/div')} value={c.scale} steps={vdivs(c.probeGain)} unit="V" color={color} onChange={(scale) => patchTekChannel(i, { scale })} />
@@ -305,8 +305,30 @@ function ChannelFold({ i, open, onToggle }: { i: number } & FoldProps) {
           <Select label={t('CH{n} bandwidth', { n: i + 1 })} value={bws.find((b) => b >= c.bw * 0.999) ?? full} options={bws.map((b) => ({ id: b, label: b === full ? t('Full') : `${b / 1e6} MHz` }))} onChange={(bw) => patchTekChannel(i, { bw })} />
         </Row>
         <Row label={t('Probe')}><span className="font-mono text-xs" title={t('Read from the probe on the scope')}>×{probe}</span></Row>
+        <Row label={t('Label')}><LabelField i={i} label={c.label} /></Row>
+        <Row label={t('Deskew')}>
+          <SiField className={FIELD} label={t('CH{n} deskew', { n: i + 1 })} value={c.deskew} fmt={fmtTime} onCommit={typed('s', (v) => patchTekChannel(i, { deskew: clamp(v, -DESKEW_MAX, DESKEW_MAX) }))} />
+        </Row>
+        <Toggle label={t('Invert')} on={c.inv} onChange={(inv) => patchTekChannel(i, { inv })} />
+        {c.inv && <p className="text-[11px] text-muted">{t('Only the trace is turned over: the trigger still works on the signal as it comes in, so a rising edge shows falling.')}</p>}
       </div>
     </Fold>
+  );
+}
+
+// The channel's name, kept on the scope: committed on Enter or on leaving the field, Escape puts it back.
+function LabelField({ i, label }: { i: number; label: string }) {
+  const commit = (el: HTMLInputElement) => {
+    el.value = asLabel(el.value);
+    if (el.value !== label) patchTekChannel(i, { label: el.value });
+  };
+  return (
+    <input key={label} defaultValue={label} maxLength={LABEL_MAX} aria-label={t('CH{n} label', { n: i + 1 })} placeholder={t('none')} className={FIELD}
+      onBlur={(e) => commit(e.currentTarget)}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') e.currentTarget.value = label;
+        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+      }} />
   );
 }
 

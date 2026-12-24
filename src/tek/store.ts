@@ -7,8 +7,10 @@ import { BODE_PAGE, CHAN_BODE, type ChanBode } from '../bodeSweep';
 import { METER_LOG, type MeterLogState } from '../meterLog';
 import type { Persist } from '../device';
 import type { Interp } from '../frame';
+import type { MeterSaved } from '../store';
 import { analysisDefaults, dropMark, XY_OFF, type AnalysisState, type XyState } from '../scopeAnalysis';
 import { ANALYSIS_VIEW, keepView, PLOT_VIEW } from '../viewPrefs';
+import { ARB_INITIAL, type TekArb } from './arb';
 import { type TekAfg, type TekChannel, type TekDig, type TekDvm, type TekDvmReading, type TekScope, type TekVia } from './model';
 import { DIG_LINES, TRIG_INITIAL, type TekTrig } from './trig';
 import { RF_INITIAL, type TekRf } from './rf';
@@ -22,13 +24,15 @@ type TekInfo = { maker: string; model: string; serial: string; fw: string; chann
 // sweep of the two together (each only with its option).
 export type TekPage = 'scope' | 'spectrum' | 'dvm' | 'afg' | 'bode';
 
-export type TekState = AnalysisState & XyState & BodeKept & {
+// MeterSaved: the DVM recording's copy in storage (io/dvm.ts).
+export type TekState = AnalysisState & XyState & BodeKept & MeterSaved<TekDvm> & {
   link: TekLink;
   info: TekInfo | null;
   error: string | null;
   scope: TekScope;
   // The AFG and AUX OUT, synced as `scope` is (edits diffed into commands, read back; io/index.ts).
   afg: TekAfg;
+  arb: TekArb; // its arbitrary waveform (io/arb.ts); one not uploaded yet outlives the link
   // The DVM's settings (synced as `afg`), its last reading (io/dvm.ts; null: none since a change), the readings
   // taken (the views redraw on it), its qualifiers as the scope gave them (events: "Low signal amplitude", …), and
   // ranging: auto range moved the channel's V/div in the last moments (readings then are clipped, not recorded).
@@ -51,7 +55,7 @@ export type TekState = AnalysisState & XyState & BodeKept & {
   set: (p: Partial<TekState>) => void;
 };
 
-const channel = (on: boolean): TekChannel => ({ on, scale: 1, pos: 0, offset: 0, coupling: 'DC', bw: 1e9, term: 1e6, probeGain: 1 });
+const channel = (on: boolean): TekChannel => ({ on, scale: 1, pos: 0, offset: 0, coupling: 'DC', bw: 1e9, term: 1e6, probeGain: 1, inv: false, deskew: 0, label: '' });
 
 export const TEK_INITIAL = {
   link: 'disconnected' as TekLink,
@@ -67,8 +71,10 @@ export const TEK_INITIAL = {
     dig: { on: Array<boolean>(DIG_LINES).fill(false), thr: [1.4, 1.4] },
   } satisfies TekScope as TekScope,
   afg: { out: false, fn: 'SINE', freq: 100e3, amp: 0.5, offset: 0, duty: 50, width: 1e-6, sym: 50, noise: false, noisePct: 0, load: 'HIGHZ', aux: 'ATRIGGER' } satisfies TekAfg as TekAfg,
+  arb: ARB_INITIAL,
   dvm: { mode: 'OFF', src: 0, auto: false } satisfies TekDvm as TekDvm,
   dvmReading: null as TekDvmReading | null, dvmCount: 0, dvmNote: null as string | null, dvmRanging: false, dvmPaused: false, dvmLog: METER_LOG, dbRef: null as number | null,
+  savedOffer: null as TekState['savedOffer'], saveState: { kind: 'idle' } as TekState['saveState'], restored: null as TekState['restored'],
   rf: RF_INITIAL, rfSeq: 0, rfMarks: { on: false, a: NaN, b: NaN },
   bode: CHAN_BODE, bodeCursors: false, bodeRestored: {},
   tab: 'scope' as TekPage,

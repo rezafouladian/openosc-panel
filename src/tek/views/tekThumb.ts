@@ -4,7 +4,7 @@
 import { colors } from '../../theme';
 import { fitCanvas } from '../../ui';
 import { barSpans, barWindow } from '../../views/scopeCanvas';
-import { DIVS_Y, viewWindow, type TekRecord, type TekScope } from '../model';
+import { asSeen, DIVS_Y, viewWindow, type TekRecord, type TekScope } from '../model';
 
 export const OVERVIEW_H = 40; // CSS px
 
@@ -15,8 +15,8 @@ export function drawOverview(c: HTMLCanvasElement, s: TekScope, r: TekRecord, co
   const { g, W, H, dpr } = fitCanvas(c), col = colors();
   const X = (t: number) => ((t - r.t0) / r.span) * W;
   for (const { ch, lo, hi } of cols) {
-    const set = s.ch[ch];
-    if (!set?.on) continue;
+    if (!s.ch[ch]?.on) continue;
+    const set = asSeen(s.ch[ch]);
     const Y = (v: number) => H / 2 - ((v - set.offset) / set.scale + set.pos) * (H / DIVS_Y);
     g.fillStyle = col.ch[ch];
     const w = W / lo.length;

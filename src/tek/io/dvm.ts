@@ -4,10 +4,12 @@
 // source change the first ~70 ms answer the old mode's value, then 9.91E+37 until the first of the new one; the scope's
 // history restarts ~0.8 s after. Auto range moves the source channel's V/div one step a second, and the readings
 // until it settles are of a clipped input (wrong, with no qualifier).
+import { errorToast } from '../../io/errors';
 import { meterLog } from '../../meterLog';
+import { meterSaving } from '../../meterSave';
 import { Recording, REC_MAX } from '../../recording';
 import { addStat, emptyStats, type DmmStats } from '../../stats';
-import { dvmReadingOf, dvmReadQuery, eventCode, type TekDvmMode, type TekDvmReading } from '../model';
+import { dvmReadingOf, dvmReadQuery, eventCode, type TekDvm, type TekDvmReading } from '../model';
 import { useTek, type TekState } from '../store';
 import type { TekConn } from './conn';
 
@@ -15,12 +17,25 @@ const get = useTek.getState;
 const set = (p: Partial<TekState>) => get().set(p);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Every reading since the mode or source changed (or Clear), up to REC_MAX; key: the mode and source recorded.
-export const dvmTrend = { rec: new Recording(), key: '', mode: 'DC' as TekDvmMode, stats: emptyStats() as DmmStats };
+// Every reading since the mode or source changed (or Clear), up to REC_MAX; key: the mode and source recorded; dvm: the
+// DVM's settings it began with.
+export const dvmTrend = { rec: new Recording(), key: '', dvm: get().dvm, stats: emptyStats() as DmmStats };
+const keyOf = (d: TekDvm = get().dvm) => `${d.mode}:${d.src}`;
 export const dvmFull = () => dvmTrend.rec.length >= REC_MAX;
-const keyOf = () => `${get().dvm.mode}:${get().dvm.src}`;
 export const dvmLog = meterLog({
-  rec: dvmTrend.rec, get: () => get().dvmLog, set: (s) => set({ dvmLog: s }), key: keyOf, full: dvmFull, held: () => false,
+  rec: dvmTrend.rec, get: () => get().dvmLog, set: (s) => set({ dvmLog: s }), key: () => keyOf(), full: dvmFull, held: () => get().savedOffer !== null,
+});
+// Its copy in the browser, per scope (its serial). Restore puts the DVM back in the recording's mode, source and auto range.
+export const dvmSaving = meterSaving<TekDvm>({
+  panel: 'tek-dvm', rec: dvmTrend.rec, meta: () => ({ setup: dvmTrend.dvm, stats: dvmTrend.stats }), get, set,
+  fail: errorToast('tektronix', (error) => set({ error })),
+  same: (of) => keyOf(of) === keyOf(),
+  restored: (m, settings) => {
+    Object.assign(dvmTrend, { key: keyOf(m.setup), dvm: m.setup, stats: m.stats });
+    dvmLog.restored(m);
+    if (settings) get().patch('dvm', m.setup);
+    set({ dvmReading: null, dvmCount: m.valid });
+  },
 });
 
 // After the panel's own DVM change: readings within SETTLE_MS are the old mode's. Ranging: auto range moved the V/div
@@ -37,9 +52,15 @@ export function clearDvm() {
   dvmLog.clear();
   dvmTrend.stats = emptyStats();
   dvmTrend.key = keyOf();
-  dvmTrend.mode = get().dvm.mode;
+  dvmTrend.dvm = get().dvm;
   last = { key: '', vdiv: 0 };
-  set({ dvmReading: null, dvmCount: 0, dvmNote: null, dvmRanging: false });
+  set({ dvmReading: null, dvmCount: 0, dvmNote: null, dvmRanging: false, restored: null });
+}
+
+// At connection, before a reading could replace a saved recording. id: the scope's; has: the DVM option.
+export async function startDvm(id: string, has: boolean) {
+  clearDvm();
+  if (has) await dvmSaving.start(id);
 }
 
 // The scope's qualifiers (model.ts isMeasEvent) on the readout: the last warning; "WAIT calculating" (no value yet)
@@ -97,6 +118,7 @@ function record(v: number | null, lsd: number) {
   if (v === null) { dvmTrend.rec.gap(at); return; }
   dvmTrend.rec.push(at, v);
   dvmTrend.stats = addStat(dvmTrend.stats, v, lsd);
+  dvmSaving.changed();
 }
 
 // The recording as CSV: time (ISO), seconds from the first, value (empty: none), and with sessions their numbers.

@@ -46,15 +46,20 @@ export function takenWith(id: string) {
 }
 const same = (a: number, b: number) => Math.abs(a - b) <= 2e-3 * Math.abs(b);
 // The settings a capture's scaling depends on: its channel's V/div, position (div) and offset (V); the timebase, the
-// record length and where the record lies (delay, or the trigger position %: recordStart).
-export type TakenAt = { vdiv: number; pos: number; offset: number; tdiv: number; recLen: number; delayOn: boolean; delay: number; hpos: number };
+// record length and where the record lies (delay, or the trigger position %: recordStart); rate: the sample rate.
+export type TakenAt = { vdiv: number; pos: number; offset: number; tdiv: number; recLen: number; delayOn: boolean; delay: number; hpos: number; rate: number };
 // Whether a preamble is of a capture at these settings. The WFId names V/div, s/div and length; position, offset and
 // the screen's start are in YOFF (+position × codes a division: live, 2 div → 50 at 1 byte), YZERO and XZERO. A
 // preamble that only matched the WFId was kept after a position or offset change: the scope's first answer is the
 // last capture's, and every capture after it was drawn moved by the change (live: +0.4 V at 0.2 V/div for 2 div).
+// A record longer than the screen (the rate at its limit) is named by its own tenth, not the time/div (live: 10 k points at
+// 40 ns/div: "200.0ns/div"): it fits when its samples are the rate's apart. The rate answers a change at once, the preamble
+// with the next capture (live), so an earlier capture's does not pass.
+const timebaseFits = (p: Preamble, w: { tdiv: number; points: number }, now: TakenAt) =>
+  same(w.tdiv, now.tdiv) || (w.tdiv > now.tdiv && same(w.tdiv, (w.points * p.xincr) / DIVS_X) && same(p.xincr * now.rate, 1));
 export function preambleFits(p: Preamble, now: TakenAt) {
   const w = takenWith(p.id);
-  return !!w && same(w.vdiv, now.vdiv) && same(w.tdiv, now.tdiv) && w.points === now.recLen
+  return !!w && same(w.vdiv, now.vdiv) && timebaseFits(p, w, now) && w.points === now.recLen
     && Math.abs((p.yoff * p.ymult) / now.vdiv - now.pos) < 0.01
     && Math.abs(p.yzero - now.offset) <= 1e-3 * now.vdiv
     && startFits(p, now, 1e-3);
@@ -88,7 +93,7 @@ export function curveFrame(data: Uint8Array, p: Preamble, seq: number): Frame {
     if (c <= lo || c >= hi) clipped = true;
     volts[i] = (c - p.yoff) * p.ymult + p.yzero;
   }
-  return { ch: 0, seq, xinc: p.xincr, xorig: p.xzero - p.ptOff * p.xincr, volts, clipped, scale: { yinc: p.ymult, zero: 0, yref: 0 } };
+  return { ch: 0, seq, xinc: p.xincr, xorig: p.xzero - p.ptOff * p.xincr, volts, clipped, scale: { yinc: Math.abs(p.ymult), zero: 0, yref: 0 } };
 }
 
 // ---------------------------------------------------------------- digital lines
@@ -139,7 +144,25 @@ export type TekChannel = {
   bw: number; // Hz; the scope's full bandwidth when unlimited
   term: number; // Ω: 50 or 1e6
   probeGain: number; // read only: 0.1 for a 10X probe
+  inv: boolean; // shown upside down (asSeen)
+  deskew: number; // s, how much earlier the trace is drawn: a longer cable's or probe's delay
+  label: string; // the channel's name on the scope's screen
 };
+// ---- An inverted channel: the scope turns the trace over about the position (0 V stays), and only the picture. Its volts are
+// the input's negated, so its offset counts negated too, while the settings stay the input's: the offset, the trigger's level and
+// slope (live: the level's mark moves to the other side). What is drawn takes a channel through asSeen, a level through seenLevel.
+export const asSeen = <T extends { inv: boolean; offset: number }>(c: T): T => (c.inv ? { ...c, offset: -c.offset } : c);
+export const seenLevel = (c: { inv: boolean } | undefined, v: number) => (c?.inv ? -v : v);
+// The preamble that scales a capture as shown (`inv`). The scope's own does not know of the inversion: (code − YOFF) × YMULT is
+// negated in the data, YZERO is still +offset (live: 3.27 V at 0.5 V of offset came out as −2.28). `taken`: the capture was made
+// inverted: a stopped scope keeps its capture as it was, so the panel turns that one over itself.
+export const turned = (p: Preamble, taken: boolean, inv: boolean): Preamble =>
+  ({ ...p, ymult: taken === inv ? p.ymult : -p.ymult, yzero: inv ? -p.yzero : p.yzero });
+// The deskew's range (live; the manual says 100 ns), in steps of 40 ps. A label: at most 32 characters (live; 30 in the
+// manual) of plain ASCII (live: "µs Ω" came back "B5s N)").
+export const DESKEW_MAX = 125e-9, LABEL_MAX = 32;
+export const asLabel = (text: string) => text.replace(/[µμ]/g, 'u').replace(/Ω/g, 'Ohm').replace(/[^\x20-\x7e]/g, '').trim().slice(0, LABEL_MAX);
+const quoted = (text: string) => `"${text.replaceAll('"', '""')}"`, unquoted = (a: string) => a.replace(/^"|"$/g, '').replaceAll('""', '"');
 // Where a channel's 0 V sits, divisions above the centre: its position, less its offset.
 export const offsetDivOf = (c: Pick<TekChannel, 'scale' | 'pos' | 'offset'>) => c.pos - c.offset / c.scale;
 export const ACQ_MODES = ['SAM', 'PEAK', 'HIR', 'AVE', 'ENV'] as const;
@@ -185,11 +208,12 @@ export { stepIn } from '../format';
 
 // ---------------------------------------------------------------- settings ⇄ SCPI
 // One message per group: the queries joined, the answers in the same order.
-export const chQuery = (k: number) => [`CH${k + 1}:SCAle?`, `:CH${k + 1}:POSition?`, `:CH${k + 1}:OFFSet?`, `:CH${k + 1}:COUPling?`, `:CH${k + 1}:BANdwidth?`, `:CH${k + 1}:TERmination?`, `:CH${k + 1}:PRObe:GAIN?`, `:SELect:CH${k + 1}?`].join(';');
+export const chQuery = (k: number) => [`CH${k + 1}:SCAle?`, `:CH${k + 1}:POSition?`, `:CH${k + 1}:OFFSet?`, `:CH${k + 1}:COUPling?`, `:CH${k + 1}:BANdwidth?`, `:CH${k + 1}:TERmination?`, `:CH${k + 1}:PRObe:GAIN?`, `:SELect:CH${k + 1}?`, `:CH${k + 1}:INVert?`, `:CH${k + 1}:DESKew?`, `:CH${k + 1}:LABel?`].join(';');
+export const CH_ANSWERS = 11;
 export function chOf(u: readonly (string | Uint8Array)[]): TekChannel {
   const s = (k: number) => String(u[k] ?? '');
   const coupling = s(3).startsWith('AC') ? 'AC' : s(3).startsWith('DCR') ? 'DCREJ' : 'DC';
-  return { scale: +s(0), pos: +s(1), offset: +s(2), coupling, bw: +s(4), term: +s(5), probeGain: +s(6) || 1, on: s(7) === '1' };
+  return { scale: +s(0), pos: +s(1), offset: +s(2), coupling, bw: +s(4), term: +s(5), probeGain: +s(6) || 1, on: s(7) === '1', inv: s(8) === '1', deskew: +s(9), label: unquoted(s(10)) };
 }
 
 export const HORIZ_QUERY = 'HORizontal:SCAle?;:HORizontal:DELay:MODe?;:HORizontal:DELay:TIMe?;:HORizontal:POSition?;:HORizontal:RECOrdlength?';
@@ -215,6 +239,7 @@ export function acqOf(u: readonly (string | Uint8Array)[]): Pick<TekScope, 'run'
 const chFields = (n: string): Field<TekChannel>[] => [
   ['on', `SELect:${n}`, onOff], ['scale', `${n}:SCAle`], ['pos', `${n}:POSition`], ['offset', `${n}:OFFSet`],
   ['coupling', `${n}:COUPling`], ['bw', `${n}:BANdwidth`], ['term', `${n}:TERmination`],
+  ['inv', `${n}:INVert`, onOff], ['deskew', `${n}:DESKew`], ['label', `${n}:LABel`, quoted],
 ];
 const SCOPE_FIELDS: Field<TekScope>[] = [
   ['tdiv', 'HORizontal:SCAle'], ['delayOn', 'HORizontal:DELay:MODe', onOff], ['delay', 'HORizontal:DELay:TIMe'],

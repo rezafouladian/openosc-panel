@@ -4,7 +4,7 @@
 // steps; the readback after each flush shows what it took.
 import { clamp } from '../../format';
 import { along, mathGrab, type Grab } from '../../views/grab';
-import { DIVS_Y, recordWindow, screenWindow, stepIn, TDIVS, vdivs, zoomScales, type TekRecord, type TekScope } from '../model';
+import { asSeen, DIVS_Y, recordWindow, screenWindow, seenLevel, stepIn, TDIVS, vdivs, zoomScales, type TekRecord, type TekScope } from '../model';
 import { hasLevel, hasUpper, isDigSrc, type TekTrig } from '../trig';
 
 export type TekHandleId = 'trig' | 'ch0' | 'ch1' | 'ch2' | 'ch3' | 'level' | 'upper' | 'math';
@@ -14,14 +14,14 @@ const POS_STEP = 0.02; // div, the sidebar slider's
 const HPOS_STEP = 0.5; // %
 const snap = (v: number, step: number) => +(Math.round(v / step) * step).toPrecision(6);
 
-type Vertical = Pick<TekScope['ch'][number], 'scale' | 'pos' | 'offset'>;
+type Vertical = Pick<TekScope['ch'][number], 'scale' | 'pos' | 'offset' | 'inv'>;
 // A level's height on a channel, a fraction of the plot from the top (drawTek's yOf); one off screen sits at the edge.
-const yAt = (c: Vertical, v: number) => clamp(0.5 - ((v - c.offset) / c.scale + c.pos) / DIVS_Y, 0, 1);
+const yAt = (c: Vertical, v: number) => clamp(0.5 - ((seenLevel(c, v) - asSeen(c).offset) / c.scale + c.pos) / DIVS_Y, 0, 1);
 
 // The trigger level across its source's screen, in steps of a 25th of a division.
 export function levelRange(s: TekScope, ch = s.trig.src) {
-  const c = s.ch[ch];
-  return { min: c.offset + (-DIVS_Y / 2 - c.pos) * c.scale, max: c.offset + (DIVS_Y / 2 - c.pos) * c.scale, step: c.scale / 25 };
+  const c = s.ch[ch], pos = seenLevel(c, c.pos); // inverted, the screen's top is the lowest input
+  return { min: c.offset + (-DIVS_Y / 2 - pos) * c.scale, max: c.offset + (DIVS_Y / 2 - pos) * c.scale, step: c.scale / 25 };
 }
 
 // The levels drawn on the source's trace: one, or a runt's and a rise time's two; none for a type without (a pattern's
@@ -64,7 +64,7 @@ export function tekDragPatch(s: TekScope, id: TekHandleId, from: number, dx: num
     return { delay: snap(from - dx * 10 * s.tdiv, s.tdiv / 25) };
   }
   if (id === 'level' || id === 'upper') {
-    const { min, max, step } = levelRange(s), v = clamp(snap(from - dy * DIVS_Y * s.ch[s.trig.src].scale, step), min, max), key = id === 'level' ? 'levels' : 'uppers';
+    const { min, max, step } = levelRange(s), v = clamp(snap(from - seenLevel(s.ch[s.trig.src], dy) * DIVS_Y * s.ch[s.trig.src].scale, step), min, max), key = id === 'level' ? 'levels' : 'uppers';
     return { trig: { ...s.trig, [key]: s.trig[key].map((x, k) => (k === s.trig.src ? v : x)) } };
   }
   const i = Number(id.slice(2)), pos = clamp(snap(from - dy * DIVS_Y, POS_STEP), POS_RANGE.min, POS_RANGE.max);

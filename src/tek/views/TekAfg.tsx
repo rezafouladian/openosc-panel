@@ -12,6 +12,7 @@ import { FreqDial, WavePreview } from '../../views/GenParts';
 import { NumField } from '../../views/NumField';
 import { AFG_FUNCS, AFG_MIN_HZ, afgFn, afgLimits, type TekAfg, type TekAfgFn, type TekAux } from '../model';
 import { useTek } from '../store';
+import { ArbEditor, ArbSlots } from './TekArb';
 
 const setAfg = (p: Partial<TekAfg>) => useTek.getState().patch('afg', p);
 
@@ -40,11 +41,12 @@ export function TekAfgView() {
           {fn.maxHz ? <Frequency g={g} setNote={setNote} /> : <Level g={g} />}
           <Refusal text={note} className="text-center text-xs" />
           <Preview g={g} />
-          {g.fn === 'ARBITRARY' && <p className="mt-2 text-xs text-muted">{t('Plays the waveform in the scope\'s arbitrary edit memory, as loaded on the scope.')}</p>}
         </Panel>
+        {g.fn === 'ARBITRARY' && <ArbEditor />}
       </div>
       <aside className={`space-y-4 ${SIDE}`}>
         <Levels g={g} setNote={setNote} />
+        {g.fn === 'ARBITRARY' && <ArbSlots />}
         <AuxOut aux={g.aux} />
         <Panel title={t('Output')}>
           <p className="text-xs text-muted">{t('The AFG OUT connector drives 50 Ω. Set the load to what it drives: with High Z the levels are what a scope input sees, and a real 50 Ω load would get half; with 50 Ω they are what that load gets.')}</p>
@@ -136,7 +138,7 @@ function AuxOut({ aux }: { aux: TekAux }) {
 }
 
 // Two periods of the waveform, scaled to its peak. Shapes the manual names but does not draw
-// (cardiac, arbitrary) are left out; the others are sketches of the scope's.
+// (cardiac) are left out; the others are sketches of the scope's. Arbitrary has its own plot (TekArb.tsx).
 const SHAPES: Partial<Record<TekAfgFn, (p: number, g: TekAfg) => number>> = {
   SINE: (p) => Math.sin(2 * Math.PI * p),
   SQUARE: (p, g) => (p < g.duty / 100 ? 1 : -1),

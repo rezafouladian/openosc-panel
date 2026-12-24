@@ -94,15 +94,14 @@ export const presetTable = (id: string, n: number, low: number, high: number) =>
   return toCodes(Array.from({ length: n }, (_, i) => p.at(i / n, i)), low, high) ?? new Uint16Array(n).fill(high);
 };
 
-// The whole trace resampled (linear) to n points, one period's worth: sample i sits at i·len/n, so the last point
-// doesn't repeat the first. null for a flat trace.
-export function fromTrace(v: Float32Array, n: number, low: number, high: number): Uint16Array | null {
-  const out = Array.from({ length: n }, (_, i) => {
-    const x = (i * v.length) / n, j = Math.floor(x), k = Math.min(j + 1, v.length - 1);
-    return v[j] + (v[k] - v[j]) * (x - j);
-  });
-  return toCodes(out, low, high);
-}
+// A trace resampled (linear) to n points, one period's worth: sample i sits at i·len/n, so the last point doesn't
+// repeat the first.
+export const resample = (v: ArrayLike<number>, n: number) => Array.from({ length: n }, (_, i) => {
+  const x = (i * v.length) / n, j = Math.floor(x), k = Math.min(j + 1, v.length - 1);
+  return v[j] + (v[k] - v[j]) * (x - j);
+});
+// The whole trace as a table; null for a flat one.
+export const fromTrace = (v: Float32Array, n: number, low: number, high: number) => toCodes(resample(v, n), low, high);
 
 export function arbBlock(codes: Uint16Array): Uint8Array {
   const out = new Uint8Array(codes.length * 2), view = new DataView(out.buffer);

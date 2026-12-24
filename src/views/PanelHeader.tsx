@@ -6,11 +6,11 @@ import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import version from '../../VERSION?raw';
 import { t } from '../i18n';
 
-// One header row where it can be: data-fit1…6 on the header shorten its items in this order, as few as fit.
+// One header row where it can be: data-fit1…8 on the header shorten its items in this order, as few as fit.
 // 1 device details (the status bar has them), 2 app name, 3 Keys label (the maker's name on the other panels),
-// 4 the output badges' settings, 5 tab names, 6 "Not isolated" text ("Connected" on the other panels). Each item hides
-// its part with `group-data-[fitN]/hdr:hidden`.
-const FIT_STEPS = 6;
+// 4 the output badges' settings, 5 tab names, 6 "Not isolated" text ("Connected" on the other panels), 7 the room between and
+// in the tabs (five on a phone), 8 the logo. Each item hides its part with `group-data-[fitN]/hdr:hidden`.
+const FIT_STEPS = 8;
 // One row: every item overlaps every other vertically. Open menus and dialogs (in the top layer) don't count.
 function oneRow(h: HTMLElement) {
   const rects = [...h.children]
@@ -47,8 +47,8 @@ export function PanelHeader({ maker, children, right }: { maker?: string; childr
   const ref = useRef<HTMLElement>(null);
   useHeaderFit(ref);
   return (
-    <header ref={ref} className="group/hdr flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-panel px-4 py-2">
-      <div className="flex items-center gap-2 font-semibold" title={maker ? `OpenOSC Panel · ${maker}` : 'OpenOSC Panel'}>
+    <header ref={ref} className="group/hdr flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-panel px-4 py-2 data-[fit7]:gap-x-2">
+      <div className="flex items-center gap-2 font-semibold group-data-[fit8]/hdr:hidden" title={maker ? `OpenOSC Panel · ${maker}` : 'OpenOSC Panel'}>
         <Activity size={18} className="text-accent" />
         <span className="group-data-[fit2]/hdr:hidden">OpenOSC Panel</span>
         {maker && <span className="rounded border border-border px-1.5 py-0.5 text-[11px] font-medium text-muted group-data-[fit3]/hdr:hidden">{maker}</span>}
@@ -74,7 +74,7 @@ export function HeaderTabs<T extends string>({ tabs, current, onPick }: { tabs: 
           aria-current={current === tab.id}
           aria-label={tab.label}
           className={clsx(
-            'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+            'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors group-data-[fit7]/hdr:px-2 disabled:cursor-not-allowed disabled:opacity-40',
             current === tab.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg',
           )}
         >
