@@ -22,9 +22,10 @@ import { ViewCatch } from './views/ViewCatch';
 const VbRoot = VB_BUILT_IN ? lazy(() => import('./vb/views/VbRoot')) : null;
 // The Tektronix scope panel (src/tek), likewise.
 const TekRoot = VB_BUILT_IN ? lazy(() => import('./tek/views/TekRoot')) : null;
-// The Siglent panels (src/sdm, src/sds), likewise.
+// The Siglent panels (src/sdm, src/sds, src/spd), likewise.
 const SdmRoot = VB_BUILT_IN ? lazy(() => import('./sdm/views/SdmRoot')) : null;
 const SdsRoot = VB_BUILT_IN ? lazy(() => import('./sds/views/SdsRoot')) : null;
+const SpdRoot = VB_BUILT_IN ? lazy(() => import('./spd/views/SpdRoot')) : null;
 import { FilesDialog } from './views/Files';
 import { CalDialog } from './views/ScopeCal';
 import { Dmm } from './views/Dmm';
@@ -51,6 +52,7 @@ function familyPanel(family: Family, onFamily: (f: Family) => void) {
     case 'tek': return TekRoot && <TekRoot onFamily={onFamily} />;
     case 'sdm': return SdmRoot && <SdmRoot onFamily={onFamily} />;
     case 'sds': return SdsRoot && <SdsRoot onFamily={onFamily} />;
+    case 'spd': return SpdRoot && <SpdRoot onFamily={onFamily} />;
     default: return null;
   }
 }

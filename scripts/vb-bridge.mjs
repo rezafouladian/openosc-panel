@@ -28,10 +28,11 @@ import { pathToFileURL } from 'node:url';
 const ROUTES = {
   '/vb': { port: 9090, what: 'VirtualBench' }, '/tek': { port: 4000, what: 'Tektronix scope' }, '/vxi11': { port: 'vxi11', what: 'Tektronix scope (VXI-11)' },
   '/sdm': { port: 5025, what: 'Siglent multimeter' }, '/sds': { port: 5025, what: 'Siglent scope' },
+  '/spd': { port: 5025, what: 'Siglent power supply' },
 };
 const VXI11_CORE = 395183, RPCBIND_PORT = 111;
 // --only: the instrument families a bridge relays to, and their paths.
-const FAMILIES = { vb: ['/vb'], tek: ['/tek', '/vxi11'], sdm: ['/sdm'], sds: ['/sds'] };
+const FAMILIES = { vb: ['/vb'], tek: ['/tek', '/vxi11'], sdm: ['/sdm'], sds: ['/sds'], spd: ['/spd'] };
 const pathsOf = (only) => (only ?? Object.keys(FAMILIES)).flatMap((f) => FAMILIES[f]);
 
 // The VXI-11 core channel's TCP port, from the portmapper at host:`at` (ONC RPC GETPORT over TCP: a record-marked
@@ -193,6 +194,7 @@ export function hello(only) {
     bridge: 'virtualbench', version: 4, vb: has('vb'), port: VB_PORT,
     ...(has('tek') ? { tek: ROUTES['/tek'].port, vxi11: true } : {}),
     ...(has('sdm') ? { sdm: ROUTES['/sdm'].port } : {}), ...(has('sds') ? { sds: ROUTES['/sds'].port } : {}),
+    ...(has('spd') ? { spd: ROUTES['/spd'].port } : {}),
   });
 }
 export const HELLO = hello();
@@ -268,6 +270,7 @@ function main(argv) {
     ...(!only || only.includes('tek') ? [`Tektronix TCP ${ROUTES['/tek'].port} and VXI-11`] : []),
     ...(!only || only.includes('sdm') ? [`SDM TCP ${ROUTES['/sdm'].port}`] : []),
     ...(!only || only.includes('sds') ? [`SDS TCP ${ROUTES['/sds'].port}`] : []),
+    ...(!only || only.includes('spd') ? [`SPD TCP ${ROUTES['/spd'].port}`] : []),
   ];
   server.listen(port, listen, () => console.log(`Instrument bridge: open http://${listen === '0.0.0.0' ? 'localhost' : listen}:${port}/ (relays to ${to.join(', ')})`));
 }

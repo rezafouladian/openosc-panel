@@ -202,7 +202,7 @@ const findings = (file: string, src: string) => {
      'sample:5 model', 'sample:5 board/firmware test', 'sample:6 adapter import'],
     'the guard sees code, skips comments, and reads past strings, templates and regex literals');
   // The other instruments' panels (and their shared app frame) have models of their own, not the ZOYI's boards.
-  const other = [...['vb', 'tek', 'sdm', 'sds'].map((d) => join('src', d) + sep), join('src', 'views', 'InstrumentApp.tsx')];
+  const other = [...['vb', 'tek', 'sdm', 'sds', 'spd'].map((d) => join('src', d) + sep), join('src', 'views', 'InstrumentApp.tsx')];
   const files = walk('src').filter((f) => !f.startsWith(join('src', 'caps')) && !f.includes(join('i18n', 'lang')) && !other.some((o) => f.startsWith(o)));
   assert.ok(files.length > 50, 'the guard scans src/');
   assert.deepEqual(files.flatMap((f) => findings(f, readFileSync(f, 'utf8'))), [], 'no firmware, board or model check outside src/caps/');

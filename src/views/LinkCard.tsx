@@ -24,7 +24,7 @@ const field = 'w-full rounded-md border border-border bg-canvas px-2.5 py-1.5 fo
 // pick from (the first by default), each with its note in place of `text.netNote`. `netOnly`: the instrument is
 // reached over the network only (no USB), so no Network / USB choice is shown.
 export function LinkCard({ storeKey, ours, usbOk, busy, text, protocols, netOnly, onConnect }: {
-  storeKey: string; ours: (hello: { bridge?: string; vb?: boolean; tek?: number; sdm?: number; sds?: number }) => boolean; usbOk: boolean; busy: boolean; text: LinkText;
+  storeKey: string; ours: (hello: { bridge?: string; vb?: boolean; tek?: number; sdm?: number; sds?: number; spd?: number }) => boolean; usbOk: boolean; busy: boolean; text: LinkText;
   protocols?: Protocol[]; netOnly?: boolean; onConnect: (c: LinkChoice) => void;
 }) {
   const [saved, setSaved] = useState(() => remembered<LinkChoice>(storeKey, (s) => ({

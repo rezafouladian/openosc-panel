@@ -1,6 +1,6 @@
 // A SCPI session over the bridge's WebSocket (a browser cannot open a TCP port itself), or over USBTMC (usbtmc.ts:
 // its link fits ScpiSocket): text commands out, whole response messages in, cut by the caller's framing (src/scpi.ts).
-// Shared by the Siglent panels (src/sdm, src/sds); the Tektronix one has its own session (TekConn: VXI-11 too).
+// Shared by the Siglent panels (src/sdm, src/sds, src/spd); the Tektronix one has its own session (TekConn: VXI-11 too).
 import { bridgeInbox, bridgeOpened, Inbox } from '../inbox';
 import { realMessage, units } from '../scpi';
 import { TurnQueue } from './turn';

@@ -1,4 +1,4 @@
-// The frame of a Siglent panel (src/sdm, src/sds): the header (the instrument, its link state, the language and theme
+// The frame of a Siglent panel (src/sdm, src/sds, src/spd): the header (the instrument, its link state, the language and theme
 // pickers, Disconnect) and the status bar around the instrument's view, as the other panels' own frames.
 import type { ReactNode } from 'react';
 import { t } from '../i18n';

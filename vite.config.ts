@@ -56,7 +56,7 @@ const VB_OFF = '\0vb-off';
 const noVb: Plugin = {
   name: 'no-vb',
   enforce: 'pre',
-  resolveId: (id) => (id === './vb/views/VbRoot' || id === './tek/views/TekRoot' || id === './sdm/views/SdmRoot' || id === './sds/views/SdsRoot' ? VB_OFF : null),
+  resolveId: (id) => (id === './vb/views/VbRoot' || id === './tek/views/TekRoot' || id === './sdm/views/SdmRoot' || id === './sds/views/SdsRoot' || id === './spd/views/SpdRoot' ? VB_OFF : null),
   load: (id) => (id === VB_OFF ? 'export default () => null;' : null),
 };
 
