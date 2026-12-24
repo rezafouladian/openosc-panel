@@ -52,6 +52,7 @@
     "check:transports": "node --import ./scripts/ts-resolve.mjs scripts/check-transports.mts",
     "check:vb": "node --import ./scripts/ts-resolve.mjs scripts/check-vb.mts",
     "check:tek": "node --import ./scripts/ts-resolve.mjs scripts/check-tek.mts",
+    "check:tek-rf": "node --import ./scripts/ts-resolve.mjs scripts/check-tek-rf.mts",
     "check:sdm": "node --import ./scripts/ts-resolve.mjs scripts/check-sdm.mts",
     "check:sds": "node --import ./scripts/ts-resolve.mjs scripts/check-sds.mts",
     "bridge": "node scripts/vb-bridge.mjs",

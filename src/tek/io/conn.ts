@@ -52,6 +52,8 @@ export class TekConn {
   private link: TekLink;
   private turns = new TurnQueue();
   closed = false;
+  get clears() { return !!this.link.clear; } // an unanswered query fails alone, the link goes on
+  slack = 0; // ms more for every answer: the scope is silent while it works out a narrow RBW's spectrum (rf.ts rfSlack)
   // The link went down by itself (or after an unanswered query), and why. Not called for close().
   onClose: ((why: string) => void) | null = null;
 
@@ -100,10 +102,11 @@ export class TekConn {
   }
 
   // One message of queries (joined with ';', each absolute with a leading ':' after the first); its answers.
-  // A link that fails under it, or no answer in `ms`, closes the session; on a link that can clear the scope, no
+  // A link that fails under it, or no answer in `limit` ms, closes the session; on a link that can clear the scope, no
   // answer fails the query alone (the link's own timeout, then a device clear: ~0.1 s on the MDO3104).
-  query(q: string, ms = QUERY_MS): Promise<Answer> {
+  query(q: string, limit = QUERY_MS): Promise<Answer> {
     return this.inTurn(async () => {
+      const ms = limit + this.slack;
       const what = `no answer from the scope to ${q.length > 60 ? q.slice(0, 57) + '…' : q} in ${ms / 1000} s`;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<never>((_ok, fail) => {

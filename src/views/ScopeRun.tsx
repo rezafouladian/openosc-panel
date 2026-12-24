@@ -28,19 +28,20 @@ const ToolLabel = ({ children }: { children: ReactNode }) => <span className="@m
 const MenuArrow = () => <ChevronDown size={12} className="@max-[52rem]/tools:hidden" />;
 export const menuTrigger = (icon: ReactNode, label: string) => <>{icon} <ToolLabel>{label}</ToolLabel> <MenuArrow /></>;
 
+// force, auto: only where given (a spectrum has neither).
 export function RunButtons({ running, single, runStop, onSingle, force, canForce, auto, autoTitle }: {
-  running: boolean; single: boolean; runStop: () => void; onSingle: () => void; force: () => void; canForce: boolean; auto: () => Promise<unknown>; autoTitle: string;
+  running: boolean; single: boolean; runStop: () => void; onSingle: () => void; force?: () => void; canForce?: boolean; auto?: () => Promise<unknown>; autoTitle?: string;
 }) {
   const [busy, setBusy] = useState(false);
-  const onAuto = async () => { setBusy(true); await auto(); setBusy(false); };
+  const onAuto = async () => { setBusy(true); await auto?.(); setBusy(false); };
   return (
     <>
       <Btn tone={running ? 'success' : 'danger'} active className="w-24 @max-[52rem]/tools:w-auto" title={t('Run / Stop (Space)')} onClick={runStop}>
         {running ? <Play size={12} /> : <Square size={12} />} <ToolLabel>{running ? t('Running') : t('Stopped')}</ToolLabel>
       </Btn>
       <Btn onClick={onSingle} active={single} title={t('Single (S)')}><StepForward size={13} /> <ToolLabel>{t('Single')}</ToolLabel></Btn>
-      <Btn onClick={force} disabled={!canForce} title={t('Force a trigger')}><Zap size={13} /> <ToolLabel>{t('Force')}</ToolLabel></Btn>
-      <Btn onClick={() => void onAuto()} disabled={busy} title={autoTitle}><Sparkles size={13} /> <ToolLabel>{t('Autoset')}</ToolLabel></Btn>
+      {force && <Btn onClick={force} disabled={!canForce} title={t('Force a trigger')}><Zap size={13} /> <ToolLabel>{t('Force')}</ToolLabel></Btn>}
+      {auto && <Btn onClick={() => void onAuto()} disabled={busy} title={autoTitle}><Sparkles size={13} /> <ToolLabel>{t('Autoset')}</ToolLabel></Btn>}
     </>
   );
 }
@@ -59,11 +60,12 @@ export function StateBadge({ state }: { state: RunState }) {
 export type StepKeys = { channels: () => readonly { on: boolean }[]; tdiv: (dir: 1 | -1) => void; vdiv: (ch: number, dir: 1 | -1) => void };
 const TIME_KEYS: Record<string, 1 | -1> = { ArrowLeft: -1, ArrowRight: 1 }, VOLT_KEYS: Record<string, 1 | -1> = { ArrowDown: -1, ArrowUp: 1 };
 
-// Space: Run / Stop, S: Single, the arrows and 1–4 (the channel for ↑ / ↓); `other` gets the keys left. Not while typing,
+// Space: Run / Stop, S: Single, the arrows and 1–4 (the channel for ↑ / ↓); `other` gets the keys left. steps null: the arrows too. Not while typing,
 // with a modifier, or with a dialog open. Returns the note a key leaves on the plot (KeyNote).
-export function useRunKeys(runStop: () => void, single: () => void, steps: StepKeys, other?: (e: KeyboardEvent) => void) {
+export function useRunKeys(runStop: () => void, single: () => void, steps: StepKeys | null, other?: (e: KeyboardEvent) => void) {
   const { toast, say } = useToast(), sel = useRef(0);
   const step = (e: KeyboardEvent) => {
+    if (!steps) return false;
     const time = TIME_KEYS[e.key], volt = VOLT_KEYS[e.key], ch = steps.channels(), n = Number(e.key);
     if (e.shiftKey || ((time || volt) && (e.target as Element).matches('input[type="range"]'))) return false; // a slider's own arrows
     if (time) steps.tdiv(time);

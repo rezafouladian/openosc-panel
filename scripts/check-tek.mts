@@ -402,7 +402,7 @@ globalThis.WebSocket = class extends Plain {
   // Connect: identity, headers off, the transfer format, the settings as the scope has them.
   await connect(net);
   assert.equal(tek().link, 'connected', tek().error ?? '');
-  assert.deepEqual(tek().info, { maker: 'TEKTRONIX', model: 'MDO3104', serial: 'FAKE0001', fw: 'v1.30', channels: 4, lines: 16, bandwidth: 1e9, via: 'net', link: 'VXI-11', afg: true, dvm: true });
+  assert.deepEqual(tek().info, { maker: 'TEKTRONIX', model: 'MDO3104', serial: 'FAKE0001', fw: 'v1.30', channels: 4, lines: 16, bandwidth: 1e9, via: 'net', link: 'VXI-11', afg: true, dvm: true, rf: 3e9 });
   assert.equal(fake.headerOn, false);
   assert.equal(fake.data.enc, 'RIBINARY');
   assert.equal(fake.data.stop, 20_000_000, 'the whole record, whatever its length');

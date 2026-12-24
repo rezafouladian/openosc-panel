@@ -12,6 +12,7 @@ import { NoAnswer, type TekLink } from './conn';
 const CORE = 395183, CORE_VERSION = 1;
 const CREATE_LINK = 10, DEVICE_WRITE = 11, DEVICE_READ = 12, DEVICE_CLEAR = 15, DESTROY_LINK = 23;
 const END = 0x08, REASON_END = 0x04;
+const WRITE_MS = 30_000; // the scope takes nothing in while it works out a narrow RBW's spectrum (~9 s at 30 Hz)
 const ERR_TIMEOUT = 15;
 const READ_SIZE = 1 << 22; // asked for per device_read (an answer longer than that comes in more reads)
 const LAST = 0x80000000;
@@ -98,7 +99,7 @@ export async function vxi11Link(url: string): Promise<TekLink> {
       const data = new TextEncoder().encode(lines.join('\n') + '\n'), replies: Promise<DataView>[] = [];
       for (let at = 0; at < data.length; at += maxSend) {
         const part = data.subarray(at, at + maxSend), last = at + maxSend >= data.length;
-        replies.push(call(DEVICE_WRITE, xdr([lid, 10_000, 0, last ? END : 0], part)));
+        replies.push(call(DEVICE_WRITE, xdr([lid, WRITE_MS, 0, last ? END : 0], part)));
       }
       written = Promise.all(replies).then((rs) => { for (const r of rs) if (r.getInt32(0)) throw vxiError('device_write', r.getInt32(0)); });
       written.catch(() => {}); // seen by the next call

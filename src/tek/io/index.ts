@@ -7,11 +7,13 @@ import { bridgeWsUrl } from '../../io/scpi';
 import { errorToast } from '../../io/errors';
 import type { Frame } from '../../frame';
 import { lanesCsv, type Logic } from '../../lanes';
-import { ACQ_QUERY, acqOf, AFG_QUERY, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_LINES, DIG_QUERY, DIG_SRC, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, isDigSrc, horizOf, partRange, preamble, preambleFits, settingCommands, thrGroup, TRIG_QUERY, trigSrcOf, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope, type TekSlope } from '../model';
+import { ACQ_QUERY, acqOf, AFG_QUERY, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_LINES, DIG_QUERY, DIG_SRC, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, isDigSrc, horizOf, partRange, preamble, preambleFits, settingCommands, thrGroup, TRIG_QUERY, trigSrcOf, unscaled, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope, type TekSlope } from '../model';
+import { RF_ANSWERS, RF_QUERY, RF_TRACES, rfCommands, rfOf, rfShown, rfSlack, type TekRf } from '../rf';
 import { TEK_INITIAL, tekView, useTek, type TekState } from '../store';
 import { NoAnswer, QUERY_MS, TekConn, wsLink } from './conn';
 import { dropCaptures, recordPass, scopeData, type TekTrace } from './captures';
 import { clearDvm, dvmChanged, readDvm, showDvmEvents } from './dvm';
+import { readRf, startRf } from './rf';
 import { pickUsb, usbLink, type UsbTmcKind } from '../../io/usbtmc';
 import { vxi11Link } from './vxi11';
 
@@ -28,25 +30,25 @@ function report(errs: string[]) {
 }
 const fail = errorToast('tektronix', (error) => set({ error }));
 
-// The scope's settings (and the AFG's and DVM's) as last sent or read: edits are diffed against them, and a reading
+// The scope's settings (and the AFG's, DVM's and spectrum's) as last sent or read: edits are diffed against them, and a reading
 // is dropped while the panel's own edit is on its way (that edit's flush reads back after it).
 let conn: TekConn | null = null;
 let session = 0;
 let lastSent: TekScope | null = null;
-const optSent: { afg: TekAfg | null; dvm: TekDvm | null } = { afg: null, dvm: null };
+const optSent: { afg: TekAfg | null; dvm: TekDvm | null; rf: TekRf | null } = { afg: null, dvm: null, rf: null };
 let applying = false;
 
 // asked: sent, the count of the panel's writes when the reading was queued. A reading queued before a write (a poll
 // just ahead of an edit) holds the values before it: dropped, the edit's own read-back follows.
-type Settings = { scope: TekScope; afg: TekAfg | null; dvm: TekDvm | null; asked: number };
+type Settings = { scope: TekScope; afg: TekAfg | null; dvm: TekDvm | null; rf: TekRf | null; asked: number };
 let sent = 0;
 // An option's settings read (null: the scope has not the option), kept unless the panel's edit is on its way.
-function remoteOpt<K extends 'afg' | 'dvm'>(k: K, v: TekState[K] | null) {
+function remoteOpt<K extends 'afg' | 'dvm' | 'rf'>(k: K, v: TekState[K] | null) {
   if (!v || (optSent[k] && get()[k] !== optSent[k])) return;
   if (JSON.stringify(v) !== JSON.stringify(get()[k])) set({ [k]: v });
   optSent[k] = get()[k];
 }
-function remote({ scope, afg, dvm, asked }: Settings) {
+function remote({ scope, afg, dvm, rf, asked }: Settings) {
   if (asked !== sent) return;
   applying = true;
   try {
@@ -57,25 +59,36 @@ function remote({ scope, afg, dvm, asked }: Settings) {
     }
     remoteOpt('afg', afg);
     remoteOpt('dvm', dvm);
+    remoteOpt('rf', rf);
+    if (!switching) followRf();
   } finally {
     applying = false;
   }
 }
+// The page goes with what the scope shows: its RF button pressed, or a channel turned on there.
+function followRf() {
+  noteShown();
+  const { tab } = get(), shown = rfShown(get().rf);
+  if (tab === 'scope' && rfAlone()) { startRf(false); set({ tab: 'spectrum' }); } else if (tab === 'spectrum' && !shown) set({ tab: 'scope' });
+}
+// The RF traces in the channels' place (an MDO4000 shows both: its scope page stays).
+const rfAlone = () => rfShown(get().rf) && !get().scope.ch.some((c) => c.on);
 
 // Every setting in one message (~15 ms): the channels, timebase, edge trigger (with the level of every channel: it
 // is kept per source), acquisition, zoom, the digital lines (when the scope has them), then the AFG and AUX OUT
-// (with the AFG option: ~6 ms more), the DVM's (with its option).
+// (with the AFG option: ~6 ms more), the DVM's (with its option), the spectrum analyzer's (an MDO's, ~14 ms).
 // The options' settings, in this order after the scope's: their query, its answers' count.
-const OPTIONS = [{ k: 'afg', query: AFG_QUERY, len: 12, of: afgOf }, { k: 'dvm', query: DVM_QUERY, len: 3, of: dvmOf }] as const;
+const OPTIONS = [{ k: 'afg', query: AFG_QUERY, len: 12, of: afgOf }, { k: 'dvm', query: DVM_QUERY, len: 3, of: dvmOf }, { k: 'rf', query: RF_QUERY, len: RF_ANSWERS, of: rfOf }] as const;
 async function readSettings(c: TekConn): Promise<Settings> {
   const asked = sent, info = get().info;
   const n = info?.channels ?? 4, lines = (info?.lines ?? 0) > 0, has = OPTIONS.filter((o) => info?.[o.k]);
   const chans = Array.from({ length: n }, (_, k) => chQuery(k));
   const levels = Array.from({ length: n }, (_, k) => `TRIGger:A:LEVel:CH${k + 1}?`).join(';:');
   const a = await c.query([...chans, HORIZ_QUERY, TRIG_QUERY, levels, ACQ_QUERY, ZOOM_QUERY, ...(lines ? [DIG_QUERY] : []), ...has.map((o) => o.query)].join(';:'));
-  const out: Settings = { scope: scopeOf(a, n, lines), afg: null, dvm: null, asked };
+  const out: Settings = { scope: scopeOf(a, n, lines), afg: null, dvm: null, rf: null, asked };
   let at = 8 * n + 16 + n + (lines ? DIG_LINES + 2 : 0); // where the options' answers start
   for (const o of has) { Object.assign(out, { [o.k]: o.of(a.slice(at, at + o.len)) }); at += o.len; }
+  if (out.rf) c.slack = rfSlack(out.rf);
   return out;
 }
 // The scope's part of the answers: per channel 8, the timebase 5, the trigger 3, the levels n, acquisition 3, zoom 5,
@@ -108,17 +121,19 @@ async function flushNow() {
   if (!cmds.length && !optCmds.length) return;
   if (cmds.length) writes++;
   sent++;
+  c.slack = Math.max(c.slack, rfSlack(get().rf)); // until the settings read back say otherwise
   await c.write([...cmds, ...optCmds]);
   if (cmds.length) wrote(cmds);
   report(await c.errors());
   remote(await readSettings(c));
 }
-// The AFG's and DVM's edits as commands (each with its option), and from now the settings they are diffed against.
+// The AFG's, DVM's and spectrum's edits as commands (each with its option), and from now the settings they are diffed against.
 function optionCommands() {
-  const { afg, dvm, info } = get();
-  const out = [...(info?.afg ? afgCommands(optSent.afg ?? afg, afg) : []), ...(info?.dvm ? dvmCommands(optSent.dvm ?? dvm, dvm) : [])];
+  const { afg, dvm, rf, info } = get();
+  const out = [...(info?.afg ? afgCommands(optSent.afg ?? afg, afg) : []), ...(info?.dvm ? dvmCommands(optSent.dvm ?? dvm, dvm) : []), ...(info?.rf ? rfCommands(optSent.rf ?? rf, rf) : [])];
   optSent.afg = afg;
   optSent.dvm = dvm;
+  optSent.rf = rf;
   if (out.some((x) => x.startsWith('DVM:'))) dvmChanged();
   return out;
 }
@@ -144,7 +159,7 @@ function flush() {
 // moved (here or on the scope) is read at once, also while stopped: the panel reads its window itself.
 useTek.subscribe((s, prev) => {
   if (s.scope.zoom !== prev.scope.zoom && JSON.stringify(s.scope.zoom) !== JSON.stringify(prev.scope.zoom)) wake = true;
-  if (applying || s.link !== 'connected' || (s.scope === prev.scope && s.afg === prev.afg && s.dvm === prev.dvm) || flushTimer) return;
+  if (applying || s.link !== 'connected' || (s.scope === prev.scope && s.afg === prev.afg && s.dvm === prev.dvm && s.rf === prev.rf) || flushTimer) return;
   flushTimer = setTimeout(() => { flushTimer = undefined; flush(); }, 60);
 });
 
@@ -162,6 +177,7 @@ export async function dvmReset() {
   }
 }
 export { clearHistory, clearPersist, clearRef, freezeRef, historyOn, loadRefCsv, resetStats, scopeData, showHistory } from './captures';
+export { rfData } from './rf';
 export { dvmCsv, dvmFull, dvmLog, dvmTrend, pauseDvm } from './dvm';
 
 export async function force() {
@@ -188,6 +204,54 @@ export async function autoset() {
   }
 }
 let autosetting = false;
+
+// ---------------------------------------------------------------- the spectrum's page
+// Its page shows the RF input, which takes the channels' place on the scope: the channels and lines last seen on are
+// turned on again when the scope's page comes back (CH1 when none was seen), the RF traces likewise.
+let switching = false;
+let channelsOn: string[] = [], tracesOn: string[] = [];
+function noteShown() {
+  const { scope, rf } = get();
+  const chans = [...scope.ch.flatMap((c, k) => (c.on ? [`CH${k + 1}`] : [])), ...scope.dig.on.flatMap((on, k) => (on ? [digLabel(k)] : []))];
+  const traces = RF_TRACES.filter((x) => rf.on[x.id]).map((x) => x.src);
+  if (chans.length) channelsOn = chans;
+  if (traces.length) tracesOn = traces;
+}
+function switchCommands(toRf: boolean) {
+  noteShown();
+  const show = (names: string[], or: string) => (names.length ? names : [or]).map((x) => `SELect:${x} ON`);
+  return toRf ? show(tracesOn, RF_TRACES[0].src) : [...RF_TRACES.filter((x) => get().rf.on[x.id]).map((x) => `SELect:${x.src} OFF`), ...show(channelsOn, 'CH1')];
+}
+// The page asks for the RF input (true), the channels (false), or neither (the DVM, the AFG: as it is).
+const rfWanted = () => { const { tab } = get(); if (tab === 'spectrum') return rfShown(get().rf) ? null : true; return tab === 'scope' && rfAlone() ? false : null; };
+async function switchRf() {
+  const c = conn;
+  if (switching || !c || rfWanted() === null) return;
+  switching = autosetting = true; // no waveform is asked for meanwhile
+  try {
+    flush(); // edits not sent yet, before it
+    while (flushing) await flushing;
+    for (let to = rfWanted(), tries = 0; to !== null && tries < 3 && conn === c; to = rfWanted(), tries++) {
+      const cmds = switchCommands(to);
+      if (to) startRf(true);
+      sent++;
+      await c.write(cmds);
+      invalidate();
+      remote(await readSettings(c));
+    }
+  } catch (e) {
+    if (!c.closed) fail(errText(e));
+  } finally {
+    switching = autosetting = false;
+  }
+}
+useTek.subscribe((s, prev) => { if (s.tab !== prev.tab && s.link === 'connected' && !applying) void switchRf(); });
+
+// The spectrum's own buttons: the reference level set once from the input's level, and the Average, Max hold and Min
+// hold traces started over. What the scope sets is read back within a second.
+export const rfAutoLevel = () => rfButton('RF:REFLevel AUTO');
+export const rfReset = () => rfButton('RF:SPECTRUMTrace RESET');
+const rfButton = (cmd: string) => void conn?.write(cmd).catch((e: unknown) => fail(errText(e)));
 
 // Whether channel k's waveform may be asked for now. The scope never answers CURVe? of a channel that is off (event
 // 2244; VXI-11: a timeout and a device clear), and a pass reads the channels the status gave in turn: one turned off
@@ -260,8 +324,8 @@ async function nextPass(c: TekConn, n: number, lines: number, w: Watch, seq: num
   return readPass(c, w, seq);
 }
 
-// Another page shown (the DVM, the AFG): no waveforms, the settings still read once a second (changes made on the
-// scope); the DVM read at its own pace; back on the scope, the capture is read afresh.
+// Another page shown (the spectrum, the DVM, the AFG): no waveforms, the settings still read once a second (changes made on the
+// scope); the spectrum's traces and the DVM read at their own pace; back on the scope, the capture is read afresh.
 async function elsewhere(c: TekConn, w: Watch) {
   if (performance.now() - w.polled > SETTINGS_POLL_MS && !flushing) {
     w.polled = performance.now();
@@ -269,6 +333,10 @@ async function elsewhere(c: TekConn, w: Watch) {
   }
   wake = true;
   if (get().tab === 'dvm' && !flushing && (await readDvm(c, report))) return;
+  if (get().tab === 'spectrum' && !switching) {
+    partial = true; // its read set the whole record: a channel's part is set again
+    return readRf(c, () => (switching ? null : optSent.rf));
+  }
   await sleep(50);
 }
 
@@ -369,6 +437,12 @@ function keepOverview(traces: TekTrace[], w: Watch, seq: number) {
   scopeData.overviewSeq = seq;
   overviewAt = { key: w.key, ms: performance.now(), acq: w.acq };
 }
+// No capture of the channel since the RF input was shown: read again while running; stopped, none until the next.
+function noCapture(p: Preamble) {
+  const none = unscaled(p);
+  suspect ||= none && get().scope.run !== 'STOP';
+  return none;
+}
 
 async function readWhole(c: TekConn, w: Watch, seq: number) {
   const traces: TekTrace[] = [];
@@ -380,7 +454,7 @@ async function readWhole(c: TekConn, w: Watch, seq: number) {
     partial = false;
     const p = cached ?? preamble(a.slice(0, -1));
     const block = a.at(-1);
-    if (!(block instanceof Uint8Array) || block.length !== p.points * p.bytes) { pre[k] = null; continue; }
+    if (!(block instanceof Uint8Array) || block.length !== p.points * p.bytes || noCapture(p)) { pre[k] = null; continue; }
     const fits = preambleFits(p, w.at[k]);
     pre[k] = fits ? { key, p } : null;
     unsure(w, moved, fits);
@@ -463,7 +537,9 @@ export async function connect(to: TekTarget) {
   // The panel's own view settings stay from the last session: readouts, MATH, the spectrum.
   set({ ...TEK_INITIAL, ...tekView(), fft: get().fft, link: 'connecting' });
   lastSent = null;
-  optSent.afg = optSent.dvm = null;
+  optSent.afg = optSent.dvm = optSent.rf = null;
+  channelsOn = tracesOn = [];
+  startRf(false);
   pre = [];
   dropCaptures();
   preDig = null;
@@ -481,18 +557,22 @@ export async function connect(to: TekTarget) {
     // answers *OPT?, while a scope without an AFG would leave CONFIGuration:AFG? unanswered).
     const opts = (await c.query('*OPT?')).map(String).join(';').split(',').map((o) => o.trim().split(':')[0].toUpperCase());
     const afg = opts.includes('AFG'), dvm = opts.includes('DVM');
-    set({ info: { maker, model, serial, fw: fw?.replace(/^.*FV:/, '') ?? '', channels: +chans || 4, lines, bandwidth: +bw || 1e9, via: c.via, link: c.name, afg, dvm } });
+    // An MDO has the RF input (MSO and DPO models have none); its span is the analog bandwidth, or 3 GHz with option SA.
+    const rf = /^MDO/i.test(model) ? +String((await c.query('CONFIGuration:RF:BANDWidth?'))[0]) || 0 : 0;
+    set({ info: { maker, model, serial, fw: fw?.replace(/^.*FV:/, '') ?? '', channels: +chans || 4, lines, bandwidth: +bw || 1e9, via: c.via, link: c.name, afg, dvm, rf } });
     await c.errors(); // empties the queue: earlier sessions' events are not this one's
     const settings = await readSettings(c);
     if (s !== session) { c.close(); return; }
     conn = c;
     c.onClose = (why) => lost(s, why);
     applying = true;
-    set({ scope: settings.scope, ...(settings.afg ? { afg: settings.afg } : {}), ...(settings.dvm ? { dvm: settings.dvm } : {}), link: 'connected' });
+    set({ scope: settings.scope, ...(settings.afg ? { afg: settings.afg } : {}), ...(settings.dvm ? { dvm: settings.dvm } : {}), ...(settings.rf ? { rf: settings.rf } : {}), link: 'connected' });
+    followRf();
     applying = false;
     lastSent = get().scope;
     optSent.afg = get().afg;
     optSent.dvm = get().dvm;
+    optSent.rf = get().rf;
     clearDvm();
     void captureLoop(c, () => s === session && !c!.closed).catch((e) => { if (s === session && !c!.closed) fail(errText(e)); });
   } catch (e) {

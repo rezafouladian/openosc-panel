@@ -7,7 +7,7 @@
 // the AFG's sync (a 0–3.3 V square at its frequency rising at t = 0, 0 V while the AFG is off), the AFG its sine,
 // square, pulse, ramp or DC (the other functions drawn as a sine), small noise while off; D0–D15 (option MDO3MSO) a binary counter of a 100 kHz clock (D0 changes every 10 µs, Dk every 2^k × 10 µs),
 // read as the digital collection (DATa:SOUrce DIGital, 4 bytes a sample; bits 17–19 set, as the MDO3104 sent them with
-// CH2–CH4 off). Only the commands the panel sends are known; any other is a command error (113, "Undefined header").
+// CH2–CH4 off); the RF input's tones (scripts/tek-fake-rf.mts). Only the commands the panel sends are known; any other is a command error (113, "Undefined header").
 // VXI-11 too (serveFakeTek's `rpcbind`): a portmapper and the core channel, as the MDO3104's (a read with no answer
 // ends in error 15 at the client's timeout; device_clear drops what is in hand).
 // Standalone: node --import ./scripts/ts-resolve.mjs scripts/tek-fake.mts   (listens on 127.0.0.1:4000, and 111 for VXI-11
@@ -16,6 +16,7 @@ import { createServer, type Socket } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { listening } from './fake-net.mts';
 import { FakeUsbTmc } from './fake-usbtmc.mts';
+import { FakeRf } from './tek-fake-rf.mts';
 
 type Ch = { on: boolean; scale: number; pos: number; offset: number; coupling: string; bw: number; term: number; gain: number };
 const FULL_BW = 1e9;
@@ -80,6 +81,13 @@ export class FakeTek {
   afg = { on: false, fn: 'SINE', freq: 100e3, amp: 0.5, offset: 0, duty: 50, width: 1e-6, sym: 50, noise: false, noisePct: 0, load: 'HIGHZ' };
   aux = 'ATRIGGER';
   hasDvm = true;
+  model = 'MDO3104';
+  // The spectrum analyzer (scripts/tek-fake-rf.mts), an MDO's: a trace on turns the channels and lines off, a channel on
+  // the traces. A channel's preamble then has YMULT 1 until its first capture (unscaled).
+  rf = new FakeRf();
+  private unscaled = false;
+  private hasRf() { return this.model.startsWith('MDO'); }
+  private toRf() { for (const c of this.ch) c.on = false; this.dig.on.fill(false); this.unscaled = true; }
   dvm = { mode: 'OFF', src: 0, auto: false, style: 'FULL' };
   // The readout (NaN: none) and when it was taken, its history, the extremes since a change, when the change was.
   private dvmOut = { at: -Infinity, v: NaN, freq: NaN, ac: NaN };
@@ -123,7 +131,9 @@ export class FakeTek {
   // Acquisitions go on while running (~20 a second here); a single one stops after one.
   tick() {
     if (!this.acq.on) return;
+    if (this.rf.shown() && !this.rf.capture()) return;
     this.acq.count++;
+    this.unscaled = this.rf.shown();
     this.held = { horiz: { ...this.horiz }, ch: this.ch.map((c) => ({ ...c })), dig: [...this.dig.on] };
     if (this.acq.stopAfter === 'SEQUENCE') this.acq.on = false;
   }
@@ -285,12 +295,13 @@ export class FakeTek {
     const onOff = (a: string) => /^(ON|1)$/i.test(a);
     const f = (v: number) => String(+v.toPrecision(6));
     return [
-      [/^\*IDN$/, () => 'TEKTRONIX,MDO3104,FAKE0001,CF:91.1CT FV:v1.30', null],
+      [/^\*IDN$/, () => `TEKTRONIX,${this.model},FAKE0001,CF:91.1CT FV:v1.30`, null],
       [/^\*ESR$/, () => { const v = this.esr; this.esr = 0; return String(v); }, null],
       [/^\*OPC$/, () => '1', null],
       [/^\*OPT$/, () => `MSO:Mixed Signal Oscilloscope,${this.hasAfg ? 'AFG:Arbitrary Function Generator,' : ''}${this.hasDvm ? 'DVM:Digital Voltmeter,' : ''}SA:Spectrum analyzer`, null],
       ...(this.hasAfg ? this.afgTable(num, onOff, f) : []),
       ...(this.hasDvm ? this.dvmTable(onOff) : []),
+      ...(this.hasRf() ? this.rf.table(header, () => this.toRf()) : []),
       [header('ALLEv'), () => {
         const e = this.events.splice(0);
         return e.length ? e.map(([k, s]) => `${k},"${s}"`).join(',') : '0,"No events to report - queue empty"';
@@ -298,7 +309,7 @@ export class FakeTek {
       [header('CONFIGuration:ANALOg:NUMCHANnels'), () => '4', null],
       [header('CONFIGuration:ANALOg:BANDWidth'), () => f(FULL_BW), null],
       [header('CONFIGuration:DIGITAl:NUMCHANnels'), () => '16', null],
-      [/^SEL(?:ECT)?:D(\d+)$/, (m) => (this.dig.on[+m[1]] ? '1' : '0'), (m, a) => { this.dig.on[+m[1]] = onOff(a); }],
+      [/^SEL(?:ECT)?:D(\d+)$/, (m) => (this.dig.on[+m[1]] ? '1' : '0'), (m, a) => { this.dig.on[+m[1]] = onOff(a); if (onOff(a)) this.rf.off(); }],
       [/^D(\d+):THR(?:ESHOLD)?$/, (m) => f(this.dig.thr[+m[1] < 8 ? 0 : 1]), (m, a) => { this.dig.thr[+m[1] < 8 ? 0 : 1] = Math.min(25, Math.max(-15, num(a))); }],
       [/^TRIG(?:GER)?:A:LEV(?:EL)?:D(\d+)$/, (m) => f(this.dig.thr[+m[1] < 8 ? 0 : 1]), (m, a) => { this.dig.thr[+m[1] < 8 ? 0 : 1] = num(a); }],
       [header('HEADer'), () => (this.headerOn ? '1' : '0'), (_m, a) => { this.headerOn = onOff(a); }],
@@ -310,7 +321,7 @@ export class FakeTek {
         this.trig.src = 'CH1';
         this.trig.levels[0] = 1.25;
       }],
-      [/^SEL(?:ECT)?:CH([1-4])$/, (m) => (c(m).on ? '1' : '0'), (m, a) => { c(m).on = onOff(a); }],
+      [/^SEL(?:ECT)?:CH([1-4])$/, (m) => (c(m).on ? '1' : '0'), (m, a) => { c(m).on = onOff(a); if (onOff(a)) this.rf.off(); }],
       [/^CH([1-4]):SCA(?:LE)?$/, (m) => f(c(m).scale), (m, a) => { c(m).scale = Math.min(10 / c(m).gain, Math.max(1e-3 / c(m).gain, num(a))); }],
       [/^CH([1-4]):POS(?:ITION)?$/, (m) => f(c(m).pos), (m, a) => { c(m).pos = Math.min(5, Math.max(-5, num(a))); }],
       [/^CH([1-4]):OFFS(?:ET)?$/, (m) => f(c(m).offset), (m, a) => { c(m).offset = num(a); }],
@@ -334,7 +345,7 @@ export class FakeTek {
       [header('ACQuire:STOPAfter'), () => (this.acq.stopAfter === 'SEQUENCE' ? 'SEQ' : 'RUNST'), (_m, a) => { this.acq.stopAfter = a.toUpperCase().startsWith('SEQ') ? 'SEQUENCE' : 'RUNSTOP'; }],
       [header('ACQuire:MODe'), () => this.acq.mode.slice(0, 3), (_m, a) => { this.acq.mode = a.toUpperCase(); }],
       [header('ACQuire:NUMACq'), () => String(this.acq.count), null],
-      [header('DATa:SOUrce'), () => this.data.source, (_m, a) => { this.data.source = /^DIG/i.test(a) ? 'DIGITAL' : a.toUpperCase(); this.data.width = 1; }],
+      [header('DATa:SOUrce'), () => this.data.source, (_m, a) => { this.data.source = /^DIG/i.test(a) ? 'DIGITAL' : a.toUpperCase(); const rf = /^RF_/i.test(a); this.data.width = rf ? 4 : 1; this.data.enc = rf ? 'FPBINARY' : 'RIBINARY'; }],
       [header('DATa:ENCdg'), () => this.data.enc.slice(0, 3), (_m, a) => { this.data.enc = a.toUpperCase(); }],
       [header('DATa:WIDth'), () => String(this.data.width), (_m, a) => { this.data.width = num(a); }],
       [header('DATa:STARt'), () => String(this.data.start), (_m, a) => { this.data.start = Math.max(1, num(a)); }],
@@ -371,13 +382,13 @@ export class FakeTek {
   // The zoom's s/div range: 10 samples a division (or a 5000th of the record's tenth) to half the record's tenth.
   private zoomRange() { return [Math.max(10 * this.xincr(), this.recSpan() / 50_000), this.recSpan() / 20]; }
   // 25 codes a division at 1 byte; YOFF is +pos·25 (live: position 2 div put 0 V at code 50), offset subtracted first.
-  private ymult(c: Ch) { return c.scale / 25; }
+  private ymult(c: Ch) { return this.unscaled ? 1 : c.scale / 25; }
 
   private preamble() {
     this.preambles++;
     if (this.data.source === 'DIGITAL') return this.digPreamble();
     const k = this.source();
-    if (k < 0 || !this.ch[k].on) { this.event(2244, 'Source waveform is not active', 0x10); return undefined; }
+    if (k < 0 || !this.ch[k].on) return this.inactive();
     const c = this.held.ch[k];
     const id = `"Ch${k + 1}, ${c.coupling} coupling, ${eng(c.scale)}V/div, ${eng(this.held.horiz.scale)}s/div, ${this.held.horiz.recLen} points, Sample mode"`;
     const [bin, lin, tim] = this.verbose ? ['BINARY', 'LINEAR', 'TIME'] : ['BIN', 'LINEA', 'TIM'];
@@ -388,14 +399,14 @@ export class FakeTek {
   // The digital collection (as the MDO3104's, 2 ms/div: "Digital, unknown coupling, 2.000ms/div, 100000 points,
   // Digital mode"; YUNIT "State"): only with a line on (not tried live without: taken as a channel's, no answer).
   private digPreamble() {
-    if (!this.dig.on.some(Boolean)) { this.event(2244, 'Source waveform is not active', 0x10); return undefined; }
+    if (!this.dig.on.some(Boolean)) return this.inactive();
     const id = `"Digital, unknown coupling, ${eng(this.held.horiz.scale)}s/div, ${this.held.horiz.recLen} points, Digital mode"`;
     const [bin, lin, tim] = this.verbose ? ['BINARY', 'LINEAR', 'TIME'] : ['BIN', 'LINEA', 'TIM'];
     return [String(this.data.width), String(8 * this.data.width), bin, 'RI', 'MSB', id, String(this.points()), 'Y', lin, '"s"', this.xincr().toExponential(4), this.xzero().toExponential(4), '0',
       '"State"', '1.0000', '0.0E+0', '0.0E+0', tim, 'ANALOG', '0.0E+0', '0.0E+0', '0.0E+0'].join(';');
   }
   private digCurve() {
-    if (!this.dig.on.some(Boolean) || this.data.width !== 4) { this.event(2244, 'Source waveform is not active', 0x10); return undefined; }
+    if (!this.dig.on.some(Boolean) || this.data.width !== 4) return this.inactive();
     this.digCurves++;
     const n = this.points(), dx = this.xincr(), x0 = this.xzero() + (this.data.start - 1) * dx, out = new Uint8Array(4 * n), view = new DataView(out.buffer);
     const mask = this.held.dig.reduce((m, on, k) => (on ? m | (1 << k) : m), 0);
@@ -404,10 +415,23 @@ export class FakeTek {
     return out;
   }
 
+  private inactive() { this.event(2244, 'Source waveform is not active', 0x10); return undefined; }
+  // A button pressed on the scope between two passes of the panel's reads: done once a waveform has been answered.
+  press: (() => void) | null = null;
   private curve() {
+    const out = this.waveform(), press = this.press;
+    this.press = null;
+    press?.();
+    return out;
+  }
+  private waveform() {
     if (this.data.source === 'DIGITAL') return this.digCurve();
+    if (this.data.source.startsWith('RF_')) {
+      this.acq.count++; // the read moves the count (live)
+      return this.rf.curve(this.data.source) ?? this.inactive();
+    }
     const k = this.source();
-    if (k < 0 || !this.ch[k].on) { this.event(2244, 'Source waveform is not active', 0x10); return undefined; }
+    if (k < 0 || !this.ch[k].on) return this.inactive();
     const c = this.held.ch[k], n = this.points(), y = this.ymult(c), dx = this.xincr(), x0 = this.xzero() + (this.data.start - 1) * dx;
     if (this.data.start > 1) this.parts++;
     const out = new Uint8Array(n);
@@ -476,12 +500,12 @@ class Session {
   }
 }
 
-// `rpcbind`: VXI-11's portmapper port as well (0: any free one), its port in the result.
-export async function serveFakeTek(fake: FakeTek, port = 4000, host = '127.0.0.1', rpcbind?: number): Promise<{ close: () => Promise<void>; rpcbindPort?: number }> {
+// `rpcbind`: VXI-11's portmapper port as well (0: any free one), its port in the result. port 0: any free one.
+export async function serveFakeTek(fake: FakeTek, port = 4000, host = '127.0.0.1', rpcbind?: number): Promise<{ close: () => Promise<void>; port: number; rpcbindPort?: number }> {
   const raw = await serveSocket(fake, port, host);
   if (rpcbind === undefined) return raw;
   const vxi = await serveVxi11(fake, host, rpcbind).catch(async (e) => { await raw.close(); throw e; }); // the socket server too
-  return { rpcbindPort: vxi.rpcbindPort, close: async () => { await vxi.close(); await raw.close(); } };
+  return { port: raw.port, rpcbindPort: vxi.rpcbindPort, close: async () => { await vxi.close(); await raw.close(); } };
 }
 
 function serveSocket(fake: FakeTek, port: number, host: string) {

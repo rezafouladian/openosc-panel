@@ -56,6 +56,12 @@ export function preambleFits(p: Preamble, now: TakenAt) {
     && Math.abs(p.yzero - now.offset) <= 1e-3 * now.vdiv
     && startFits(p, now, 1e-3);
 }
+// A preamble of no capture yet: right after the RF input was shown the scope answers a channel's with YMULT 1, whatever
+// the V/div its WFId names (25 codes a division), until the channel's first capture (live).
+export function unscaled(p: Preamble) {
+  const w = takenWith(p.id), ratio = w ? (p.ymult * 25) / w.vdiv : 1; // the name's digits are rounded: far off only
+  return p.bytes === 1 && (ratio > 2 || ratio < 0.5);
+}
 // The record's start (XZERO) where the settings put it, within `tol` of the screen or 1.5 samples.
 const startFits = (p: Preamble, now: TakenAt, tol: number) =>
   Math.abs(p.xzero - p.ptOff * p.xincr - recordStart(now, p.points * p.xincr)) <= Math.max(tol * DIVS_X * now.tdiv, 1.5 * p.xincr);
