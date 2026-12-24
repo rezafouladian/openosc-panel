@@ -16,7 +16,7 @@ import { tekMathLabel } from './TekMath';
 import { chLabel, cursorCells, timeText, trigText } from './tekText';
 
 // The canvases the views mark (data-tek-png), in this order.
-const MARKS = ['plot', 'lanes'] as const;
+const MARKS = ['plot', 'lanes', 'buses'] as const;
 
 export function saveTekPng() {
   const s = useTek.getState(), fft = s.fft && !s.xy ? tekFft.canvas.current : null;

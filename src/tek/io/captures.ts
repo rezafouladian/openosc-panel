@@ -8,6 +8,7 @@ import { channelRefs, type Logic } from '../../lanes';
 import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { addTraces, clearPersistence, newPersistence } from '../../persist';
 import { analyze, mathStale, updateMath } from '../../scopeAnalysis';
+import { decodeBuses, type BusDecode } from '../bus';
 import { asSeen, interpFor, offsetDivOf, viewWindow, type TekRecord, type TekScope } from '../model';
 import { useTek, type TekState } from '../store';
 
@@ -30,6 +31,7 @@ export const scopeData = {
   traces: [] as TekTrace[], readMs: 0, record: null as TekRecord | null, overview: [] as TekTrace[], overviewSeq: 0,
   math: null as Frame | null, meas: new Map<number, Meas>(), marks: new Map<number, Marks>(), stats: new Map<string, MeasStat>(),
   refs: [null, null, null, null] as readonly (Frame | null)[], persist: newPersistence(4), history: [] as Capture[],
+  decoded: [] as BusDecode[], // the buses that are on, of the traces and lines shown
 };
 
 // The time on screen, which MATH may follow: a zoom's move reads the capture again, stopped too.
@@ -68,7 +70,9 @@ function show(c: Capture) {
   scopeData.overview = c.overview;
   scopeData.overviewSeq = c.overviewSeq;
   analyze(scopeData, get(), viewOf());
+  decode();
 }
+const decode = () => { scopeData.decoded = decodeBuses(get().buses, scopeData, get().scope); };
 
 // ---- Frame history, as the VirtualBench's: the last captures; stopped, one is shown in the scope's own one's place
 // (store `back` k ≥ 1: the k-th before it), so the plot, readouts, MATH, FFT, X-Y, cursors, exports and Freeze follow
@@ -126,7 +130,7 @@ function persistPass() {
 // Another connection: only the references stay.
 export function dropCaptures() {
   lastAcq = counted = '';
-  Object.assign(scopeData, { traces: [], logic: null, math: null, meas: new Map(), marks: new Map(), history: [] });
+  Object.assign(scopeData, { traces: [], logic: null, math: null, meas: new Map(), marks: new Map(), history: [], decoded: [] });
   resetStats();
   clearPersist();
 }
@@ -137,6 +141,7 @@ useTek.subscribe((s, prev) => {
   if (changed && s.scope.ch.some((c, k) => c.inv !== prev.scope.ch[k]?.inv)) clearHistory(true); // their volts are the other way up
   if (changed || s.math !== prev.math || s.mathR !== prev.mathR) resetStats();
   if (s.scope.run !== prev.scope.run) lastAt = NaN;
+  if (s.buses !== prev.buses) { decode(); set({ mathSeq: s.mathSeq + 1 }); }
   if (changed || s.persist !== prev.persist || s.interp !== prev.interp) clearPersist();
   if (s.back && s.scope.run !== 'STOP') showHistory(0);
   // A stopped scope shows MATH's change at once too: worked out again from the traces held.

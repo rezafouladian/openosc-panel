@@ -4,8 +4,7 @@
 import { assert, near, passed } from './assert.mts';
 import { until } from './fake-device.mts';
 import { fakeIndexedDb } from './fake-idb.mts';
-import { localBridge, pageSocket } from './fake-net.mts';
-import { FakeTek, serveFakeTek } from './tek-fake.mts';
+import { FakeTek, bridgedTek } from './tek-fake.mts';
 import { connect, disconnect, dvmSaving, dvmTrend, scopeData, setRun, setTab } from '../src/tek/io/index.ts';
 import { asLabel, asSeen, chOf, seenLevel, settingCommands, turned, type Preamble, type TekScope } from '../src/tek/model.ts';
 import { patchTekChannel, TEK_INITIAL, useTek } from '../src/tek/store.ts';
@@ -54,11 +53,9 @@ Object.assign(globalThis, { indexedDB: idb.indexedDB, window: globalThis, addEve
 Object.defineProperty(globalThis, 'document', { configurable: true, value: { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} } });
 const fake = new FakeTek();
 fake.curveMs = 2;
-const device = await serveFakeTek(fake, 0);
-const { http, bridge } = await localBridge(undefined, { '/tek': device.port });
-globalThis.WebSocket = pageSocket(bridge);
+const device = await bridgedTek(fake);
 const link = async () => {
-  await connect({ via: 'net', host: '127.0.0.1', bridge, net: 'socket' });
+  await connect(device.to);
   assert.equal(tek().link, 'connected', tek().error ?? '');
 };
 await link();
@@ -148,6 +145,5 @@ assert.deepEqual([tek().savedOffer, tek().restored], [null, null]);
 assert.equal(tek().error, null);
 disconnect();
 await device.close();
-http.close();
 passed('tek-chan');
 process.exit(0);

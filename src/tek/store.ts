@@ -11,6 +11,7 @@ import type { MeterSaved } from '../store';
 import { analysisDefaults, dropMark, XY_OFF, type AnalysisState, type XyState } from '../scopeAnalysis';
 import { ANALYSIS_VIEW, keepView, PLOT_VIEW } from '../viewPrefs';
 import { ARB_INITIAL, type TekArb } from './arb';
+import { NO_BUSES, savedBuses, type TekBuses } from './bus';
 import { type TekAfg, type TekChannel, type TekDig, type TekDvm, type TekDvmReading, type TekScope, type TekVia } from './model';
 import { DIG_LINES, TRIG_INITIAL, type TekTrig } from './trig';
 import { RF_INITIAL, type TekRf } from './rf';
@@ -50,6 +51,7 @@ export type TekState = AnalysisState & XyState & BodeKept & MeterSaved<TekDvm> &
   // The plot, view-only: interpolation, persistence (ms, 0 off), the capture shown (0 the scope's own, k ≥ 1 the k-th
   // before it: io/captures.ts), and refSeq, bumped as a reference or the persistence image changes.
   interp: Interp; persist: Persist; back: number; refSeq: number;
+  buses: TekBuses; // the panel's bus decoders (bus.ts), nothing the scope knows of
   trigState: string; // TRIGger:STATE?: ARMED, AUTO, READY, SAVE or TRIGGER
   patch: <K extends 'scope' | 'afg' | 'dvm' | 'rf'>(k: K, p: Partial<TekState[K]>) => void;
   set: (p: Partial<TekState>) => void;
@@ -79,7 +81,7 @@ export const TEK_INITIAL = {
   bode: CHAN_BODE, bodeCursors: false, bodeRestored: {},
   tab: 'scope' as TekPage,
   frameSeq: 0,
-  interp: 'sinc' as Interp, persist: 0 as Persist, back: 0, refSeq: 0,
+  interp: 'sinc' as Interp, persist: 0 as Persist, back: 0, refSeq: 0, buses: NO_BUSES,
   trigState: '',
   ...XY_OFF,
   ...analysisDefaults(),
@@ -93,7 +95,7 @@ export const useTek = create<TekState>((set) => ({
 }));
 
 // The view settings kept across reloads and connections (viewPrefs.ts).
-export const tekView = keepView(useTek, 'openosc-panel-tek-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW });
+export const tekView = keepView(useTek, 'openosc-panel-tek-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW, buses: savedBuses });
 useTek.subscribe(dropMark);
 useTek.subscribe((s) => { if (s.dbRef !== null && s.dvm.mode !== 'ACRMS') s.set({ dbRef: null }); });
 

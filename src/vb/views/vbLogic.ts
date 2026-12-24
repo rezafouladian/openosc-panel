@@ -8,7 +8,8 @@ import { digLabel, DIVS_X, type VbLogic } from '../model';
 import { drawLines, laneGrid, trigLine } from '../../views/logicLanes';
 import type { VbScope, VbState } from '../store';
 import type { VbDecoded } from '../bus';
-import { BUS_LANE, busCount, drawBusLanes } from './vbBus';
+import { BUS_LANE, drawBusLanes } from '../../views/busLanes';
+import { busCount, vbLanes } from './vbBus';
 import { trigX, viewWindow } from './vbCanvas';
 
 // view: the plot's A/B cursors (their time lines cross the lanes too) and zoom.
@@ -23,6 +24,6 @@ export function drawLogic(c: HTMLCanvasElement, s: VbScope, lg: VbLogic | null, 
   const win = viewWindow(s, view.zoom), { t0, span } = win, X = (x: number) => ((x - t0) / span) * W;
   trigLine(g, trigX(win, W), H, dpr);
   drawLines(g, W, lines, lane, lg, X, digLabel, dpr);
-  drawBusLanes(g, W, busTop, s.buses, dec, X, dpr);
+  drawBusLanes(g, W, busTop, vbLanes(s.buses, dec), X, dpr);
   if (hasT(view.cursors)) drawCursors(g, W, H, { ...view.cur, drag: null }, 'T', dpr, false);
 }

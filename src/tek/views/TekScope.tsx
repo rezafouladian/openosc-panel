@@ -16,7 +16,7 @@ import { CursorPick, InterpPick } from '../../views/Pickers';
 import { FIELD, StepField, typed } from '../../views/ScopeFields';
 import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, StateBadge, SweepPick, useFolds, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
 import { Fold } from '../../views/ScopeCapture';
-import { autoset, exportCsv, force, resetStats, scopeData, setRun } from '../io';
+import { autoset, exportCsv, exportDecoded, force, resetStats, scopeData, setRun } from '../io';
 import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
 import { TekMeasPicker, TekMeasRows, TekMeasureButton } from './TekMeas';
 import { tekFft } from './TekFft';
@@ -28,6 +28,7 @@ import { offsetDrag } from '../../views/grab';
 import { asLabel, asSeen, bandwidths, DESKEW_MAX, digLabel, DIVS_Y, interpFor, LABEL_MAX, RECORD_LENGTHS, recordWindow, seenLevel, TDIVS, THRESHOLD, vdivs, viewWindow, zoomScales, type TekChannel, type TekCoupling, type TekScope } from '../model';
 import { patchTekChannel, patchTekDig, patchTekTrig, useTek, type TekState } from '../store';
 import { drawTekLogic } from './tekLogic';
+import { DecodedMessages, DecodeFold, TekBusLanes } from './TekDecode';
 import { DIG_COLOR, LineGroup, ThresholdControls } from '../../views/DigLines';
 import { LaneGrip, laneHeight, useLaneHeight } from '../../views/LaneGrip';
 import { DragHandles } from '../../views/DragHandles';
@@ -77,6 +78,8 @@ export function TekScopeView() {
         {/* X-Y: the point at the pointer, written by the draw loop. */}
         {xy && <p ref={xyp.line} className="min-h-4 font-mono text-[11px] text-muted" aria-live="off" />}
         <LogicLanes />
+        {!xy && <TekBusLanes />}
+        <DecodedMessages />
         <Spectrum />
         <Measurements />
       </div>
@@ -150,9 +153,11 @@ function YtTools() {
 }
 
 function TekExport() {
+  const decoding = useTek((s) => s.buses.some(Boolean));
   return (
     <ScopeExportMenu id="tek-scope-export">
       <MenuItem onClick={exportCsv}><ItemText Icon={FileSpreadsheet} label="CSV" hint={t('The traces and lines shown, as CSV')} /></MenuItem>
+      {decoding && <MenuItem onClick={exportDecoded}><ItemText Icon={FileSpreadsheet} label={t('Decoded CSV')} hint={t('The decoded messages of the capture shown, as CSV')} /></MenuItem>}
       <MenuItem onClick={saveTekPng}><ItemText Icon={ImageDown} label="PNG" hint={t('Plot image, as shown, with the settings and readouts')} /></MenuItem>
     </ScopeExportMenu>
   );
@@ -277,6 +282,7 @@ function Sidebar() {
     <aside className={`space-y-3 ${SIDE}`}>
       {ch.map((_, i) => <ChannelFold key={i} i={i} {...fold(`ch${i}`)} />)}
       {lines > 0 && <DigitalFold {...fold('dig')} />}
+      <DecodeFold {...fold('dec')} />
       <TekMathFold {...fold('math')} />
       <HorizontalFold {...fold('hor')} />
       <AcquireFold {...fold('acq')} />

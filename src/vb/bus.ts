@@ -6,7 +6,7 @@
 // until the next. A zoom sample keeps one entry (the last), so the panel reads at the record's own sample period.
 // A parallel bus's blob is only its lines (compression 1: bit i's line at byte i): the panel builds its values from
 // the capture's lines (parallelOf), and needs no zoom read for it.
-import { logicBit } from '../lanes';
+import { logicBit, type BusMark, type BusWord } from '../lanes';
 import { digName, parseLines, type VbLogic } from './model';
 import { ENUMS } from './schema';
 
@@ -120,7 +120,6 @@ export function decodedOf(z: ZoomRead, end: number): VbDecoded[] {
 
 // What an entry shows: its text and kind (colour), null for idle. Data in hex at the word's width; I2C addresses
 // 7-bit (10-bit: 3 digits) with R / W.
-export type BusMark = { text: string; kind: 'data' | 'addr' | 'mark' | 'bad' };
 const hex = (v: number, bits: number) => v.toString(16).toUpperCase().padStart(Math.ceil(bits / 4), '0');
 const MARKS: Partial<Record<number, BusMark>> = {
   [STATE.Indeterminate]: { text: '?', kind: 'bad' }, [STATE.Start]: { text: 'S', kind: 'mark' }, [STATE.ReStart]: { text: 'Sr', kind: 'mark' },
@@ -136,6 +135,12 @@ export function busMark(state: number, data: number, bits: number): BusMark | nu
 }
 // The word width an entry's data shows at: the SPI word length, a byte on I2C, a parallel bus's lines.
 export const busBits = (b: VbBus) => (b.kind === 'spi' ? b.bits : b.kind === 'par' ? b.lines.length : 8);
+
+// A slot's decode as the words shown: entry j holds to the next one's stamp, the last to the window's end.
+export const wordsOf = (d: VbDecoded, bits: number): BusWord[] => Array.from(d.stamps, (at, j) => {
+  const m = busMark(d.states[j], d.data[j], bits), next = d.stamps[j + 1];
+  return m && { ...m, t: d.t0 + at * d.dt, end: next === undefined ? d.end : d.t0 + next * d.dt };
+}).filter((w) => w !== null);
 
 // Whether line k changes at entry j by the edge given.
 function edgeAt(lg: VbLogic, k: number, edge: ClockEdge, j: number) {

@@ -14,7 +14,7 @@
 // where it may: macOS lets a user bind a port below 1024 only on every interface, so there the socket server alone)
 import { createServer, type Socket } from 'node:net';
 import { pathToFileURL } from 'node:url';
-import { listening } from './fake-net.mts';
+import { listening, localBridge, pageSocket } from './fake-net.mts';
 import { FakeUsbTmc } from './fake-usbtmc.mts';
 import { FakeTrig } from './tek-fake-trig.mts';
 import { FakeRf } from './tek-fake-rf.mts';
@@ -108,7 +108,15 @@ export class FakeTek {
   // A channel's signal at t (s from the trigger).
   // dutFc: with the AFG on, CH2 is its sine through an RC low-pass of this corner (Hz; 0: the 10 kHz sine), for the Bode sweep.
   dutFc = 0;
+  // bus: 3.3 V logic in place of the signals of the channels (0–3) and lines (4 + k) given, repeated every `every` s.
+  bus: { every: number; from: number; level: Record<number, (t: number) => number> } | null = null;
+  private busLevel(k: number, t: number) {
+    const b = this.bus, f = b?.level[k];
+    return f && f(b.from + ((((t - b.from) % b.every) + b.every) % b.every));
+  }
   signal(k: number, t: number) {
+    const level = this.busLevel(k, t);
+    if (level !== undefined) return 3.3 * level;
     if (k === 1 && this.dutFc && this.afg.on) {
       const { freq, amp, offset } = this.afg, x = freq / this.dutFc;
       return offset + (amp / 2 / Math.hypot(1, x)) * Math.sin(2 * Math.PI * freq * t - Math.atan(x));
@@ -460,7 +468,10 @@ export class FakeTek {
     const n = this.points(), dx = this.xincr(), x0 = this.xzero() + (this.data.start - 1) * dx, out = new Uint8Array(4 * n), view = new DataView(out.buffer);
     const mask = this.held.dig.reduce((m, on, k) => (on ? m | (1 << k) : m), 0);
     if (this.data.start > 1) this.parts++;
-    for (let i = 0; i < n; i++) view.setUint32(4 * i, ((Math.floor((x0 + i * dx) * 1e5 + 1e-6) & mask) | 0xe0000) >>> 0);
+    for (let i = 0; i < n; i++) {
+      const t = x0 + i * dx, bus = this.held.dig.reduce((w, _, k) => { const l = this.busLevel(4 + k, t); return l === undefined ? w : (w & ~(1 << k)) | (l << k); }, Math.floor(t * 1e5 + 1e-6));
+      view.setUint32(4 * i, ((bus & mask) | 0xe0000) >>> 0);
+    }
     return out;
   }
 
@@ -732,4 +743,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     await serveFakeTek(new FakeTek());
     console.log(`Fake Tektronix MDO3104 on 127.0.0.1:4000 (SCPI socket server; no VXI-11: port 111 ${(e as { code?: string }).code ?? 'refused'})`);
   }
+}
+
+// The simulator behind a bridge of its own, the page's WebSocket onto it: for the checks.
+export async function bridgedTek(fake: FakeTek) {
+  const device = await serveFakeTek(fake, 0), { http, bridge } = await localBridge(undefined, { '/tek': device.port });
+  globalThis.WebSocket = pageSocket(bridge);
+  return { to: { via: 'net', host: '127.0.0.1', bridge, net: 'socket' } as const, close: async () => { await device.close(); http.close(); } };
 }

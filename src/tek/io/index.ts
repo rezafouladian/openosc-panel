@@ -8,6 +8,7 @@ import { errorToast } from '../../io/errors';
 import type { Frame } from '../../frame';
 import { lanesCsv, type Logic } from '../../lanes';
 import { acqQuery, bytesFor, acqOf, AFG_QUERY, CH_ANSWERS, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_QUERY, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, horizOf, partRange, preamble, preambleFits, settingCommands, turned, unscaled, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope } from '../model';
+import { decodedCsv } from '../bus';
 import { DIG_LINES, trigAnswers, trigOf, trigQuery } from '../trig';
 import { RF_ANSWERS, RF_QUERY, RF_TRACES, rfCommands, rfOf, rfShown, rfSlack, type TekRf } from '../rf';
 import { TEK_INITIAL, tekView, useTek, type TekState } from '../store';
@@ -676,6 +677,10 @@ export function disconnect() {
 // The traces and lines shown as CSV (lanes.ts lanesCsv): time, each channel's volts, each line's level (channels and
 // lines read under one capture loop pass come from consecutive acquisitions unless the scope ran Single).
 export const csvParts = () => lanesCsv(scopeData.traces, scopeData.logic, digLabel);
+export function exportDecoded() {
+  const parts = decodedCsv(get().buses, scopeData.decoded);
+  if (parts) download(`tektronix-decoded-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));
+}
 export function exportCsv() {
   const parts = csvParts();
   if (parts) download(`tektronix-scope-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));

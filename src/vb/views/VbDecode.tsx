@@ -5,8 +5,8 @@ import { useState } from 'react';
 import { fmtTime } from '../../format';
 import { t } from '../../i18n';
 import { Refusal, Row, Seg, Select } from '../../ui';
-import { Fold } from '../../views/ScopeCapture';
-import { BUS_DEFAULTS, BUS_SLOTS, busLines, PAR_LINES, SPI_BITS, type VbBus, type VbI2c, type VbParallel, type VbSpi } from '../bus';
+import { BusFold } from '../../views/BusFold';
+import { BUS_DEFAULTS, busLines, PAR_LINES, SPI_BITS, type VbBus, type VbI2c, type VbParallel, type VbSpi } from '../bus';
 import { DIG_LINES, digLabel } from '../model';
 import { useVb } from '../store';
 import { NumField } from '../../views/NumField';
@@ -28,23 +28,16 @@ export function DecodeFold({ open, onToggle }: { open: boolean; onToggle: () => 
   const [slot, setSlot] = useState(0);
   const b = buses[slot], set = (p: Partial<VbBus>) => b && setBus(slot, { ...b, ...p } as VbBus);
   const off = b ? busLines(b).filter((k) => !on[k]) : [];
-  const summary = buses.flatMap((x, i) => (x ? [busTag(x.kind, i)] : [])).join(' · ') || t('off');
   return (
-    <Fold title={t('Decode')} summary={summary} {...{ open, onToggle }}>
-      <div className="space-y-3">
-        <Row label={t('Bus')}>
-          <Seg size="xs" value={slot} onChange={setSlot} options={Array.from({ length: BUS_SLOTS }, (_, i) => ({ id: i, label: buses[i] ? busTag(buses[i]!.kind, i) : String(i + 1) }))} />
-        </Row>
-        <Row label={t('Protocol')}>
-          <Seg size="xs" value={b?.kind ?? 'off'} onChange={(k) => setBus(slot, k === 'off' ? null : { ...BUS_DEFAULTS[k] })}
-            options={[{ id: 'off', label: t('Off') }, { id: 'spi', label: 'SPI' }, { id: 'i2c', label: 'I2C' }, { id: 'par', label: t('Parallel') }]} />
-        </Row>
-        {b?.kind === 'spi' && <SpiControls b={b} set={set} />}
-        {b?.kind === 'i2c' && <I2cControls b={b} set={set} />}
-        {b?.kind === 'par' && <ParControls b={b} set={set} />}
-        {off.length > 0 && <Refusal className="text-xs" text={t('{lines} off: the device decodes only lines that are on.', { lines: off.map(digLabel).join(', ') })} />}
-      </div>
-    </Fold>
+    <BusFold tags={buses.map((x, i) => x && busTag(x.kind, i))} {...{ slot, setSlot, open, onToggle }} protocol={
+      <Seg size="xs" value={b?.kind ?? 'off'} onChange={(k) => setBus(slot, k === 'off' ? null : { ...BUS_DEFAULTS[k] })}
+        options={[{ id: 'off', label: t('Off') }, { id: 'spi', label: 'SPI' }, { id: 'i2c', label: 'I2C' }, { id: 'par', label: t('Parallel') }]} />
+    }>
+      {b?.kind === 'spi' && <SpiControls b={b} set={set} />}
+      {b?.kind === 'i2c' && <I2cControls b={b} set={set} />}
+      {b?.kind === 'par' && <ParControls b={b} set={set} />}
+      {off.length > 0 && <Refusal className="text-xs" text={t('{lines} off: the device decodes only lines that are on.', { lines: off.map(digLabel).join(', ') })} />}
+    </BusFold>
   );
 }
 
