@@ -19,6 +19,7 @@ import { hidPipe, pickHid, wsPipe, type MsgPipe } from './pipes';
 import { hostOs } from '../../platform';
 import { flushPs, openPs, readOutputs } from './ps';
 import { closeMonitor, openMonitor } from './deep';
+import { digitalStart } from './logic';
 import { deepOf, fitTiming, flushScope, openScope, scopeLoop, zoomStart } from './scope';
 
 export { clearTrend, discardDmm, dmmLog, exportDmmCsv, pauseDmm, recFull, restoreDmm, trend } from './dmm';
@@ -160,6 +161,7 @@ export async function connect(t: VbTarget) {
     await openEvents(t, s, pipes[3]); // first: with zoom on (the default), the record fitted next is deep memory's
     // The zoom's last view (scope.ts zoomStart), as a readback: what was sent follows, so the next edit is diffed from it.
     if (deepOf(get())) remote('scope', zoomStart());
+    remote('scope', { dig: digitalStart() }); // the lines' rate chosen in this browser, sent with the record's
     if (handles.scope >= 0) await fitTiming().catch((e) => fail(errText(e)));
     if (s !== session) return;
     bodeKept.start();

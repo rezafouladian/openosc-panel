@@ -1,16 +1,18 @@
 // The VirtualBench's bus decoders (../bus.ts): up to four, each SPI or I2C on logic lines, decoded by the device, or
 // parallel (values built from the lines), drawn as lanes under the logic lanes (vbBus.ts). A bus turns its lines on:
 // only lines the device records decode.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { fmtTime } from '../../format';
 import { t } from '../../i18n';
 import { Refusal, Row, Seg, Select } from '../../ui';
 import { BusFold } from '../../views/BusFold';
 import { BusTable } from '../../views/BusTable';
-import { BUS_DEFAULTS, busLines, busTag, PAR_LINES, SPI_BITS, type VbBus, type VbI2c, type VbParallel, type VbSpi } from '../bus';
+import { asBusName, BUS_DEFAULTS, busLines, busTag, PAR_LINES, SPI_BITS, type VbBus, type VbI2c, type VbParallel, type VbSpi } from '../bus';
 import { pickMessage, shownMessages } from '../io';
 import { DIG_LINES, digLabel } from '../model';
 import { useVb } from '../store';
+import { FIELD } from '../../views/ScopeFields';
+import { useCaptureLook } from './VbLines';
 import { NumField } from '../../views/NumField';
 import { ARROW } from './vbText';
 
@@ -26,14 +28,16 @@ function setBus(slot: number, b: VbBus | null) {
 export function DecodeFold({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const buses = useVb((s) => s.scope.buses);
   const on = useVb((s) => s.scope.dig.on);
+  const names = useVb((s) => s.busNames);
   const [slot, setSlot] = useState(0);
   const b = buses[slot], set = (p: Partial<VbBus>) => b && setBus(slot, { ...b, ...p } as VbBus);
   const off = b ? busLines(b).filter((k) => !on[k]) : [];
   return (
-    <BusFold tags={buses.map((x, i) => x && busTag(x.kind, i))} {...{ slot, setSlot, open, onToggle }} protocol={
+    <BusFold tags={buses.map((x, i) => x && busTag(x.kind, i, names))} {...{ slot, setSlot, open, onToggle }} protocol={
       <Seg size="xs" value={b?.kind ?? 'off'} onChange={(k) => setBus(slot, k === 'off' ? null : { ...BUS_DEFAULTS[k] })}
         options={[{ id: 'off', label: t('Off') }, { id: 'spi', label: 'SPI' }, { id: 'i2c', label: 'I2C' }, { id: 'par', label: t('Parallel') }]} />
     }>
+      {b && <Row label={t('Name')}><NameField key={slot} slot={slot} name={names[slot]} /></Row>}
       {b?.kind === 'spi' && <SpiControls b={b} set={set} />}
       {b?.kind === 'i2c' && <I2cControls b={b} set={set} />}
       {b?.kind === 'par' && <ParControls b={b} set={set} />}
@@ -42,21 +46,32 @@ export function DecodeFold({ open, onToggle }: { open: boolean; onToggle: () => 
   );
 }
 
-// The messages of the capture shown. While running a few looks a second are enough; stopped, a row finds its message.
-const LOOK_MS = 300, SHOWN = { running: 100, stopped: 500 };
+// The slot's name on the lanes, in the table and in the CSV: committed on Enter or on leaving the field, Escape puts it back.
+function NameField({ slot, name }: { slot: number; name: string }) {
+  const commit = (el: HTMLInputElement) => {
+    el.value = asBusName(el.value);
+    if (el.value !== name) get().set({ busNames: get().busNames.map((x, i) => (i === slot ? el.value : x)) });
+  };
+  return (
+    <input key={name} defaultValue={name} maxLength={16} aria-label={t('Bus name')} placeholder={t('none')} className={FIELD}
+      onBlur={(e) => commit(e.currentTarget)}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') e.currentTarget.value = name;
+        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+      }} />
+  );
+}
+
+// The messages of the capture shown; stopped, a row finds its message.
+const SHOWN = { running: 100, stopped: 500 };
 export function DecodedMessages() {
   return useVb((s) => s.scope.buses.some(Boolean)) ? <Messages /> : null;
 }
 
 function Messages() {
-  const buses = useVb((s) => s.scope.buses), run = useVb((s) => s.run), picked = useVb((s) => s.busPick), [, look] = useState(0);
-  useVb((s) => (s.run ? -1 : s.frameSeq)); // the decodes live in io
-  useEffect(() => {
-    if (!run) return;
-    const id = setInterval(() => look((n) => n + 1), LOOK_MS);
-    return () => clearInterval(id);
-  }, [run]);
-  return <BusTable rows={shownMessages()} tag={(slot) => busTag(buses[slot]!.kind, slot)} shown={run ? SHOWN.running : SHOWN.stopped} picked={picked} onPick={run ? undefined : pickMessage}
+  const buses = useVb((s) => s.scope.buses), run = useVb((s) => s.run), picked = useVb((s) => s.busPick), names = useVb((s) => s.busNames);
+  useCaptureLook(); // the decodes live in io
+  return <BusTable rows={shownMessages()} tag={(slot) => busTag(buses[slot]!.kind, slot, names)} shown={run ? SHOWN.running : SHOWN.stopped} picked={picked} onPick={run ? undefined : pickMessage}
     empty={t('No message in this capture. Check the lines and settings, or show a longer time.')} />;
 }
 

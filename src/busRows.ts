@@ -10,8 +10,9 @@ export const badText = (bad: BadRow): string => ({
 })[bad];
 
 const quoted = (s: string) => `"${s.replaceAll('"', '""')}"`;
+const cell = (s: string) => (/[",]/.test(s) ? quoted(s) : s); // a bus's name may hold them
 // Every message, in the order given; null without one. tag: a slot's name ("SPI 1").
 export function messagesCsv(rows: BusMessage[], tag: (slot: number) => string): string[] | null {
   if (!rows.length) return null;
-  return ['time (s),bus,ID,data (hex),text,error\n', ...rows.map((r) => `${r.t.toExponential(9)},${tag(r.slot)},${r.id},${r.data},${quoted(r.text)},${badText(r.bad)}\n`)];
+  return ['time (s),bus,ID,data (hex),text,error\n', ...rows.map((r) => `${r.t.toExponential(9)},${cell(tag(r.slot))},${r.id},${r.data},${quoted(r.text)},${badText(r.bad)}\n`)];
 }

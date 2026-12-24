@@ -5,7 +5,7 @@ import { busBits, busTag, wordsOf, type VbBuses, type VbDecoded } from '../bus';
 
 export const busCount = (buses: VbBuses) => buses.filter(Boolean).length;
 
-export const vbLanes = (buses: VbBuses, dec: VbDecoded[] | null): BusLane[] => buses.flatMap((b, slot) => {
+export const vbLanes = (buses: VbBuses, dec: VbDecoded[] | null, names: readonly string[]): BusLane[] => buses.flatMap((b, slot) => {
   const d = b && dec?.find((x) => x.slot === slot);
-  return b ? [{ label: busTag(b.kind, slot), words: d ? wordsOf(d, busBits(b)) : [] }] : [];
+  return b ? [{ label: busTag(b.kind, slot, names), words: d ? wordsOf(d, busBits(b)) : [] }] : [];
 });

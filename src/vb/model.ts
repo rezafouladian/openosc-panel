@@ -185,6 +185,11 @@ export const DIG_MASK_QUERY = 'mso/d0:31,mso/clk0:1';
 export const DIG_GROUPS = [[0, 8], [8, 16], [16, 24], [24, 32], [32, 34]] as const; // [first, end) as the front panel groups them
 // The comparator threshold for every mso/ line (the device refuses outside); presets in lanes.ts.
 export const THRESHOLD = { min: -0.8, max: 3.3 } as const;
+// The lines' sample rates offered beside Automatic: whole numbers of trigger ticks, which the device takes exactly (live
+// VB-8034: 15.26 kS/s–1 GS/s, others go to the next above; a record of any length, its middle 2^32 samples at most).
+export const LOGIC_RATES = [1e9, 500e6, 250e6, 125e6, 62.5e6, 31.25e6, 10e6, 1e6, 100e3];
+export const LOGIC_MAX = 2 ** 32; // samples of the lines in a record
+export const logicRateOk = (r: unknown): r is number => typeof r === 'number' && r >= 15.26e3 && r <= 1e9;
 
 // The trigger source: an analog channel (0–3), a digital line k as DIG_SRC + k, or the front panel's TRIG input
 // (EXT_SRC). TRIG is digital (the digital edge trigger, no level: `trig`, live VB-8034; `mso/trig` −375905) but no
@@ -222,13 +227,15 @@ export function parseLines(spec: string): number[] | null {
 // fires as the lines start to match (live VB-8034). Glitch: a pulse on a line shorter than one logic sample, so
 // never in the record itself (live VB-8034: a 103 ns pulse fired at a 108 ns period and longer, never at 104 ns).
 export type VbTrigType = 'edge' | 'width' | 'pattern' | 'glitch';
-// The logic sample period for a record of `acq` s: the last capture's when it was of that length (in Normal sweep
+// The logic sample period for a record of `acq` s: a rate set by hand (`set`), else the last capture's when it was of that length (in Normal sweep
 // waiting for a trigger, the last one may be of an earlier timebase), else the scope's rate, as the lines' Automatic
 // one follows it, up to 1 GS/s (live VB-8034; with a channel on the scope samples a little faster).
-export function logicPeriod(lg: VbLogic | null, rate: number | undefined, acq: number) {
-  const n = lg?.stamps.length ?? 0;
-  if (lg && n && Math.abs(lg.stamps[n - 1] * lg.dt - acq) < acq * 0.01) return lg.dt;
-  return rate ? 1 / Math.min(rate, 1e9) : null;
+export function logicPeriod(lg: VbLogic | null, set: number | null, rate: number | undefined, acq: number) {
+  if (set !== null) return 1 / set;
+  const n = lg?.stamps.length ?? 0, auto = rate ? 1 / Math.min(rate, 1e9) : null;
+  // Not a capture still from a rate set by hand.
+  const own = lg && (!auto || Math.abs(Math.log2(lg.dt / auto)) < 0.6);
+  return own && n && Math.abs(lg.stamps[n - 1] * lg.dt - acq) < acq * 0.01 ? lg.dt : auto;
 }
 export type VbPolarity = 'Positive' | 'Negative';
 export const POLARITIES: VbPolarity[] = ['Positive', 'Negative'];

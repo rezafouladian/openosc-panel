@@ -54,6 +54,13 @@ const FULL_BW = 350e6; // the VB-8034's
 type Ch = { on: boolean; range: number; offset: number; probe: number; coup: number; imp: number; bw: number };
 type Req = Record<string, Value>;
 
+// The rate the lines get for one asked (live VB-8034): the next above, 3, 6 or a multiple of 12 trigger ticks a sample.
+function logicRate(want: number) {
+  if (want < 15259.03 || want > 1.0001e9) throw new LciError(-375902, `{"signature":"lci","version":1,"descr":[{"usage":0,"interpret":2,"data":1205},{"usage":1,"interpret":0,"data":${want}},{"usage":2,"interpret":0,"data":15259.03},{"usage":3,"interpret":0,"data":1000000000}]}`);
+  const n = (3e9 / want) * (1 + 1e-12);
+  return 3e9 / (n < 6 ? 3 : n < 12 ? 6 : Math.floor(n / 12) * 12);
+}
+
 export class FakeVb {
   calls: { method: Method; args: Req }[] = [];
   // Milliseconds to hold a call's reply (the live daemon stalls now and then); the connection's later calls wait
@@ -256,8 +263,9 @@ export class FakeVb {
   MSO_ConfigureAdvancedDigitalTiming(a: Req) {
     this.notAcquiring();
     if (a.DigitalSampleRateControlIsSet) this.dig.auto = a.DigitalSampleRateControl === 0;
-    if (a.DigitalSampleRateIsSet) this.dig.rate = a.DigitalSampleRate as number;
+    if (a.DigitalSampleRateIsSet) this.dig.rate = logicRate(a.DigitalSampleRate as number);
   }
+  MSO_QueryAdvancedDigitalTiming() { return { DigitalSampleRateControl: this.dig.auto ? 0 : 1, DigitalSampleRate: this.laRate(), BufferControl: 0, BufferPretriggerPercent: 50 }; }
   MSO_ConfigureDigitalEdgeTrigger(a: Req) {
     this.notAcquiring();
     if (a.TriggerInstance !== 0) throw new LciError(-375902, '{}');

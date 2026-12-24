@@ -6,6 +6,7 @@ import { badText, type BusMessage } from '../busRows';
 import { fmtTime } from '../format';
 import { t } from '../i18n';
 import { Panel, Seg } from '../ui';
+import { slotOption } from './BusFold';
 
 const CHARS = 240; // of a message's data or text shown; the CSV has it whole
 const short = (s: string) => (s.length > CHARS ? `${s.slice(0, CHARS)}…` : s);
@@ -18,8 +19,8 @@ export function BusTable<M extends BusMessage>({ rows, tag, notes = [], empty, s
   const slots = [...new Set(rows.map((r) => r.slot))].sort((a, b) => a - b), one = only !== null && slots.includes(only) ? only : null;
   const list = one === null ? rows : rows.filter((r) => r.slot === one);
   return (
-    <Panel title={t('Decoded')} right={<span className="flex items-center gap-3 text-xs text-muted">
-      {slots.length > 1 && <Seg size="xs" value={one ?? -1} onChange={(k) => setOnly(k < 0 ? null : k)} options={[{ id: -1, label: t('All') }, ...slots.map((id) => ({ id, label: tag(id) }))]} />}
+    <Panel title={t('Decoded')} right={<span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-muted">
+      {slots.length > 1 && <Seg size="xs" value={one ?? -1} onChange={(k) => setOnly(k < 0 ? null : k)} options={[{ id: -1, label: t('All') }, ...slots.map((id) => slotOption(id, tag(id)))]} />}
       {t('messages: {n}', { n: list.length })}
     </span>}>
       {notes.map((d) => <p key={d.slot} className="mb-1.5 text-xs text-amber">{tag(d.slot)}: {d.note}</p>)}

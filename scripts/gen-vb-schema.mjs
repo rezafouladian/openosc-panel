@@ -14,7 +14,7 @@ const METHODS = [
   'LCI_MSO_Run', 'LCI_MSO_ForceTrigger', 'LCI_MSO_Stop', 'LCI_MSO_Read', 'LCI_MSO_QueryAcquisitionStatus', 'LCI_MSO_Autosetup', 'LCI_MSO_Close',
   // Logic analyzer: lines on/off, threshold, its sample rate following the scope's, digital edge trigger.
   'LCI_MSO_EnableDigitalChannels', 'LCI_MSO_QueryEnabledChannelMask', 'LCI_MSO_ConfigureDigitalThreshold', 'LCI_MSO_QueryDigitalThreshold',
-  'LCI_MSO_ConfigureAdvancedDigitalTiming', 'LCI_MSO_ConfigureDigitalEdgeTrigger', 'LCI_MSO_QueryDigitalEdgeTrigger',
+  'LCI_MSO_ConfigureAdvancedDigitalTiming', 'LCI_MSO_QueryAdvancedDigitalTiming', 'LCI_MSO_ConfigureDigitalEdgeTrigger', 'LCI_MSO_QueryDigitalEdgeTrigger',
   // Pulse width (analog and digital) and pattern triggers.
   'LCI_MSO_ConfigureAnalogPulseWidthTrigger', 'LCI_MSO_QueryAnalogPulseWidthTrigger', 'LCI_MSO_ConfigureDigitalPulseWidthTrigger',
   'LCI_MSO_QueryDigitalPulseWidthTrigger', 'LCI_MSO_ConfigureDigitalPatternTrigger', 'LCI_MSO_QueryDigitalPatternTrigger',

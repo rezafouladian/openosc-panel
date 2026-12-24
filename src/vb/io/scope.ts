@@ -377,7 +377,7 @@ async function configureTiming(a: VbScope | null, b: VbScope) {
 export async function fitTiming() {
   await configure(conns.scope, 'LCI_MSO_ConfigureTiming', timingArgs(get().scope, get().via));
   await configure(conns.scope, 'LCI_MSO_ConfigureAutoTriggerTimeout', autoTimeout(get().scope));
-  await fitDigital();
+  await fitDigital(get().scope.dig.rate);
   await readScopeCfg();
 }
 
@@ -481,7 +481,7 @@ export function exportScopeCsv() {
 // The decoded messages of the capture shown (../busRows.ts), and those as CSV.
 export const shownMessages = () => vbMessages(get().scope.buses, scopeData.buses, scopeData.logic);
 export function exportDecoded() {
-  const { buses } = get().scope, parts = messagesCsv(shownMessages(), (slot) => busTag(buses[slot]!.kind, slot));
+  const { busNames, scope: { buses } } = get(), parts = messagesCsv(shownMessages(), (slot) => busTag(buses[slot]!.kind, slot, busNames));
   if (parts) download(`virtualbench-decoded-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));
 }
 
@@ -514,7 +514,7 @@ async function readDeep(): Promise<Read> {
   const s = get(), record = deepWindow(s.scope), view = viewOf(s), rate = s.timing?.rate ?? deepRate(record.span);
   const on = s.scope.ch.filter((c) => c.on).length;
   const z = on ? await zoomReadScope(zoomScopeArgs(record, view, rate, TARGET_POINTS[s.via] / Math.sqrt(on), deepBar.buckets)) : null;
-  const lines = anyDigital() ? await readDeepLogic(view, TARGET_POINTS[s.via]) : { logic: null, buses: null };
+  const lines = anyDigital() ? await readDeepLogic(view, TARGET_POINTS[s.via], s.scope.dig.rate ?? Math.min(rate, 1e9)) : { logic: null, buses: null };
   return { r: z ? mainRead(z) : { TriggerReason: REASON.Normal }, thumb: z && readThumb(z), ...lines, phos: await readPhosphor() };
 }
 

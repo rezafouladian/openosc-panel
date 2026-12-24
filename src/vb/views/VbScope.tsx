@@ -28,6 +28,7 @@ import { LevelField, StepField } from '../../views/ScopeFields';
 import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, StateBadge, SweepPick, useFolds, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
 import { mathMissing, VbMathFold, VbMathPick, vbMathLabel } from './VbMath';
 import { drawVbXy, VbXyControls } from './VbXy';
+import { LogicRate, rateText, VbLineRows } from './VbLines';
 import { VbMeasPicker, VbMeasRows, VbMeasureButton } from './VbMeas';
 import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
 import { VbPhosphorChip } from './VbPhosphor';
@@ -259,7 +260,7 @@ function Lanes({ lines, buses }: { lines: number; buses: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useChangedDraw(() => {
     const s = get();
-    return { key: [s.frameSeq, s.scope, s.cursors, s.cur, s.zoom, s.busPick, useDev.getState().theme, lines, buses],
+    return { key: [s.frameSeq, s.scope, s.cursors, s.cur, s.zoom, s.busPick, s.busNames, useDev.getState().theme, lines, buses],
       draw: () => canvas.current && drawLogic(canvas.current, s.scope, vb.scopeData.logic, vb.scopeData.buses, s) };
   }, [lines, buses]);
   const cursors = useVb((s) => s.cursors), time = hasT(cursors);
@@ -319,6 +320,7 @@ function Measurements() {
       {clippedNames().map((name) => <ClipNote key={name} name={name} />)}
       {back > 0 && <p className="mb-1.5 text-xs text-accent">{t('History −{back}: the values of that capture; the statistics stay those of every capture', { back })}</p>}
       <VbMeasRows />
+      <VbLineRows />
       <CursorReadouts />
       {fft && <div className="mt-2 font-mono text-xs"><VbFftCells /></div>}
     </Panel>
@@ -383,10 +385,11 @@ function DigitalFold({ open, onToggle }: FoldProps) {
   const n = dig.on.filter(Boolean).length;
   const setLines = (lines: number[], v: boolean) => patchDig({ on: get().scope.dig.on.map((x, k) => (lines.includes(k) ? v : x)) });
   return (
-    <Fold title={t('Digital')} color={DIG_COLOR} summary={n ? t('{n} lines · {v}', { n, v: fmtVolt(dig.threshold) }) : t('off')} {...{ open, onToggle }}>
+    <Fold title={t('Digital')} color={DIG_COLOR} summary={n ? t('{n} lines · {v}', { n, v: fmtVolt(dig.threshold) }) + (dig.rate === null ? '' : ` · ${rateText(dig.rate)}`) : t('off')} {...{ open, onToggle }}>
       <div className="space-y-3">
         {DIG_GROUPS.map(([a, b]) => <LineGroup key={a} name={groupName(a, b)} a={a} b={b} on={dig.on} label={digLabel} short={(k) => (k >= 32 ? `C${k - 32}` : String(k))} onSet={setLines} />)}
         <ThresholdControls label={t('Threshold')} value={dig.threshold} min={THRESHOLD.min} max={THRESHOLD.max} onChange={(threshold) => patchDig({ threshold })} />
+        <LogicRate />
       </div>
     </Fold>
   );
@@ -491,15 +494,17 @@ function SourceControls({ scope, set }: { scope: Scope; set: SetTrig }) {
 const LineRow = ({ scope, set }: { scope: Scope; set: SetTrig }) =>
   <TriggerLine label={t('Line')} line={scope.trig.src - DIG_SRC} on={scope.dig.on} name={digLabel} onChange={(k) => set({ src: DIG_SRC + k })} />;
 
-// A glitch: a pulse narrower than one logic sample, which the time/div sets (Automatic logic rate), so the note says
+// A glitch: a pulse narrower than one logic sample, which the time/div sets (or the logic rate by hand), so the note says
 // how narrow; such a pulse falls between samples and never shows in the record.
 function GlitchControls({ scope, set }: { scope: Scope; set: SetTrig }) {
-  const period = useVb((s) => logicPeriod(vb.scopeData.logic, s.timing?.rate, s.scope.tdiv * DIVS_X));
+  const byHand = useVb((s) => s.scope.dig.rate !== null);
+  const period = useVb((s) => logicPeriod(vb.scopeData.logic, s.scope.dig.rate, s.timing?.rate, s.scope.tdiv * DIVS_X));
   return (
     <>
       <LineRow scope={scope} set={set} />
       <p className="text-xs text-muted">
         {period === null ? t('Triggers on a pulse shorter than one logic sample.')
+          : byHand ? t('Triggers on a pulse shorter than one logic sample: {t} at the sample rate set in Digital. The pulse falls between samples, so the record does not show it.', { t: fmtTime(period) })
           : period <= 1.5e-9 ? t('At this time/div a logic sample is {t}: no pulse is shorter, so it never triggers. Use a slower time/div.', { t: fmtTime(period) })
             : t('Triggers on a pulse shorter than one logic sample: {t} at this time/div. The pulse falls between samples, so the record does not show it.', { t: fmtTime(period) })}
       </p>

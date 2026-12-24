@@ -95,7 +95,7 @@ const csv = (await file!.blob.text()).trimEnd().split('\n');
 assert.match(file!.name, /^virtualbench-decoded-\d+\.csv$/);
 assert.equal(csv[0], 'time (s),bus,ID,data (hex),text,error');
 assert.equal(csv.length, got.length + 1);
-assert.equal(csv[1 + got.indexOf(m)], `${m.t.toExponential(9)},${busTag('spi', 0)},,A5 3C,"·<",`);
+assert.equal(csv[1 + got.indexOf(m)], `${m.t.toExponential(9)},${busTag('spi', 0, [])},,A5 3C,"·<",`);
 
 // Run again, or the buses changed: the mark goes.
 pickMessage(m);

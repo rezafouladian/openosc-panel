@@ -1331,8 +1331,8 @@ async function checkGlitch() {
     const n = vb().frameSeq;
     await until(() => vb().frameSeq > n + 2 && vb().stat === 'TRIG', 'frames triggered by D8\'s 30 ns pulses', 4000);
     assert.equal(vb().scope.trig.type, 'glitch', 'the glitch trigger reads back');
-    assert.equal(logicPeriod(scopeData.logic, vb().timing?.rate, 1e-2)! > 30e-9, true, 'the logic sample is longer than the pulse');
-    near(logicPeriod(scopeData.logic, vb().timing?.rate, 1e-2)!, scopeData.logic!.dt, 1e-15, 'the capture\'s own');
+    assert.equal(logicPeriod(scopeData.logic, null, vb().timing?.rate, 1e-2)! > 30e-9, true, 'the logic sample is longer than the pulse');
+    near(logicPeriod(scopeData.logic, null, vb().timing?.rate, 1e-2)!, scopeData.logic!.dt, 1e-15, 'the capture\'s own');
     assert.equal(vbHandles(vb().scope, 4).some((g) => g.id === 'level'), false, 'no level handle for a glitch');
   }
   const waits = async (what: string) => {
@@ -1344,8 +1344,8 @@ async function checkGlitch() {
   vb().patch('scope', { tdiv: 1e-6 });
   // The panel's timing too: it follows the device's with the readback.
   await until(() => Math.abs(fake.timing.acq - 1e-5) < 1e-12 && !!vb().timing && Math.abs(vb().timing!.points / vb().timing!.rate - 1e-5) < 1e-9, '1 µs/div, read back');
-  assert.equal(logicPeriod(null, vb().timing?.rate, 1e-5), 1e-9, 'a logic sample of 1 ns at 1 µs/div');
-  assert.equal(logicPeriod(scopeData.logic, vb().timing?.rate, 1e-5), 1e-9, 'not the last capture\'s, of a 1 ms/div record');
+  assert.equal(logicPeriod(null, null, vb().timing?.rate, 1e-5), 1e-9, 'a logic sample of 1 ns at 1 µs/div');
+  assert.equal(logicPeriod(scopeData.logic, null, vb().timing?.rate, 1e-5), 1e-9, 'not the last capture\'s, of a 1 ms/div record');
   await waits('a 1 ns logic sample: no glitch is shorter');
   vb().patch('scope', { tdiv: 1e-3 });
   setTrig({ src: DIG_SRC });

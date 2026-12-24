@@ -40,7 +40,12 @@ export const SPI_BITS = { min: 4, max: 32 } as const;
 // The SPI decoder takes a chip-select line in either framing (an empty one: −375902, live VB-8034).
 export const busLines = (b: VbBus) => (b.kind === 'spi' ? [b.clk, b.data, b.cs] : b.kind === 'i2c' ? [b.sda, b.scl] : b.clk === null ? b.lines : [...b.lines, b.clk]);
 const TAG: Record<VbBusKind, string> = { spi: 'SPI', i2c: 'I2C', par: 'PAR' };
-export const busTag = (kind: VbBusKind, slot: number) => `${TAG[kind]} ${slot + 1}`; // as the panel names a slot
+// A slot's name: the one typed (`names`, the panel's own: the device has none), else its protocol and number.
+export const busTag = (kind: VbBusKind, slot: number, names: readonly string[]) => names[slot] || `${TAG[kind]} ${slot + 1}`;
+const NAME_MAX = 16;
+export const asBusName = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim();
+// Kept in the browser (viewPrefs.ts): a name a slot, '' without one.
+export const busNamesOf = (v: unknown) => (Array.isArray(v) ? Array.from({ length: BUS_SLOTS }, (_, i) => (typeof v[i] === 'string' ? asBusName(v[i]) : '')) : undefined);
 export const busName = (i: number) => `mso/bus${i}`;
 
 // The Configure call for a slot's bus: method and arguments (the handle and slot added by the caller).

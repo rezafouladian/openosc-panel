@@ -11,7 +11,7 @@ import { CH_MATH_OFF, type ChMath, type Interp } from '../frame';
 import { METER_LOG, type MeterLogState } from '../meterLog';
 import type { CursorMode, FftScale, SaveState, XyStyle } from '../store';
 import { dropMark } from '../scopeAnalysis';
-import { BUS_SLOTS, type VbBus, type VbBuses } from './bus';
+import { BUS_SLOTS, busNamesOf, type VbBus, type VbBuses } from './bus';
 import { ANALYSIS_VIEW, keepView, oneOf, PLOT_VIEW } from '../viewPrefs';
 import { WAVE_EDIT, type WaveEdit } from '../wave';
 import { BUS_FORM, DIG_INITIAL, PIN_GROUPS, type BusForm, type VbDig, type VbXfer } from './dig';
@@ -31,7 +31,8 @@ export type VbScope = {
   pos: number; // trigger position, % of the record from its start (the pretrigger part)
   trig: VbTrig;
   sweep: VbSweep;
-  dig: { on: boolean[]; threshold: number }; // the logic analyzer: model.ts DIG_LINES lines, one threshold (V)
+  // The logic analyzer: model.ts DIG_LINES lines, one threshold (V), their sample rate (S/s; null: Automatic, the scope's).
+  dig: { on: boolean[]; threshold: number; rate: number | null };
   buses: VbBuses; // the device's bus decoders: bus.ts BUS_SLOTS slots, null for none
   // Deep memory (deep.ts): the record fills the memory and is read through a window (the zoom, live while running)
   // and a thumbnail (the overview bar); the panel's own, kept across the device's readbacks.
@@ -84,6 +85,7 @@ export type VbState = BodeKept & {
   // The readouts under the scope (`${source}:${readout}`: source 0–3 a channel, 4 MATH; meas.ts MEAS_KEYS), in the
   // picker's order, at most VB_MEAS_MAX; measPicking: the picker is open.
   measPicks: string[]; measPicking: boolean;
+  busNames: string[]; // the bus decoders' names, a slot each ('': by its protocol): the panel's own
   busPick: { slot: number; t: number; end: number } | null; // the decoded message marked on the lanes (io/scope.ts pickMessage)
   measMark: string | null; // the pick whose markers the trace shows (scopeAnalysis.ts)
   interp: Interp; // how traces are drawn between samples wider apart than a pixel column (view-only)
@@ -127,7 +129,7 @@ export const VB_INITIAL = {
   dmmLog: METER_LOG,
   dbRef: null,
   scope: { ch: [channel(true), channel(false), channel(false), channel(false)], tdiv: 1e-3, pos: 50, trig: { type: 'edge', src: 0, level: 0, slope: 'Rising', pol: 'Positive', cmp: 'GreaterThanUpperLimit', lo: 100e-6, hi: 1e-3, pattern: PATTERN_ANY } as VbTrig, sweep: 'AUTO' as VbSweep,
-    dig: { on: Array<boolean>(DIG_LINES).fill(false), threshold: 1.4 }, buses: Array<VbBus | null>(BUS_SLOTS).fill(null), deep: true },
+    dig: { on: Array<boolean>(DIG_LINES).fill(false), threshold: 1.4, rate: null }, buses: Array<VbBus | null>(BUS_SLOTS).fill(null), deep: true },
   run: true,
   stat: 'STOP' as VbStat,
   timing: null,
@@ -156,6 +158,7 @@ export const VB_INITIAL = {
   dig: DIG_INITIAL,
   digHeld: PIN_GROUPS.map(() => false),
   digLevels: null,
+  busNames: Array<string>(BUS_SLOTS).fill(''),
   busForm: BUS_FORM, busBusy: false, xfers: [],
   bode: CHAN_BODE,
   bodeCursors: false,
@@ -176,7 +179,7 @@ export const useVb = create<VbState>((set) => ({
 }));
 
 // The view settings kept across reloads and connections (viewPrefs.ts).
-export const vbView = keepView(useVb, 'openosc-panel-vb-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW, fftDevWin: oneOf(DEV_WINDOWS), phosphor: oneOf([true, false]), phosLevel: oneOf(PHOS_LEVELS) });
+export const vbView = keepView(useVb, 'openosc-panel-vb-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW, fftDevWin: oneOf(DEV_WINDOWS), phosphor: oneOf([true, false]), phosLevel: oneOf(PHOS_LEVELS), busNames: busNamesOf });
 useVb.subscribe(dropMark);
 useVb.subscribe((s) => { if (s.dbRef !== null && s.dmm.func !== 'ACV') s.set({ dbRef: null }); });
 

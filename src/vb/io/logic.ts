@@ -2,22 +2,25 @@
 // edge or a pulse width on a channel or a line, a glitch on a line, or a pattern over the lines), and the bus decoders. The lines come in the same acquisition
 // as the analog channels (io/scope.ts reads both); this module only configures them and reads them back.
 import { BUS_SLOTS, BUS_TYPE, busArgs, busName, busOf, decodedOf, sameOnDevice, withPanelSide, withParallel, zoomWindow, type I2cQuery, type ParQuery, type SpiQuery, type VbBuses, type VbDecoded, type ZoomRead } from '../bus';
-import { CMPS, DIG_LINES, EXT_SRC, DIG_MASK_QUERY, digName, isDigSrc, isLineSrc, patternOf, POLARITIES, SLOPES, trigSourceName, trigSourceOf, widthLimits, type VbLogic, type VbView } from '../model';
+import { CMPS, DIG_LINES, EXT_SRC, logicRateOk, TARGET_POINTS, DIG_MASK_QUERY, digName, isDigSrc, isLineSrc, patternOf, POLARITIES, SLOPES, trigSourceName, trigSourceOf, widthLimits, type VbLogic, type VbView } from '../model';
 import { VbError } from '../thrift';
 import { zoomLogic, type ZoomLogicRead } from '../deep';
 import { ENUMS, type Method } from '../schema';
-import type { VbScope } from '../store';
+import { useVb, type VbScope } from '../store';
+import { remember, remembered } from '../../viewPrefs';
 import { configure, conns, get, handles } from './core';
 
-const TYPE = ENUMS.LCI_MSO_TriggerType;
+const TYPE = ENUMS.LCI_MSO_TriggerType, MANUAL = ENUMS.LCI_MSO_DigitalSampleRateControl.Manual;
 
-// The lines' on/off as one mask (bit k = line k, live VB-8034), and the threshold.
+// The lines' on/off as one mask (bit k = line k, live VB-8034), the threshold and the sample rate.
 export async function readDigital(): Promise<VbScope['dig']> {
   const c = conns.scope!, h = handles.scope;
   const mask = await c.call<number>('LCI_MSO_QueryEnabledChannelMask', { InstrumentHandle: h, Channels: DIG_MASK_QUERY });
   const threshold = await c.call<number>('LCI_MSO_QueryDigitalThreshold', { InstrumentHandle: h });
+  const timing = await c.call<{ DigitalSampleRateControl: number; DigitalSampleRate: number }>('LCI_MSO_QueryAdvancedDigitalTiming', { InstrumentHandle: h });
+  const rate = timing.DigitalSampleRateControl === MANUAL ? timing.DigitalSampleRate : null;
   // The mask is an i64 read as a number: the 34 bits fit; a plain `>>` would cut it to 32.
-  return { on: Array.from({ length: DIG_LINES }, (_, k) => Math.floor(mask / 2 ** k) % 2 === 1), threshold };
+  return { on: Array.from({ length: DIG_LINES }, (_, k) => Math.floor(mask / 2 ** k) % 2 === 1), threshold, rate };
 }
 
 type Trig = VbScope['trig'];
@@ -76,18 +79,26 @@ export function configureTrigger(trig: Trig) {
   return configure(conns.scope, dig ? 'LCI_MSO_ConfigureDigitalEdgeTrigger' : 'LCI_MSO_ConfigureAnalogEdgeTrigger', { ...src, ...level, TriggerSlope: trig.slope });
 }
 
-// The lines that changed, as two comma lists (the daemon takes them), and the threshold (clamped to its range).
+// The lines that changed, as two comma lists (the daemon takes them), the threshold (clamped to its range) and the rate.
 export async function configureDigital(a: VbScope['dig'] | null, b: VbScope['dig']) {
   for (const on of [true, false]) {
     const lines = b.on.flatMap((x, k) => (x === on && (!a || a.on[k] !== on) ? [digName(k)] : []));
     if (lines.length) await configure(conns.scope, 'LCI_MSO_EnableDigitalChannels', { InstrumentHandle: handles.scope, Channel: lines.join(','), EnableChannel: on });
   }
   if (!a || a.threshold !== b.threshold) await configure(conns.scope, 'LCI_MSO_ConfigureDigitalThreshold', { InstrumentHandle: handles.scope, Threshold: b.threshold });
+  if (!a || a.rate !== b.rate) await fitDigital(b.rate);
 }
 
-// At connect: the lines sampled at the scope's own rate (Automatic), so a busy line's record stays as small as the
-// analog one. The device keeps whatever the last program chose.
-export const fitDigital = () => configure(conns.scope, 'LCI_MSO_ConfigureAdvancedDigitalTiming', { InstrumentHandle: handles.scope, DigitalSampleRateControl: 'Automatic' });
+// The lines' sample rate. Automatic: the scope's own, so a busy line's record stays as small as the analog one.
+export const fitDigital = (rate: number | null) => configure(conns.scope, 'LCI_MSO_ConfigureAdvancedDigitalTiming', {
+  InstrumentHandle: handles.scope, ...(rate === null ? { DigitalSampleRateControl: 'Automatic' } : { DigitalSampleRateControl: 'Manual', DigitalSampleRate: rate }),
+});
+
+// The device keeps whatever the last program chose (NI's app: 250 MS/s), so the panel's own choice is kept in the browser
+// and sent at connection.
+const RATE_KEY = 'openosc-panel-vb-logicrate';
+export const digitalStart = () => ({ ...get().scope.dig, rate: remembered<{ rate: number | null }>(RATE_KEY, (s) => ({ rate: logicRateOk(s.rate) ? s.rate : null })).rate });
+useVb.subscribe((s, prev) => { if (s.link === 'connected' && s.scope.dig.rate !== prev.scope.dig.rate) remember(RATE_KEY, { rate: s.scope.dig.rate }); });
 
 export const anyDigital = () => get().scope.dig.on.some(Boolean);
 
@@ -115,26 +126,28 @@ export async function readBuses(): Promise<VbBuses> {
 }
 
 // The capture's decoded words, when a bus is on. SPI and I2C: one zoom read over the whole record at its own sample
-// period (a coarser one keeps one entry a zoom sample and drops the rest; live VB-8034: 17 ms for 12 k samples).
+// period (a coarser one keeps one entry a zoom sample and drops the rest; live VB-8034: 17 ms for 12 k samples). The
+// read costs by the sample, so of a record at a faster rate set by hand, about as many as an Automatic one has.
 // Parallel: from the capture's lines, no call.
 export async function readDecoded(lg: VbLogic | null): Promise<VbDecoded[] | null> {
   const buses = get().scope.buses;
   if (!lg || !buses.some(Boolean)) return null;
   if (!buses.some((b) => b && b.kind !== 'par')) return withParallel([], buses, lg);
   const end = lg.t0 + lg.stamps[lg.stamps.length - 1] * lg.dt;
+  const n = lg.stamps[lg.stamps.length - 1], thin = Math.max(1, Math.round(n / TARGET_POINTS[get().via]));
   const z = await conns.scope!.call<ZoomRead>('LCI_MSO_ZoomReadLogicAnalyzer', {
-    InstrumentHandle: handles.scope, ExpectedConfigID: 0, ZoomSamplePeriod: Math.round(lg.dt * 3e9), ...zoomWindow(lg.t0, end), TestMode: true, TimeUnit: 'TriggerTicks',
+    InstrumentHandle: handles.scope, ExpectedConfigID: 0, ZoomSamplePeriod: Math.round(lg.dt * 3e9) * thin, ...zoomWindow(lg.t0, end), TestMode: true, TimeUnit: 'TriggerTicks',
   });
   return withParallel(decodedOf(z, end), buses, lg);
 }
 
 // Deep memory (../deep.ts): the lines of the window `view` and the buses' words in it, one zoom read (the record
 // itself is never read). One entry a zoom sample (the last in it, live VB-8034), about `points` of them, never finer
-// than the record's own period: refused (−375994), twice as coarse again.
+// than the record's own period (`rate`: the lines'): refused (−375994), twice as coarse again.
 const TOO_FINE = -375994;
-export async function readDeepLogic(view: VbView, points: number): Promise<{ logic: VbLogic | null; buses: VbDecoded[] | null }> {
+export async function readDeepLogic(view: VbView, points: number, rate: number): Promise<{ logic: VbLogic | null; buses: VbDecoded[] | null }> {
   const buses = get().scope.buses, end = view.t0 + view.span;
-  let period = Math.max(1, Math.floor((view.span * 3e9) / points));
+  let period = Math.max(1, Math.floor(3e9 / rate), Math.floor((view.span * 3e9) / points));
   for (let k = 0; ; k++) {
     try {
       const z = await conns.scope!.call<ZoomRead & ZoomLogicRead>('LCI_MSO_ZoomReadLogicAnalyzer', {

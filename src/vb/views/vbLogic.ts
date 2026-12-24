@@ -13,7 +13,7 @@ import { busCount, vbLanes } from './vbBus';
 import { trigX, viewWindow } from './vbCanvas';
 
 // view: the plot's A/B cursors (their time lines cross the lanes too), zoom, and the message picked in the table (a band).
-export function drawLogic(c: HTMLCanvasElement, s: VbScope, lg: VbLogic | null, dec: VbDecoded[] | null, view: Pick<VbState, 'cursors' | 'cur' | 'zoom' | 'busPick'>) {
+export function drawLogic(c: HTMLCanvasElement, s: VbScope, lg: VbLogic | null, dec: VbDecoded[] | null, view: Pick<VbState, 'cursors' | 'cur' | 'zoom' | 'busPick' | 'busNames'>) {
   const { g, W, H, dpr } = fitCanvas(c);
   const col = colors(), lines = s.dig.on.flatMap((on, k) => (on ? [k] : [])), buses = busCount(s.buses);
   g.fillStyle = col.plot;
@@ -29,6 +29,6 @@ export function drawLogic(c: HTMLCanvasElement, s: VbScope, lg: VbLogic | null, 
   }
   trigLine(g, trigX(win, W), H, dpr);
   drawLines(g, W, lines, lane, lg, X, digLabel, dpr);
-  drawBusLanes(g, W, busTop, vbLanes(s.buses, dec), X, dpr);
+  drawBusLanes(g, W, busTop, vbLanes(s.buses, dec, view.busNames), X, dpr);
   if (hasT(view.cursors)) drawCursors(g, W, H, { ...view.cur, drag: null }, 'T', dpr, false);
 }
