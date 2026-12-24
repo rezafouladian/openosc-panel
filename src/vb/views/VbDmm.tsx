@@ -1,14 +1,14 @@
 // The VirtualBench multimeter: readout, trend, statistics; function, range and input on the side, as the ZOYI
 // multimeter view lays them out (views/Dmm.tsx).
-import { useEffect, useState } from 'react';
 import { fmtCharge, fmtStable } from '../../format';
 import { t } from '../../i18n';
+import { dbViews } from '../../views/DbLevel';
 import { SavedOffer, MeterRecording } from '../../views/SavedRec';
-import { MeterEmptyNote, FunctionButtons, manualYOf, MeterBadges, MeterBigValue, MeterMeta, MeterStats, MeterTrendViews, readingRate, type YRange } from '../../views/meterTrend';
+import { MeterEmptyNote, FunctionButtons, manualYOf, METER_COLUMN, MeterBadges, MeterBigValue, MeterMeta, MeterSettling, MeterStats, MeterTrendViews, readingRate, type YRange } from '../../views/meterTrend';
 import { Btn, Panel, Row, Seg, SIDE, SPLIT, Stat, Toggle } from '../../ui';
 import * as vb from '../io';
 import { CONT_OHMS, DMM_FUNCS, dmmLsd, dmmReads, dmmSpec, type VbDmmFunc } from '../model';
-import { useVb } from '../store';
+import { useVb, type VbState } from '../store';
 
 const DIGITS = 6; // 5½ digits
 const si = (v: number, unit: string, digits = DIGITS) => fmtStable(v, unit, digits).text;
@@ -16,7 +16,7 @@ const si = (v: number, unit: string, digits = DIGITS) => fmtStable(v, unit, digi
 export function VbDmm() {
   return (
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_320px]`}>
-      <div className="min-w-0 space-y-4">
+      <div className={METER_COLUMN}>
         <Readout />
         <SavedNotice />
         <Trend />
@@ -44,11 +44,12 @@ function Readout() {
   return (
     <Panel title={t(spec.label)} right={<MeterBadges auto={auto} paused={paused} live={live} />}>
       <MeterBigValue value={reading && !reading.over ? reading.v : null} over={reading?.over ?? false} unit={spec.unit} live={live} />
-      {reading === null && !paused && <Settling />}
+      {reading === null && !paused && <MeterSettling text={t('The meter is settling: the first AC reading on auto range takes about 5 s.')} />}
       {beep && <p className="mb-2 text-center text-sm font-semibold text-success">{t('Continuity: below {ohms} Ω', { ohms: CONT_OHMS })}</p>}
       <div className="flex flex-wrap justify-around gap-x-4 gap-y-1 border-t border-border pt-3 text-xs">
         <MeterMeta label={t('Range')} value={rangeText(dmm)} />
         {dmm.func === 'DCV' && <MeterMeta label={t('Input')} value={dmm.hiZ ? '> 10 GΩ' : '10 MΩ'} />}
+        <Db.Level />
         <MeterMeta label={t('Rate')} value={perSecond ? `${perSecond.toFixed(1)}/s` : '—'} />
         <MeterMeta label={t('Samples')} value={count.toLocaleString('en')} />
       </div>
@@ -56,13 +57,9 @@ function Readout() {
   );
 }
 
-// No reading yet after a change: the meter settles first (AC on auto range ~5 s, live VB-8034). Shown once the wait
-// is noticeable, so a DC change (0.1 s) does not flash it.
-function Settling() {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => { const id = setTimeout(() => setSlow(true), 700); return () => clearTimeout(id); }, []);
-  return slow && <p className="mb-2 text-center text-xs text-muted">{t('The meter is settling: the first AC reading on auto range takes about 5 s.')}</p>;
-}
+// AC volts: the reading's dB level and its settings (views/DbLevel.tsx).
+const dbReading = (s: VbState) => (s.reading && !s.reading.over ? s.reading.v : null);
+const Db = dbViews(() => useVb((s) => s.dmm.func === 'ACV'), () => useVb(dbReading), () => useVb((s) => s.dbRef), (dbRef) => useVb.getState().set({ dbRef }));
 
 function rangeText(dmm: ReturnType<typeof useVb.getState>['dmm']) {
   const spec = dmmSpec(dmm.func);
@@ -78,9 +75,10 @@ function rangeText(dmm: ReturnType<typeof useVb.getState>['dmm']) {
 function Trend() {
   const count = useVb((s) => s.dmmCount), func = useVb((s) => s.dmm.func), center = useVb((s) => s.reading?.v ?? 0);
   const lsd = useVb((s) => vb.trend.stats.lsd || dmmLsd(s.dmm.func, 0, s.dmm.auto ? null : s.dmm.range));
+  const paused = useVb((s) => s.dmmPaused);
   const manual = manualYOf(useVb((s) => s.trendY), func);
   const setManual = (r: YRange | null) => useVb.getState().set({ trendY: r && { func, ...r } });
-  return <MeterTrendViews rec={vb.trend.rec} count={count} unit={dmmSpec(func).unit} center={center} stats={vb.trend.stats} lsd={lsd}
+  return <MeterTrendViews rec={vb.trend.rec} count={count} still={paused || vb.recFull()} unit={dmmSpec(func).unit} center={center} stats={vb.trend.stats} lsd={lsd}
     manual={manual} setManual={setManual} check={(x) => unreadable(x, func)} empty={(shown) => <EmptyNote shown={shown} />} />;
 }
 
@@ -114,6 +112,7 @@ function FunctionPanel() {
   return (
     <Panel title={t('Function')}>
       <FunctionButtons funcs={DMM_FUNCS} current={func} pick={pick} />
+      <Db.Settings />
     </Panel>
   );
 }

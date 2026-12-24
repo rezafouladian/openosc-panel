@@ -8,8 +8,9 @@ import version from '../../../VERSION?raw';
 import { fmtHz } from '../../format';
 import { N_, t } from '../../i18n';
 import { Btn, ErrorNote, Menu, MenuItem, Modal } from '../../ui';
-import { LanguagePicker, ThemePicker } from '../../views/Pickers';
+import { LanguagePicker, ReadoutFonts, ThemePicker } from '../../views/Pickers';
 import { FrameRate } from '../../views/ScopeRun';
+import { ViewCatch } from '../../views/ViewCatch';
 import * as vb from '../io';
 import { useVb, type VbPage, type VbState } from '../store';
 import { VbBode } from './VbBode';
@@ -38,7 +39,7 @@ export function VbApp() {
     <div className="flex h-dvh flex-col">
       <Header />
       <main className="relative min-h-0 flex-1 overflow-auto p-4 [container:main/size]">
-        {open ? <Body /> : <Unavailable />}
+        <ViewCatch key={tab}>{open ? <Body /> : <Unavailable />}</ViewCatch>
       </main>
       <StatusBar />
       <VbErrorToast />
@@ -69,7 +70,7 @@ function Header() {
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
         <LinkStatus />
         <LanguagePicker />
-        <ThemePicker />
+        <ThemePicker><ReadoutFonts /></ThemePicker>
         <MoreMenu />
       </div>
     </header>

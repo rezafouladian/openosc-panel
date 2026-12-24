@@ -384,3 +384,9 @@ export function scaleFor(ref: number, base: string) {
   const dp = ONE_DECIMAL.includes(r) ? 1 : Math.max(0, digits - 1 - Math.floor(Math.log10(r / div) + 1e-9));
   return { div, unit: p + base, dp, lsd: div * 10 ** -dp, lsdDp: dp };
 }
+
+// A value with its prefix, four digits: "707.1 mV".
+export const siLabel = (v: number, base: string) => {
+  const s = scaleFor(v, base);
+  return `${+(v / s.div).toPrecision(4)} ${s.unit}`;
+};

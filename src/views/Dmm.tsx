@@ -1,33 +1,29 @@
 import { clsx } from 'clsx';
 import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { dmmBase, dmmLabel, dmmRangeMax, dmmScale, funcInfo, hazard, HOLD_MODES, scaleFor, type DmmFunc } from '../device';
+import { dmmBase, dmmLabel, dmmRangeMax, dmmScale, funcInfo, hazard, HOLD_MODES, siLabel, type DmmFunc } from '../device';
 import { cmdOff, deviceOf, dmmFormat, dmmNativeTc, funcGroups, useDevice } from './screens';
-import { DB_TYPES, dbLevel, fmtCharge, fmtDuration, type DmmFormat } from '../format';
+import { fmtCharge, fmtDuration, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
 import { stdDev } from '../stats';
 import * as io from '../io';
 import { acVolts, atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, setTrigSound, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
 import { REC_MAX } from '../recording';
-import { set, useDev, type Cond, type DmmFont, type State } from '../store';
+import { set, useDev, type Cond, type State } from '../store';
 import { unlockTone } from '../tone';
 import { N_, t } from '../i18n';
 import { shownArmed, Trend, unreadable, yScale, type Scale } from './DmmTrend';
-import { YInput } from './meterTrend';
+import { DbSettings, useDbText } from './DbLevel';
+import { METER_COLUMN, READOUT_FONT, UNIT_FONT, YInput } from './meterTrend';
 import { SavedOffer, SaveStatus } from './SavedRec';
 import { LoopPanel, tagTone, useLoopReadout, type LoopReadout } from './DmmLoop';
 import { mappedText, percentShown, percentText, type LoopTag } from '../loop';
-import { Btn, Panel, Refusal, Row, Seg, Select, SIDE, SPLIT, Stat, Toggle, useNow } from '../ui';
+import { Btn, Panel, Refusal, Row, Seg, SIDE, SPLIT, Stat, Toggle, useNow } from '../ui';
 
 // In the meter's key order: F1 V, F2 Ω → •)) → →| → ⊣⊢, F3 A, F4 mV → Type K (mA with the probe in
 // the mA jack: mA DC → mA AC → 4-20 mA loop from 0.23.30). A group is one button: clicking it again steps on.
 const GROUPS: DmmFunc[][] = [['VDC', 'VAC'], ['RES'], ['CONT'], ['DIOD'], ['CAP'], ['ADC', 'AAC'], ['MVDC', 'MVAC'], ['TEMP'], ['MADC', 'MAAC', 'LOOP']];
 const after = (g: DmmFunc[], id: DmmFunc) => g[(g.indexOf(id) + 1) % g.length];
-
-const siLabel = (v: number, base: string) => {
-  const s = scaleFor(v, base);
-  return `${+(v / s.div).toPrecision(4)} ${s.unit}`;
-};
 
 export function Dmm() {
   const func = useDev((s) => (shownFunc(s).tc ? 'TEMP' : s.dmm.func)); // what the readout is in
@@ -38,8 +34,7 @@ export function Dmm() {
   const recordedSc = useRecordedScale(sc);
   return (
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_320px]`}>
-      {/* Two columns: at least one screen high (100cqh: main inside its padding), the trend growing into what the other panels leave. A fixed height would end the grid there and cut the sticky sidebar when the page scrolls. */}
-      <div className="min-w-0 space-y-4 @4xl/main:flex @4xl/main:min-h-[100cqh] @4xl/main:flex-col">
+      <div className={METER_COLUMN}>
         <Readout sc={sc} />
 
         <SavedNotice />
@@ -67,10 +62,6 @@ export function Dmm() {
 }
 
 // The live reading as the meter's screen shows it, its state badges and range, secondary and resolution.
-// Sans: lighter, like the meter's own screen. Neither ships a font file to the module (system fonts there).
-export const READOUT_FONT: Record<DmmFont, string> = { MONO: 'font-mono font-bold', SANS: 'font-sans font-medium' };
-const UNIT_FONT: Record<DmmFont, string> = { MONO: 'font-mono font-semibold', SANS: 'font-sans font-medium' };
-
 function Readout({ sc }: { sc: Scale }) {
   const dmm = useDev((s) => s.dmm);
   const ranges = useDev((s) => s.ranges);
@@ -117,33 +108,7 @@ function Readout({ sc }: { sc: Scale }) {
 const dbReading = (s: State) => (s.dmm.rel ? null : (liveReading(s)?.v ?? null));
 
 function DbLevel() {
-  const type = useDev((s) => s.dmmDb);
-  const level = useDev((s) => dbLevel(dbReading(s), s.dmmDb, s.dmmDbRef));
-  return <Meta label={DB_TYPES.find((d) => d.id === type)!.label} value={level === null ? '—' : (Math.round(level * 100) / 100 || 0).toFixed(2)} />;
-}
-
-// The dB type, and dB rel's reference: the panel's own, apart from the meter's REL.
-function DbSettings() {
-  const type = useDev((s) => s.dmmDb);
-  const ref = useDev((s) => s.dmmDbRef);
-  const v = useDev(dbReading);
-  return (
-    <div className="mt-3 space-y-2">
-      <Row label={t('dB level')}>
-        <Select label={t('dB level')} value={type} options={DB_TYPES.map(({ id, label }) => ({ id, label }))} onChange={(dmmDb) => set({ dmmDb })} />
-      </Row>
-      {type === 'dBrel' && (
-        <Row label={t('Reference')}>
-          <span className="flex items-center gap-2">
-            <span className="font-mono">{ref === null ? '—' : siLabel(ref, 'V')}</span>
-            <Btn className="px-2 py-0.5" disabled={dbLevel(v, 'dBV', null) === null} title={ref === null ? t('Set the live reading as 0 dB') : undefined} onClick={() => set({ dmmDbRef: v })}>
-              {t('Set ref')}
-            </Btn>
-          </span>
-        </Row>
-      )}
-    </div>
-  );
+  return <Meta {...useDbText(useDev(dbReading), useDev((s) => s.dmmDbRef))} />;
 }
 
 // The loop's mapped value and percentage beside the current, or the current beside a scaled main reading.
@@ -401,12 +366,16 @@ function FunctionPanel() {
           );
         })}
       </div>
-      {acv && <DbSettings />}
+      {acv && <DbPanel />}
       {junctionNeeded && (
         <p className="mt-2 text-[11px] text-amber">{t('Type K needs a cold junction: enter a manual junction below, or pick MCU in MENU → Measurement → Junction source on the meter. Then press °C again.')}</p>
       )}
     </Panel>
   );
+}
+
+function DbPanel() {
+  return <DbSettings v={useDev(dbReading)} dbRef={useDev((s) => s.dmmDbRef)} setRef={(dmmDbRef) => set({ dmmDbRef })} />;
 }
 
 function RangePanel() {

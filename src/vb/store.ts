@@ -59,6 +59,7 @@ export type VbState = {
   reading: VbReading | null;
   dmmCount: number; // readings since the function changed (the trend and statistics redraw on it)
   dmmPaused: boolean;
+  dbRef: number | null; // dB rel's reference (V), for the session: gone on leaving AC volts
   trendY: { func: VbDmmFunc; lo: number; hi: number } | null; // the trend's manual Y range, in the function it was set in
   savedOffer: { func: VbDmmFunc; valid: number; last: number; known: boolean } | null; // a recording found in storage
   saveState: SaveState;
@@ -110,6 +111,7 @@ export const VB_INITIAL = {
   reading: null,
   dmmCount: 0,
   dmmPaused: false,
+  dbRef: null,
   scope: { ch: [channel(true), channel(false), channel(false), channel(false)], tdiv: 1e-3, pos: 50, trig: { type: 'edge', src: 0, level: 0, slope: 'Rising', pol: 'Positive', cmp: 'GreaterThanUpperLimit', lo: 100e-6, hi: 1e-3, pattern: PATTERN_ANY } as VbTrig, sweep: 'AUTO' as VbSweep,
     dig: { on: Array<boolean>(DIG_LINES).fill(false), threshold: 1.4 }, buses: Array<VbBus | null>(BUS_SLOTS).fill(null), deep: true },
   run: true,
@@ -148,6 +150,8 @@ export const useVb = create<VbState>((set) => ({
   patch: (k, p) => set((s) => ({ [k]: { ...s[k], ...p } }) as Partial<VbState>),
   set: (p) => set(p),
 }));
+
+useVb.subscribe((s) => { if (s.dbRef !== null && s.dmm.func !== 'ACV') s.set({ dbRef: null }); });
 
 export const patchVbChannel = (i: number, p: Partial<VbChannel>) => {
   const s = useVb.getState();

@@ -11,7 +11,7 @@ export default function SdmRoot({ onFamily }: { onFamily: (f: Family) => void })
   const link = useSdm((s) => s.link), info = useSdm((s) => s.info), error = useSdm((s) => s.error);
   const dismiss = () => useSdm.getState().set({ error: null });
   if (link === 'connected') {
-    return <InstrumentApp info={info} error={error} onDismissError={dismiss} onDisconnect={disconnect}><SdmDmm /></InstrumentApp>;
+    return <InstrumentApp meter info={info} error={error} onDismissError={dismiss} onDisconnect={disconnect}><SdmDmm /></InstrumentApp>;
   }
   return (
     <>

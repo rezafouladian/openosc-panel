@@ -1,6 +1,6 @@
 import { clsx } from 'clsx';
 import {
-  Activity, AudioWaveform, Binary, Camera, ChartSpline, Check, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
+  Activity, AudioWaveform, Binary, Camera, ChartSpline, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
   Bluetooth, FolderOpen, Heart, MoreVertical, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
 } from 'lucide-react';
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -12,9 +12,10 @@ import { choicesAt, here, linksAt, onModule, wsAddress } from './transports';
 import { N_, t } from './i18n';
 import { set, setWorkspace, unsavedData, useDev, type State } from './store';
 import { boardLabel, cmdOff, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
-import { Btn, Catch, ErrorNote, Menu, MenuItem, Modal, Seg, Toggle } from './ui';
+import { Btn, ErrorNote, Menu, MenuItem, Modal, Seg, Toggle } from './ui';
 import { ConnectFrame, saveFamily, savedFamily, VB_BUILT_IN, type Family } from './views/ConnectFrame';
-import { LanguagePicker, ThemePicker } from './views/Pickers';
+import { LanguagePicker, ReadoutFonts, ThemePicker } from './views/Pickers';
+import { ViewCatch } from './views/ViewCatch';
 
 // The VirtualBench panel (src/vb), loaded when picked; not built into the Wireless Module's page.
 const VbRoot = VB_BUILT_IN ? lazy(() => import('./vb/views/VbRoot')) : null;
@@ -26,7 +27,7 @@ const SdsRoot = VB_BUILT_IN ? lazy(() => import('./sds/views/SdsRoot')) : null;
 import { FilesDialog } from './views/Files';
 import { CalDialog } from './views/ScopeCal';
 import version from '../VERSION?raw';
-import { Dmm, READOUT_FONT } from './views/Dmm';
+import { Dmm } from './views/Dmm';
 import { DmmTest } from './views/DmmTest';
 import { Scope } from './views/Scope';
 import { ScopeDecoder } from './views/ScopeDecode';
@@ -77,15 +78,6 @@ const WORKSPACE_UI: Record<Workspace, { body: () => React.ReactNode; icon?: Reac
 const useShownWorkspace = () => useDev((s) =>
   shownWorkspace<Workspace>(WORKSPACES[s.mode].filter((w) => !workspaceOff(deviceOf(s), w.id)), s.workspace[s.mode]));
 
-// A render error in one view (an odd device reply) leaves the header, the other views and the link running.
-const viewStopped = (error: Error, reset: () => void) => (
-  <div className="mx-auto max-w-lg space-y-3 rounded-lg border border-danger/50 bg-panel p-5 text-sm">
-    <p>{t('This view stopped. The connection and the other views still work.')}</p>
-    <pre className="overflow-auto rounded bg-canvas p-2 font-mono text-xs text-danger">{error.message}</pre>
-    <Btn onClick={reset}>{t('Try again')}</Btn>
-  </div>
-);
-
 export function App() {
   const link = useDev((s) => s.link);
   const ws = useShownWorkspace(), Body = WORKSPACE_UI[ws].body;
@@ -110,7 +102,7 @@ export function App() {
         <div className="flex min-w-0 flex-1 flex-col">
           <WorkspaceRow />
           <main className="relative min-h-0 flex-1 overflow-auto p-4 [container:main/size]">
-            <Catch key={ws} fallback={viewStopped}><Body /></Catch>
+            <ViewCatch key={ws}><Body /></ViewCatch>
             {(link === 'switching' || link === 'reconnecting') && <SwitchingOverlay reconnecting={link === 'reconnecting'} />}
           </main>
         </div>
@@ -629,23 +621,5 @@ function FwDialog() {
         <Btn tone="accent" onClick={() => io.answerFw(true)}>{t('Connect anyway')}</Btn>
       </div>
     </Modal>
-  );
-}
-
-// The theme menu's choice of the multimeter readout's font.
-function ReadoutFonts() {
-  const font = useDev((s) => s.dmmFont);
-  const fonts = [{ id: 'MONO', label: t('Mono, bold') }, { id: 'SANS', label: t('Sans, medium') }] as const;
-  return (
-    <>
-      <div role="separator" className="my-1 border-t border-border" />
-      <div className="px-2 py-1 text-[11px] text-muted">{t('DMM readout font')}</div>
-      {fonts.map((item) => (
-        <MenuItem key={item.id} keepOpen onClick={() => set({ dmmFont: item.id })} pressed={item.id === font}>
-          <span className={clsx('flex-1', READOUT_FONT[item.id])}>{item.label}</span>
-          <Check size={14} className={item.id === font ? 'text-accent' : 'invisible'} />
-        </MenuItem>
-      ))}
-    </>
   );
 }

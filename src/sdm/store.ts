@@ -19,6 +19,7 @@ export type SdmState = {
   reading: SdmReading | null; // the last one
   count: number; // readings taken since the function changed
   paused: boolean;
+  dbRef: number | null; // dB rel's reference (V), for the session: gone on leaving AC volts
   saveState: SaveState;
   savedOffer: { setup: SdmSetup; valid: number; last: number; known: boolean } | null;
   restored: { valid: number; last: number } | null;
@@ -35,6 +36,7 @@ export const SDM_INITIAL = {
   reading: null as SdmReading | null,
   count: 0,
   paused: false,
+  dbRef: null as number | null,
   saveState: { kind: 'idle' } as SaveState,
   savedOffer: null,
   restored: null,
@@ -46,3 +48,5 @@ export const useSdm = create<SdmState>((set) => ({
   patch: (p) => set((s) => ({ setup: { ...s.setup, ...p } })),
   set: (p) => set(p),
 }));
+
+useSdm.subscribe((s) => { if (s.dbRef !== null && s.setup.func !== 'VAC') s.set({ dbRef: null }); });

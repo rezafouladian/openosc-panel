@@ -3,16 +3,32 @@
 // count of the recorded readings (stats.ts histogram), centred on the most common, with the readings beyond ±100 counts
 // collected in amber edge bars.
 import { clsx } from 'clsx';
-import { useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import uPlot from 'uplot';
 import { fmtStable } from '../format';
 import { N_, t } from '../i18n';
 import { axis, legendIn, legendValue, Plot } from '../Plot';
-import { histogram, heldIdx, spanAtLeast, stdDev, windowExtent, type DmmStats } from '../stats';
+import { fitTrendZoom, histogram, heldIdx, spanAtLeast, stdDev, stepTrendZoom, windowExtent, type DmmStats, type Span, type ZoomStep } from '../stats';
 import { decimate, type Recording } from '../recording';
-import { useDev } from '../store';
+import { useDev, type DmmFont } from '../store';
 import { colors } from '../theme';
-import { Panel, Seg, Stat, Toggle, useNow } from '../ui';
+import { Btn, Panel, Seg, Stat, Toggle, useNow } from '../ui';
+
+// A multimeter view's main column. Two columns: at least one screen high (100cqh: main inside its padding), the trend
+// growing into what the other panels leave. A fixed height would end the grid there and cut the sticky sidebar when the
+// page scrolls.
+export const METER_COLUMN = 'min-w-0 space-y-4 @4xl/main:flex @4xl/main:min-h-[100cqh] @4xl/main:flex-col';
+// The chart in the trend panel, growing with it. contain:size: uPlot's canvas (sized from this box) must not count as
+// content, or nothing can shrink.
+export const TREND_PLOT = 'h-64 @4xl/main:h-auto @4xl/main:min-h-64 @4xl/main:max-h-160 @4xl/main:flex-1 @4xl/main:[contain:size]';
+export function TrendBox({ children }: { children: ReactNode }) {
+  return <div className="relative @4xl/main:flex @4xl/main:flex-1 @4xl/main:flex-col">{children}</div>;
+}
+
+// The readout's font. Sans: lighter, like the ZOYI's own screen. Neither ships a font file to the module (system fonts there).
+export const READOUT_FONT: Record<DmmFont, string> = { MONO: 'font-mono font-bold', SANS: 'font-sans font-medium' };
+export const UNIT_FONT: Record<DmmFont, string> = { MONO: 'font-mono font-semibold', SANS: 'font-sans font-medium' };
 
 type Bins = ReturnType<typeof histogram>;
 const TREND_KINDS = [{ id: 'line' as const, label: N_('Line') }, { id: 'hist' as const, label: N_('Histogram') }];
@@ -61,6 +77,7 @@ export function readingRate(r: Recording) {
 // (fmtStable); OL on an overload.
 export function MeterBigValue({ value, over, unit, live, digits = 6 }: { value: number | null; over: boolean; unit: string; live: boolean; digits?: number }) {
   const prev = useRef<number | undefined>(undefined);
+  const font = useDev((s) => s.dmmFont);
   let text = '—', shown = unit;
   if (over) [text, shown] = ['OL', ''];
   else if (value !== null) {
@@ -72,13 +89,21 @@ export function MeterBigValue({ value, over, unit, live, digits = 6 }: { value: 
   const tone = over ? 'text-danger' : live ? 'text-accent' : 'text-muted';
   return (
     <div className="@container flex items-end justify-center gap-4 py-6">
-      <span className={clsx('font-mono text-[length:clamp(3rem,14cqw,7rem)] leading-none font-bold tabular-nums', tone)}
+      <span className={clsx(READOUT_FONT[font], 'text-[length:clamp(3rem,14cqw,7rem)] leading-none tabular-nums', tone)}
         style={live ? { textShadow: '0 0 28px color-mix(in srgb, var(--color-accent) var(--glow-text), transparent)' } : undefined}>
         {text}
       </span>
-      <span className="mb-2 font-mono text-3xl font-semibold text-muted">{shown}</span>
+      <span className={clsx('mb-2 text-3xl text-muted', UNIT_FONT[font])}>{shown}</span>
     </div>
   );
+}
+
+// No reading yet after a change (the meter settles first: `text`): shown once the wait is noticeable, so a quick change
+// (DC: 0.1 s) does not flash it.
+export function MeterSettling({ text }: { text: string }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const id = setTimeout(() => setSlow(true), 700); return () => clearTimeout(id); }, []);
+  return slow && <p className="mb-2 text-center text-xs text-muted">{text}</p>;
 }
 
 // A readout's details line: the label in muted, the value in mono.
@@ -92,41 +117,43 @@ export function manualYOf<T extends { func: string }>(saved: T | null | undefine
 }
 
 // The trend line: the recording's readings over time, stepped; Y auto (never narrower than ±20 counts) or a typed
-// range. `empty(shown)`: what to show over the chart (shown: it has a reading in the window).
-function MeterLine({ legend, win, rec, count, unit, lsd, manual, setManual, check, empty }: {
-  legend: RefObject<HTMLDivElement | null>; win: number; rec: Recording; count: number; unit: string; lsd: number;
-  manual: YRange | null; setManual: (r: YRange | null) => void; check: (x: number) => string | null;
-  empty: (shown: boolean) => ReactNode;
+// range (none without setManual). still: nothing is being recorded (paused, full): the chart stands at the last reading
+// and can be zoomed. `empty(shown)`: what to show over the chart (shown: it has a reading in the window, or is zoomed).
+function MeterLine({ legend, win, rec, count, still, unit, lsd, digits, manual, setManual, check, empty }: MeterLineProps & {
+  legend: RefObject<HTMLDivElement | null>; win: number; digits: number;
 }) {
   const theme = useDev((s) => s.theme);
-  const now = useNow();
-  const x1 = Math.max(now, rec.last ?? 0), x0 = win ? x1 - win : (rec.first ?? x1 - 10);
+  const now = useNow(!still), last = rec.last;
+  const w1 = still && last !== undefined ? last : Math.max(now, last ?? 0), w0 = win ? w1 - win : Math.min(rec.first ?? Infinity, w1 - 10);
+  const { zoomable, zoom, setZoom, x0, x1 } = useZoom(rec, still, w0, w1);
   const trace = useMemo(() => decimate(rec, x0, x1), [count, x0, x1]);
   const gaps = useRef(trace.gaps);
   gaps.current = trace.gaps;
-  const opts = useMemo(() => meterLineOpts({ legend, gaps, manual, lsd, unit }), [unit, theme, legend, manual?.lo, manual?.hi, lsd]);
+  const opts = useMemo(() => meterLineOpts({ legend, gaps, manual, lsd, unit, digits, zoom: zoomable ? selectZoom(rec, setZoom) : null }), [unit, digits, theme, legend, manual?.lo, manual?.hi, lsd, zoomable, rec, setZoom]);
   const [lo, hi] = windowExtent(trace.t, trace.v, x0, x1);
   const auto = () => yAuto(lo, hi, lsd);
   return <>
-    <div className="relative">
-      <Plot opts={opts} data={[trace.t, trace.v]} x={[x0, x1]} className="h-64" />
-      {empty(trace.v.some((v) => v != null))}
-      {manual && <RangeNotes manual={manual} lo={lo} hi={hi} fmt={(x) => fmtStable(x, unit, 6).text} />}
-    </div>
-    <ManualY manual={manual} setManual={setManual} sc={meterYScale(auto(), unit, 6, lsd)} auto={auto} check={check} />
+    <TrendBox>
+      <Plot opts={opts} data={[trace.t, trace.v]} x={[x0, x1]} className={TREND_PLOT} />
+      {empty(zoom !== null || trace.v.some((v) => v != null))}
+      {manual && <RangeNotes manual={manual} lo={lo} hi={hi} fmt={(x) => fmtStable(x, unit, digits).text} />}
+      {zoomable && <ZoomButtons rec={rec} view={[x0, x1]} zoomed={zoom !== null} k={(w1 - w0) / (x1 - x0)} onZoom={setZoom} />}
+    </TrendBox>
+    {setManual && check && <ManualY manual={manual} setManual={setManual} sc={meterYScale(auto(), unit, digits, lsd)} auto={auto} check={check} />}
   </>;
 }
 
 // The trend line's uPlot options, for a meter's stepped readings: X the readings' time, Y auto (never narrower than
-// ±20 counts) or `manual`; the axis in `unit` with 4 digits, the cursor's value with 6.
-function meterLineOpts({ legend, gaps, manual, lsd, unit }: {
-  legend: RefObject<HTMLDivElement | null>; gaps: RefObject<number[]>; manual: YRange | null; lsd: number; unit: string;
+// ±20 counts) or `manual`; the axis in `unit` with 4 digits, the cursor's value with `digits`. zoom: takes a drag's span.
+function meterLineOpts({ legend, gaps, manual, lsd, unit, digits, zoom }: {
+  legend: RefObject<HTMLDivElement | null>; gaps: RefObject<number[]>; manual: YRange | null; lsd: number; unit: string; digits: number;
+  zoom: ((u: uPlot) => void) | null;
 }): Omit<uPlot.Options, 'width' | 'height'> {
-  const fmt = (v: number, digits = 6) => fmtStable(v, unit, digits).text;
+  const fmt = (v: number, n = digits) => fmtStable(v, unit, n).text;
   return {
     legend: legendIn(legend),
-    hooks: { draw: [gapTicks(gaps)] },
-    cursor: { y: false, drag: { x: false }, dataIdx: (u, _s, near, x) => heldIdx(u.data[0], near, x) },
+    hooks: { draw: [gapTicks(gaps)], setSelect: zoom ? [zoom] : [] },
+    cursor: { y: false, drag: { x: zoom !== null, setScale: false }, dataIdx: (u, _s, near, x) => heldIdx(u.data[0], near, x) },
     scales: { x: { time: true, auto: false }, y: { range: manual ? [manual.lo, manual.hi] : (_u, mn, mx) => yAuto(mn, mx, lsd) } },
     axes: [{ ...axis(), space: 70 }, { ...axis(), size: 80, values: (_u, ticks) => ticks.map((v) => fmt(v, 4)) }],
     series: [{}, { label: t('Reading'), value: legendValue((v) => fmt(v)), stroke: colors().accent, width: 1.5, paths: METER_STEPS, points: { show: false } }],
@@ -169,26 +196,29 @@ export function FunctionButtons<T extends string>({ funcs, current, pick }: { fu
 }
 
 // The trend's two views: the line (the recording, `rec`, in `unit`) and the distribution of `stats` around `center`.
-// `manual` / `setManual`: the line's typed Y range; `check` refuses one the meter cannot read; `empty(shown)`: what to
+// `manual` / `setManual`: the line's typed Y range (left out: auto only); `check` refuses one the meter cannot read; `empty(shown)`: what to
 // show over an empty chart.
-export function MeterTrendViews({ rec, count, unit, center, stats, lsd, manual, setManual, check, empty, digits = 6 }: {
-  rec: Recording; count: number; unit: string; center: number; stats: DmmStats; lsd: number;
-  manual: YRange | null; setManual: (r: YRange | null) => void; check: (x: number) => string | null;
-  empty: (shown: boolean) => ReactNode; digits?: number;
-}) {
+type MeterLineProps = {
+  rec: Recording; count: number; still: boolean; unit: string; lsd: number;
+  manual: YRange | null; setManual?: (r: YRange | null) => void; check?: (x: number) => string | null;
+  empty: (shown: boolean) => ReactNode;
+};
+export function MeterTrendViews({ center, stats, digits = 6, ...line }: MeterLineProps & { center: number; stats: DmmStats; digits?: number }) {
+  const { unit, count } = line;
   return <MeterTrend
-    line={(legend, win) => <MeterLine legend={legend} win={win} rec={rec} count={count} unit={unit} lsd={lsd} manual={manual} setManual={setManual} check={check} empty={empty} />}
+    line={(legend, win) => <MeterLine key={win} legend={legend} win={win} digits={digits} {...line} />}
     hist={(legend) => <MeterDistribution legend={legend} stats={stats} center={center} unit={unit} digits={digits} count={count} />} />;
 }
 
 // The trend panel: Trend (line, with its time window, seconds, 0 all) or Distribution; the chart's legend in its header.
-export function TrendPanel({ kind, setKind, win, setWin, legend, className, children }: {
+export function TrendPanel({ kind, setKind, win, setWin, legend, children }: {
   kind: TrendKind; setKind: (k: TrendKind) => void; win: number; setWin: (w: number) => void;
-  legend: React.RefObject<HTMLDivElement | null>; className?: string; children: React.ReactNode;
+  legend: React.RefObject<HTMLDivElement | null>; children: React.ReactNode;
 }) {
   return (
+    // The plot's 40 rem cap plus the panel's header and controls (~8 rem): at the cap the spare space goes below Statistics.
     <Panel
-      className={className}
+      className="@4xl/main:flex @4xl/main:max-h-192 @4xl/main:flex-1 @4xl/main:flex-col"
       title={kind === 'line' ? t('Trend') : t('Distribution')}
       right={
         <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -209,7 +239,7 @@ export function TrendPanel({ kind, setKind, win, setWin, legend, className, chil
 type Legend = RefObject<HTMLDivElement | null>;
 // The readings as steps: each held until the next.
 export const METER_STEPS = uPlot.paths.stepped!({ align: 1 });
-export function MeterTrend({ line, hist }: { line: (legend: Legend, win: number) => ReactNode; hist: (legend: Legend) => ReactNode }) {
+function MeterTrend({ line, hist }: { line: (legend: Legend, win: number) => ReactNode; hist: (legend: Legend) => ReactNode }) {
   const [kind, setKind] = useState<TrendKind>('line');
   const [win, setWin] = useState(60);
   const legend = useRef<HTMLDivElement>(null);
@@ -218,7 +248,7 @@ export function MeterTrend({ line, hist }: { line: (legend: Legend, win: number)
 
 // One bar per display count (stats.lsd), labelled in the prefix of the most common value; centred on `center` (the
 // latest reading). `count` redraws it.
-export function MeterDistribution({ legend, stats, center, unit, digits, count }: {
+function MeterDistribution({ legend, stats, center, unit, digits, count }: {
   legend: Legend; stats: DmmStats; center: number; unit: string; digits: number; count: number;
 }) {
   const theme = useDev((s) => s.theme);
@@ -228,7 +258,7 @@ export function MeterDistribution({ legend, stats, center, unit, digits, count }
   const dp = Math.max(0, Math.round(-Math.log10((stats.lsd || 1) / div)));
   const opts = useMemo(() => ({ ...histOpts((v) => (v / div).toFixed(dp), shown), legend: legendIn(legend) }), [div, dp, shown, theme, legend]);
   return <>
-    <Plot opts={opts} data={histData(bins)} className="h-64" />
+    <TrendBox><Plot opts={opts} data={histData(bins)} className={TREND_PLOT} /></TrendBox>
     <p className="mt-3 text-[11px] text-muted">{histNote(bins, stats.n)}</p>
   </>;
 }
@@ -323,6 +353,40 @@ export function YInput({ label, v, sc, onCommit, disabled }: { label: string; v:
       <span className="text-muted">{sc.unit}</span>
       {note && <span role="alert" className="text-[11px] text-danger">{note}</span>}
     </label>
+  );
+}
+
+// Zoom of a stopped line view: a span inside the recording, or null for the time window. It ends when the view
+// can't zoom (it records, was cleared, shows the Histogram); a window pick ends it in the caller.
+export function useZoom(rec: Recording, stopped: boolean, w0: number, w1: number) {
+  const zoomable = stopped && rec.length > 0;
+  const [zoom, setZoom] = useState<Span | null>(null);
+  useEffect(() => { if (!zoomable) setZoom(null); }, [zoomable]);
+  const [x0, x1] = (zoomable && zoom) || [w0, w1];
+  return { zoomable, zoom: zoomable ? zoom : null, setZoom, x0, x1 };
+}
+
+// uPlot's drag selection (mouse only) as a zoom. `setScale: false` leaves the x scale to the `x` prop; a click
+// (under 2 px) selects nothing.
+export const selectZoom = (rec: Recording, setZoom: (z: Span) => void) => (u: uPlot) => {
+  const { left, width } = u.select;
+  if (width >= 2) setZoom(fitTrendZoom([u.posToVal(left, 'x'), u.posToVal(left + width, 'x')], rec.first!, rec.last!));
+  u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
+};
+
+// The zoom on a stopped recording without a mouse (iPad): from the zoom, or the time window shown. className: its
+// left end, clear of the Y axis.
+export function ZoomButtons({ rec, view, zoomed, k, onZoom, className = 'left-22' }: { rec: Recording; className?: string; view: Span; zoomed: boolean; k: number; onZoom: (z: Span | null) => void }) {
+  const step = (s: ZoomStep) => onZoom(stepTrendZoom(view, s, rec.first!, rec.last!));
+  return (
+    <span className={clsx('absolute top-1 z-10 flex items-center gap-1', className)}>
+      <Btn onClick={() => step('left')} title={t('Earlier in time')}><ChevronLeft size={13} /></Btn>
+      <Btn onClick={() => step('right')} title={t('Later in time')}><ChevronRight size={13} /></Btn>
+      <Btn onClick={() => step('out')} title={t('Zoom out')}>−</Btn>
+      <Btn onClick={() => step('in')} title={t('Zoom in (or drag across the plot)')}>+</Btn>
+      {zoomed && <Btn onClick={() => onZoom(null)} title={t('Back to the time window')}>{t('Reset')}</Btn>}
+      {zoomed && <span className="font-mono text-[11px] text-muted">{t('zoom ×{k}', { k: k >= 10 ? Math.round(k) : +k.toPrecision(2) })}</span>}
+    </span>
   );
 }
 

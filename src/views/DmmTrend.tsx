@@ -1,20 +1,19 @@
 // The multimeter's trend chart: Line over the recording's time (window, zoom) or Histogram of its values.
-import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import uPlot from 'uplot';
 import { dmmBase, dmmLabel, dmmLimits, type dmmScale, type DmmFunc } from '../device';
 import { deviceOf, dmmCounts } from './screens';
 import { dmmRangeText, fmtStable } from '../format';
 import type { TcType } from '../thermocouple';
-import { fitLevels, fitTrendZoom, heldIdx, histogram, stepTrendZoom, windowExtent, type Span, type ZoomStep } from '../stats';
+import { fitLevels, heldIdx, histogram, windowExtent, type Span } from '../stats';
 import { chartKey, dmmPreview, dmmRec, liveReading, liveTrig, shownFunc } from '../dmmlog';
 import { axis, legendIn, legendValue, Plot } from '../Plot';
 import { decimate, type Trace } from '../recording';
 import { NO_TRIG, useDev, type State, type Trig } from '../store';
 import { colors } from '../theme';
 import { t } from '../i18n';
-import { Btn, useNow } from '../ui';
-import { ChartNote, gapTicks, histData, histNote, histOpts, ManualY, METER_STEPS, RangeNotes, TrendPanel, yAuto, type TrendKind, type YRange } from './meterTrend';
+import { useNow } from '../ui';
+import { ChartNote, gapTicks, histData, histNote, histOpts, ManualY, METER_STEPS, RangeNotes, selectZoom, TREND_PLOT, TrendBox, TrendPanel, useZoom, yAuto, ZoomButtons, type TrendKind, type YRange } from './meterTrend';
 
 const CLOCK = uPlot.fmtDate('{HH}:{mm}:{ss}');
 // uPlot picks the tick step from these (whole seconds: readings come ~3/s) and formats with its
@@ -42,7 +41,7 @@ export function Trend({ sc }: { sc: Scale }) {
   const legend = useRef<HTMLDivElement>(null);
   const theme = useDev((s) => s.theme);
   const { end, live, x0: w0, x1: w1 } = useTimeWindow(win);
-  const { zoomable, zoom, setZoom, x0, x1 } = useZoom(kind === 'line' && !live, w0, w1);
+  const { zoomable, zoom, setZoom, x0, x1 } = useZoom(dmmRec, kind === 'line' && !live, w0, w1);
   // `recRev` is the recording's change signal: `dmmRec` itself keeps its identity.
   const trace = useMemo(() => decimate(dmmRec, x0, x1), [recRev, x0, x1]);
   const preview = usePreview(kind === 'line', x0, x1);
@@ -64,15 +63,13 @@ export function Trend({ sc }: { sc: Scale }) {
   );
 
   return (
-    // The plot's 40 rem cap plus the panel's header and controls (~8 rem): at the cap the spare space goes below Statistics.
-    <TrendPanel className="@4xl/main:flex @4xl/main:max-h-192 @4xl/main:flex-1 @4xl/main:flex-col" legend={legend}
+    <TrendPanel legend={legend}
       kind={kind} setKind={setKind} win={win} setWin={(trendWin) => { setZoom(null); useDev.getState().set({ trendWin }); }}>
-      <div className="relative @4xl/main:flex @4xl/main:flex-1 @4xl/main:flex-col">
-        {/* contain:size: uPlot's canvas (sized from this box) must not count as content, or nothing can shrink. */}
-        <Plot opts={opts} data={data} x={kind === 'line' ? [x0, x1] : undefined} className="h-64 @4xl/main:h-auto @4xl/main:min-h-64 @4xl/main:max-h-160 @4xl/main:flex-1 @4xl/main:[contain:size]" />
+      <TrendBox>
+        <Plot opts={opts} data={data} x={kind === 'line' ? [x0, x1] : undefined} className={TREND_PLOT} />
         <ChartNotes manual={kind === 'line' ? manual : null} trace={trace} x0={x0} x1={x1} sc={sc} top={kind === 'line'} />
-        {zoomable && <ZoomButtons view={[x0, x1]} zoomed={zoom !== null} k={(w1 - w0) / (x1 - x0)} onZoom={setZoom} />}
-      </div>
+        {zoomable && <ZoomButtons view={[x0, x1]} zoomed={zoom !== null} k={(w1 - w0) / (x1 - x0)} onZoom={setZoom} rec={dmmRec} className="left-19" />}
+      </TrendBox>
       {kind === 'line' ? (
         <ManualY manual={manual} setManual={setManual} sc={yScale(sc)} auto={() => yAuto(...windowExtent(trace.t, trace.v, x0, x1), sc.lsd)}
           check={(x) => unreadable(x, chartFunc(useDev.getState()))} />
@@ -103,7 +100,7 @@ function usePreview(line: boolean, x0: number, x1: number) {
 }
 
 const lineHooks = (gaps: RefObject<number[]>, levels: ReturnType<typeof useLevels>, setZoom: (z: Span) => void): uPlot.Hooks.Arrays => ({
-  ready: [levels.bind], draw: [gapTicks(gaps), drawLevels(levels.drawn)], setSelect: [selectZoom(setZoom)],
+  ready: [levels.bind], draw: [gapTicks(gaps), drawLevels(levels.drawn)], setSelect: [selectZoom(dmmRec, setZoom)],
 });
 
 // A trigger level as the chart draws it.
@@ -201,39 +198,6 @@ function useTimeWindow(win: number) {
   const end = !live && last !== undefined ? last : Math.max(now, last ?? 0), t0 = Math.min(first ?? end, p0 ?? end);
   const x0 = win ? Math.max(t0, end - win) : t0, x1 = win ? x0 + win : Math.max(end, t0 + 10);
   return { end, live, x0, x1 };
-}
-
-// Zoom of the stopped Line view: a span inside the recording, or null for the time window. It ends when the
-// view can't zoom (logging, armed, Clear data, Histogram) and on a window pick.
-function useZoom(stopped: boolean, w0: number, w1: number) {
-  const zoomable = stopped && dmmRec.length > 0;
-  const [zoom, setZoom] = useState<Span | null>(null);
-  useEffect(() => { if (!zoomable) setZoom(null); }, [zoomable]);
-  const [x0, x1] = (zoomable && zoom) || [w0, w1];
-  return { zoomable, zoom: zoomable ? zoom : null, setZoom, x0, x1 };
-}
-
-// uPlot's drag selection (mouse only) as a zoom. `setScale: false` leaves the x scale to the `x` prop; a click
-// (under 2 px) selects nothing.
-const selectZoom = (setZoom: (z: Span) => void) => (u: uPlot) => {
-  const { left, width } = u.select;
-  if (width >= 2) setZoom(fitTrendZoom([u.posToVal(left, 'x'), u.posToVal(left + width, 'x')], dmmRec.first!, dmmRec.last!));
-  u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
-};
-
-// The zoom on a stopped recording without a mouse (iPad): from the zoom, or the time window shown.
-function ZoomButtons({ view, zoomed, k, onZoom }: { view: Span; zoomed: boolean; k: number; onZoom: (z: Span | null) => void }) {
-  const step = (s: ZoomStep) => onZoom(stepTrendZoom(view, s, dmmRec.first!, dmmRec.last!));
-  return (
-    <span className="absolute top-1 left-19 z-10 flex items-center gap-1">
-      <Btn onClick={() => step('left')} title={t('Earlier in time')}><ChevronLeft size={13} /></Btn>
-      <Btn onClick={() => step('right')} title={t('Later in time')}><ChevronRight size={13} /></Btn>
-      <Btn onClick={() => step('out')} title={t('Zoom out')}>−</Btn>
-      <Btn onClick={() => step('in')} title={t('Zoom in (or drag across the plot)')}>+</Btn>
-      {zoomed && <Btn onClick={() => onZoom(null)} title={t('Back to the time window')}>{t('Reset')}</Btn>}
-      {zoomed && <span className="font-mono text-[11px] text-muted">{t('zoom ×{k}', { k: k >= 10 ? Math.round(k) : +k.toPrecision(2) })}</span>}
-    </span>
-  );
 }
 
 // Text over the plot: how to fill an empty chart, and which side of a manual Y range cuts readings off.

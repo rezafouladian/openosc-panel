@@ -1,16 +1,18 @@
 // Pickers shared by the ZOYI, VirtualBench and Tektronix panels: the header's language and theme menus, the scopes'
 // interpolation and cursors.
 import { Check, Crosshair, Languages, Palette } from 'lucide-react';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import type { Interp } from '../frame';
 import { language, LANGUAGES, N_, setLanguage, t } from '../i18n';
-import { THEMES, useDev } from '../store';
+import { set, THEMES, useDev } from '../store';
 import { setTheme } from '../theme';
 import type { CursorMode } from '../store';
 import { Menu, MenuItem, Row, Seg, SegOrSelect } from '../ui';
 import { CURSOR_OPTS } from './cursors';
+import { READOUT_FONT } from './meterTrend';
 
-// children: more choices of looks under the themes (the ZOYI's readout font).
+// children: more choices of looks under the themes (ReadoutFonts, where a multimeter is).
 export function ThemePicker({ children }: { children?: ReactNode }) {
   const choice = useDev((s) => s.themeChoice);
   const items = [{ id: 'system', label: t('System'), kind: t('auto') } as const, ...THEMES.map((theme) => ({ ...theme, label: t(theme.label), kind: t(theme.kind) }))];
@@ -26,6 +28,24 @@ export function ThemePicker({ children }: { children?: ReactNode }) {
       ))}
       {children}
     </Menu>
+  );
+}
+
+// The theme menu's choice of the multimeter readout's font (every meter's: views/meterTrend.tsx READOUT_FONT).
+export function ReadoutFonts() {
+  const font = useDev((s) => s.dmmFont);
+  const fonts = [{ id: 'MONO', label: t('Mono, bold') }, { id: 'SANS', label: t('Sans, medium') }] as const;
+  return (
+    <>
+      <div role="separator" className="my-1 border-t border-border" />
+      <div className="px-2 py-1 text-[11px] text-muted">{t('DMM readout font')}</div>
+      {fonts.map((item) => (
+        <MenuItem key={item.id} keepOpen onClick={() => set({ dmmFont: item.id })} pressed={item.id === font}>
+          <span className={clsx('flex-1', READOUT_FONT[item.id])}>{item.label}</span>
+          <Check size={14} className={item.id === font ? 'text-accent' : 'invisible'} />
+        </MenuItem>
+      ))}
+    </>
   );
 }
 

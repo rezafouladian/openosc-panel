@@ -5,8 +5,9 @@ import { Activity, AudioWaveform, Gauge, LogOut, MoreVertical, Power } from 'luc
 import version from '../../../VERSION?raw';
 import { N_, t } from '../../i18n';
 import { ErrorNote, Menu, MenuItem } from '../../ui';
-import { LanguagePicker, ThemePicker } from '../../views/Pickers';
+import { LanguagePicker, ReadoutFonts, ThemePicker } from '../../views/Pickers';
 import { FrameRate } from '../../views/ScopeRun';
+import { ViewCatch } from '../../views/ViewCatch';
 import { disconnect } from '../io';
 import { useTek, type TekPage } from '../store';
 import { TekAfgView } from './TekAfg';
@@ -40,14 +41,14 @@ export function TekApp() {
             <span className="text-muted max-md:hidden">{info?.model}</span>
           </span>
           <LanguagePicker />
-          <ThemePicker />
+          <ThemePicker>{info?.dvm && <ReadoutFonts />}</ThemePicker>
           <Menu id="tek-more-menu" trigger={<MoreVertical size={14} />} title={t('More')} className="w-56 text-sm">
             <MenuItem danger onClick={disconnect}><LogOut size={14} /> {t('Disconnect')}</MenuItem>
           </Menu>
         </div>
       </header>
       <main className="relative min-h-0 flex-1 overflow-auto p-4 [container:main/size]">
-        <Body />
+        <ViewCatch key={tab}><Body /></ViewCatch>
       </main>
       <footer className="flex items-center justify-between border-t border-border bg-panel px-4 py-1 font-mono text-[11px] text-muted">
         <span>{info?.via === 'usb' ? 'USB (USBTMC)' : `${t('Network')} (${info?.link ?? 'bridge'})`} · <FrameRate count={framesRead} /></span>

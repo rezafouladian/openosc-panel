@@ -16,6 +16,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Every reading since the mode or source changed (or Clear), up to REC_MAX; key: the mode and source recorded.
 export const dvmTrend = { rec: new Recording(), key: '', mode: 'DC' as TekDvmMode, stats: emptyStats() as DmmStats };
+export const dvmFull = () => dvmTrend.rec.length >= REC_MAX;
 const keyOf = () => `${get().dvm.mode}:${get().dvm.src}`;
 
 // After the panel's own DVM change: readings within SETTLE_MS are the old mode's. Ranging: auto range moved the V/div
@@ -47,17 +48,25 @@ export function showDvmEvents(events: string[]) {
   if (text !== get().dvmNote) set({ dvmNote: text });
 }
 
-// One reading, at most every PACE_MS; false: the DVM is off (nothing read). Events are read when *ESR? has any and
+// A pause is a gap in the recording: the line must not join across it.
+export function pauseDvm(dvmPaused: boolean) {
+  if (dvmPaused && !dvmFull()) dvmTrend.rec.gap(Date.now() / 1000);
+  set({ dvmPaused, dvmRanging: false });
+}
+
+// One reading, at most every PACE_MS; false: the DVM is off or paused (nothing read). Events are read when *ESR? has any and
 // passed to `report` (the DVM's qualifiers go back to showDvmEvents, the rest are errors).
 export async function readDvm(c: TekConn, report: (events: string[]) => void): Promise<boolean> {
   const d = get().dvm;
   if (d.mode === 'OFF') return false;
+  if (get().dvmPaused) { if (dvmTrend.key !== keyOf()) clearDvm(); return false; } // the held chart is of the old mode
   const wait = lastAt + PACE_MS - performance.now();
   if (wait > 0) await sleep(wait);
   lastAt = performance.now();
   const u = await c.query(dvmReadQuery(d));
   const r = dvmReadingOf(u, d);
   if (r.esr & 0x3c) report(await c.errors());
+  if (get().dvmPaused) return true; // paused while it was on its way
   if (get().dvm === d || JSON.stringify(get().dvm) === JSON.stringify(d)) take(r); // else of the old settings
   return true;
 }
@@ -78,7 +87,7 @@ function take(r: TekDvmReading) {
 
 // A reading into the recording: none (9.91E+37) or ranging is a gap.
 function record(v: number | null, lsd: number, ranging: boolean) {
-  if (dvmTrend.rec.length >= REC_MAX) return;
+  if (dvmFull()) return;
   const at = Date.now() / 1000;
   if (v === null || ranging) { dvmTrend.rec.gap(at); return; }
   dvmTrend.rec.push(at, v);

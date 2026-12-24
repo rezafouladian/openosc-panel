@@ -6,16 +6,18 @@ import version from '../../VERSION?raw';
 import { t } from '../i18n';
 import { ErrorNote, Menu, MenuItem } from '../ui';
 import { FrameRate } from './ScopeRun';
-import { LanguagePicker, ThemePicker } from './Pickers';
+import { LanguagePicker, ReadoutFonts, ThemePicker } from './Pickers';
+import { ViewCatch } from './ViewCatch';
 
 type InstrumentInfo = { model?: string; serial?: string; fw?: string; link?: string };
 
-export function InstrumentApp({ info, error, onDismissError, onDisconnect, frames, children }: {
+export function InstrumentApp({ info, error, onDismissError, onDisconnect, frames, meter, children }: {
   info: InstrumentInfo | null;
   error: string | null;
   onDismissError: () => void;
   onDisconnect: () => void;
   frames?: () => number;
+  meter?: boolean; // a multimeter: the theme menu has its readout's font
   children: ReactNode;
 }) {
   return (
@@ -33,14 +35,14 @@ export function InstrumentApp({ info, error, onDismissError, onDisconnect, frame
             <span className="text-muted max-md:hidden">{info?.model}</span>
           </span>
           <LanguagePicker />
-          <ThemePicker />
+          <ThemePicker>{meter && <ReadoutFonts />}</ThemePicker>
           <Menu id="instrument-more-menu" trigger={<MoreVertical size={14} />} title={t('More')} className="w-56 text-sm">
             <MenuItem danger onClick={onDisconnect}><LogOut size={14} /> {t('Disconnect')}</MenuItem>
           </Menu>
         </div>
       </header>
       <main className="relative min-h-0 flex-1 overflow-auto p-4 [container:main/size]">
-        {children}
+        <ViewCatch only>{children}</ViewCatch>
       </main>
       <footer className="flex items-center justify-between border-t border-border bg-panel px-4 py-1 font-mono text-[11px] text-muted">
         <span>{info?.link?.startsWith('USB') ? info.link : `${t('Network')} (${info?.link ?? 'bridge'})`}{frames && <> · <FrameRate count={frames} /></>}</span>

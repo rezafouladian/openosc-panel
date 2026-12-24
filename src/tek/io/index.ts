@@ -162,7 +162,7 @@ export async function dvmReset() {
     fail(errText(e));
   }
 }
-export { dvmCsv, dvmTrend } from './dvm';
+export { dvmCsv, dvmFull, dvmTrend, pauseDvm } from './dvm';
 
 export async function force() {
   try {

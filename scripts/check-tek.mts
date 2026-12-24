@@ -8,7 +8,7 @@ import { fakeWebUsb, noWebUsb } from './fake-usbtmc.mts';
 import { localBridge } from './fake-net.mts';
 import { logicAt, logicBit } from '../src/lanes.ts';
 import { AFG_FUNCS, afgCommands, afgFn, afgOf, bandwidths, dvmCommands, dvmOf, dvmReadingOf, dvmReadQuery, isMeasEvent, DIG_SRC, digLogic, digOf, trigSrcOf, MATH_KEY, chOf, columns, curveFrame, preamble, preambleFits, recordWindow, scpiCut, screenWindow, settingCommands, stepIn, takenWith, TDIVS, units, vdivs, viewWindow, zoomOf, zoomRange, zoomScales, type TekAfg, type TekScope } from '../src/tek/model.ts';
-import { autoset, connect, csvParts, disconnect, dvmCsv, dvmReset, dvmTrend, force, scopeData, setRun } from '../src/tek/io/index.ts';
+import { autoset, connect, csvParts, disconnect, dvmCsv, dvmReset, dvmTrend, force, pauseDvm, scopeData, setRun } from '../src/tek/io/index.ts';
 import { patchTekChannel, patchTekDig, patchTekTrig, TEK_INITIAL, useTek } from '../src/tek/store.ts';
 import { rpcCall, rpcCut, rpcResults } from '../src/tek/io/vxi11.ts';
 import { levelRange, tekDragPatch, tekHandles, tekWheel, trigAt } from '../src/tek/views/tekHandles.ts';
@@ -690,7 +690,29 @@ globalThis.WebSocket = class extends Plain {
     near(tek().dvmReading!.freq!, 1000, 1, 'its frequency beside it');
     near(dvmTrend.stats.mean, 0.7071, 0.002, 'recorded');
     assert.equal(tek().error, null, 'the DVM\'s events (2224 at each change) are no error');
+    // Pause: one gap, nothing read or recorded; Resume goes on. A mode change while paused drops the old mode's chart.
+    const unit = fake.unit;
+    let reads = 0;
+    fake.unit = function (text) { if (/DVM:MEASUrement:VALue\?/i.test(text)) reads++; return unit.call(this, text); };
+    await until(() => reads > 1, 'the DVM reads counted', 3000);
+    pauseDvm(true);
+    const held = tek().dvmCount, len = dvmTrend.rec.length;
+    reads = 0;
+    assert.ok(Number.isNaN(dvmTrend.rec.v(len - 1)), 'a pause breaks the line');
+    await new Promise((r) => setTimeout(r, 600));
+    assert.deepEqual([tek().dvmCount, dvmTrend.rec.length], [held, len], 'nothing recorded while paused');
+    assert.ok(reads <= 1, `the DVM is not read while paused (one may be on its way): ${reads}`);
+    fake.unit = unit;
+    pauseDvm(false);
+    await until(() => tek().dvmCount > held + 1, 'readings resume', 3000);
+    // dB rel's reference: kept in AC RMS, gone on leaving it.
+    tek().set({ dbRef: 0.5 });
+    assert.equal(tek().dbRef, 0.5);
+    pauseDvm(true);
     tek().patch('dvm', { mode: 'DC' });
+    assert.equal(tek().dbRef, null, 'the dB reference is gone with AC RMS');
+    await until(() => dvmTrend.rec.length === 0 && tek().dvmReading === null, 'the AC chart is not shown as DC while paused', 3000);
+    pauseDvm(false);
     await until(() => tek().dvmReading?.v != null && Math.abs(tek().dvmReading!.v! - 0.5) < 0.01 && dvmTrend.key === 'DC:3', 'DC 0.5 V, a new recording', 5000);
     assert.ok(dvmTrend.stats.n < 10 && Math.abs(dvmTrend.stats.mean - 0.5) < 0.01, 'the AC readings are not in it');
     assert.equal(tek().dvmReading?.freq, null, 'no frequency asked of DC');

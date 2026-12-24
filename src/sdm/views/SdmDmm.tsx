@@ -1,14 +1,15 @@
 // The Siglent SDM3055 multimeter: readout, trend, statistics; function, range, NPLC and NULL on the side, laid out as
 // the VirtualBench's and ZOYI's multimeter views (views/Dmm.tsx, vb/views/VbDmm.tsx).
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { MeterRecording, SavedOffer } from '../../views/SavedRec';
+import { dbViews } from '../../views/DbLevel';
 import { fmtCharge, fmtStable, parseR } from '../../format';
 import { t } from '../../i18n';
 import { Btn, Panel, Refusal, Row, Seg, SIDE, SiField, SPLIT, Stat, Toggle } from '../../ui';
-import { MeterEmptyNote, FunctionButtons, manualYOf, MeterBadges, MeterBigValue, MeterMeta, MeterStats, MeterTrendViews, readingRate, type YRange } from '../../views/meterTrend';
+import { MeterEmptyNote, FunctionButtons, manualYOf, METER_COLUMN, MeterBadges, MeterBigValue, MeterMeta, MeterSettling, MeterStats, MeterTrendViews, readingRate, type YRange } from '../../views/meterTrend';
 import * as sdm from '../io';
 import { CONT_OHMS, rangeUnit, readingUnit, voltageInput, sdmSpec, SDM_FUNCS, SDM_NPLCS, type SdmFunc } from '../model';
-import { useSdm } from '../store';
+import { useSdm, type SdmState } from '../store';
 
 const DIGITS = 6; // 5½ digits
 const si = (v: number, unit: string, digits = DIGITS) => fmtStable(v, unit, digits).text;
@@ -16,7 +17,7 @@ const si = (v: number, unit: string, digits = DIGITS) => fmtStable(v, unit, digi
 export function SdmDmm() {
   return (
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_320px]`}>
-      <div className="min-w-0 space-y-4">
+      <div className={METER_COLUMN}>
         <Readout />
         <SavedNotice />
         <Trend />
@@ -42,12 +43,13 @@ function Readout() {
   return (
     <Panel title={t(spec.label)} right={<MeterBadges auto={setup.auto && spec.ranges.length > 0} rel={setup.null} paused={paused} live={live} />}>
       <MeterBigValue value={reading?.v ?? null} over={reading?.over ?? false} unit={readingUnit(setup)} live={live} />
-      {reading === null && !paused && <Settling />}
+      {reading === null && !paused && <MeterSettling text={t('The meter is settling: the first reading after a change can take a few seconds.')} />}
       {setup.func === 'CONT' && live && reading.v! < setup.cont && <p className="mb-2 text-center text-sm font-semibold text-success">{t('Continuity: below {ohms} Ω', { ohms: setup.cont })}</p>}
       <div className="flex flex-wrap justify-around gap-x-4 gap-y-1 border-t border-border pt-3 text-xs">
         {spec.ranges.length > 0 && <MeterMeta label={voltageInput(setup.func) ? t('Input range') : t('Range')} value={rangeText(setup.func, setup.auto, setup.range)} />}
         {setup.func === 'VDC' && <MeterMeta label={t('Input')} value={setup.hiZ && setup.range <= 2 ? '10 GΩ' : '10 MΩ'} />}
         {spec.nplc && <MeterMeta label="NPLC" value={String(setup.nplc)} />}
+        <Db.Level />
         <MeterMeta label={t('Rate')} value={perSecond ? `${perSecond.toFixed(1)}/s` : '—'} />
         <MeterMeta label={t('Samples')} value={count.toLocaleString('en')} />
       </div>
@@ -55,13 +57,9 @@ function Readout() {
   );
 }
 
-// No reading yet after a change: shown once the wait is noticeable (as the VirtualBench meter's), so a quick DC change
-// does not flash it.
-function Settling() {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => { const id = setTimeout(() => setSlow(true), 700); return () => clearTimeout(id); }, []);
-  return slow && <p className="mb-2 text-center text-xs text-muted">{t('The meter is settling: the first reading after a change can take a few seconds.')}</p>;
-}
+// AC volts: the reading's dB level and its settings (views/DbLevel.tsx); none under NULL, a difference.
+const dbReading = (s: SdmState) => (s.setup.null ? null : (s.reading?.v ?? null));
+const Db = dbViews(() => useSdm((s) => s.setup.func === 'VAC'), () => useSdm(dbReading), () => useSdm((s) => s.dbRef), (dbRef) => useSdm.getState().set({ dbRef }));
 
 function rangeText(func: SdmFunc, auto: boolean, range: number) {
   const r = si(range, rangeUnit(func), 3);
@@ -74,7 +72,7 @@ function Trend() {
   const lsd = useSdm(() => sdm.trend.stats.lsd || 1);
   const manual = manualYOf(useSdm((s) => s.trendY), func);
   const setManual = (r: YRange | null) => useSdm.getState().set({ trendY: r && { func, ...r } });
-  return <MeterTrendViews rec={sdm.trend.rec} count={count} unit={readingUnit(setup)} center={center} stats={sdm.trend.stats} lsd={lsd}
+  return <MeterTrendViews rec={sdm.trend.rec} count={count} still={paused || sdm.recFull()} unit={readingUnit(setup)} center={center} stats={sdm.trend.stats} lsd={lsd}
     manual={manual} setManual={setManual} check={(x) => unreadable(x, func)}
     empty={(shown) => <MeterEmptyNote shown={shown} offered={!!savedOffer} paused={paused} over={!!reading?.over} full={sdm.recFull()} />} />;
 }
@@ -102,6 +100,7 @@ function FunctionPanel() {
   return (
     <Panel title={t('Function')}>
       <FunctionButtons funcs={SDM_FUNCS} current={func} pick={sdm.setFunc} />
+      <Db.Settings />
     </Panel>
   );
 }
