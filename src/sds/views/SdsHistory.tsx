@@ -1,5 +1,5 @@
 import { t } from '../../i18n';
-import { HistorySteps } from '../../views/HistorySteps';
+import { historyKey, HistorySteps } from '../../views/HistorySteps';
 import { ChannelHistory } from '../../views/refMenu';
 import { PersistPick } from '../../views/ScopePersist';
 import { clearHistory, clearPersist, clearRef, freezeRef, loadRefCsv, sdsData, showHistory } from '../io';
@@ -11,17 +11,9 @@ const api = { scopeData: sdsData, clearHistory, clearRef, freezeRef, loadRefCsv 
 const steps = () => get().scope.trigMode === 'STOPPED' && sdsData.history.length > 1;
 const step = (d: number) => showHistory(get().back + d);
 
-export function historyKey(e: KeyboardEvent) {
+export function otherKey(e: KeyboardEvent) {
   if (e.key === 'Escape') setZoom(1, 0.5);
-  if (!steps()) return;
-  switch (e.code) {
-    case 'Comma': step(1); break;
-    case 'Period': step(-1); break;
-    case 'Home': showHistory(Infinity); break;
-    case 'End': showHistory(0); break;
-    default: return;
-  }
-  e.preventDefault();
+  if (steps()) historyKey(e, get().back, showHistory);
 }
 
 export function HistoryButtons() {

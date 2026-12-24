@@ -10,10 +10,13 @@ import { CH_COLOR, Columns, fitCanvas, M, MenuItem, Panel, SPLIT, useChangedDraw
 import { ItemText } from '../../views/exports';
 import { chanSpectrum } from '../../views/ChanFft';
 import { chanMathApi, chanMathLabel, chanMathMissing, ChanMathPick } from '../../views/ChanMath';
-import { measMarkOf } from '../../scopeAnalysis';
+import { MATH_KEY, measMarkOf, xyTag } from '../../scopeAnalysis';
 import { drawChannels } from '../../views/channelCanvas';
 import { channelReadouts } from '../../views/ChannelReadouts';
 import { cursorCells, edgeMark, fmtRate } from '../../views/channelText';
+import { ChanXyControls, drawChanXy } from '../../views/ChanXy';
+import { useXyPointer, xyReadout } from '../../views/ScopeXy';
+import { RefLabels } from '../../views/refMenu';
 import { CURSOR_CLASS, useCursorPointer } from '../../views/cursors';
 import { DragHandles } from '../../views/DragHandles';
 import { offsetDrag, type OnDrag } from '../../views/grab';
@@ -30,7 +33,7 @@ import { autoset, clearPersist, exportCsv, force, resetStats, sdsData, setRun } 
 import { DIVS_X, DIVS_Y, viewWindow, type SdsChannel, type SdsScope } from '../model';
 import { useSds, type SdsState } from '../store';
 import { markerLeft, sdsDragPatch, sdsHandles, sdsWheel, trigAt, type SdsHandleId } from './sdsHandles';
-import { HistoryMenu, HistoryButtons, historyKey, persistCount } from './SdsHistory';
+import { HistoryMenu, HistoryButtons, otherKey, persistCount } from './SdsHistory';
 import { Sidebar, triggerText, ZOOMS, setZoom } from './SdsSettings';
 
 const get = useSds.getState;
@@ -46,21 +49,19 @@ const runStop = () => setRun(get().scope.trigMode === 'STOPPED' ? get().sweep : 
 const single = () => setRun('SINGLE');
 const vertical = (c: SdsChannel) => ({ on: c.on, scale: c.vdiv, offset: -c.offset, pos: 0 });
 const plotSetup = (s: SdsScope) => ({ ch: s.ch.map(vertical), trig: s.trig });
-const cells = (s: SdsState) => cursorCells(s.cursors, s.cur, plotSetup(s.scope), viewWindow(s.scope, s.zoom));
+// X-Y has no time axis: the cursors, the spectrum, the references and persistence wait in Y-T.
+const cursorsOf = (s: SdsState) => (s.xy ? 'OFF' : s.cursors);
+// The axes a source is on in X-Y ("X "), else "".
+const tagOf = (s: SdsState, src: number) => { const k = s.xy && xyTag(src, s.xyAxes); return k ? `${k} ` : ''; };
+const fftOn = (s: SdsState) => s.fft && !s.xy;
+const cells = (s: SdsState) => cursorCells(cursorsOf(s), s.cur, plotSetup(s.scope), viewWindow(s.scope, s.zoom));
 
 export function SdsScopeView() {
   const canvas = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null);
-  const s = useSds(), pointer = useCursorPointer(s.cursors, get);
-  const note = useRunKeys(runStop, single, stepKeys, historyKey);
+  const s = useSds(), cursors = cursorsOf(s), pointer = useCursorPointer(cursors, get), xyp = useXyPointer(s.xy);
+  const note = useRunKeys(runStop, single, stepKeys, otherKey);
   useWheelSteps(box, wheel);
-  useChangedDraw(() => {
-    const state = get(), c = canvas.current;
-    return c && { key: [state, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () =>
-      drawChannels(c, plotSetup(state.scope), sdsData.traces, sdsData.math, viewWindow(state.scope, state.zoom), state, {
-        divisions: DIVS_X, interp: state.interp, left: markerLeft(state.scope, sdsData.math ? state.math.offsetDiv : undefined),
-        mark: measMarkOf(sdsData, state.measMark), refs: sdsData.refs, persist: state.persist && state.zoom.factor === 1 ? sdsData.persist : undefined,
-      }) };
-  }, []);
+  usePlotDraw(canvas, xyp);
   const grabs = sdsHandles(s.scope, sdsData.math ? s.math.offsetDiv : undefined).filter((g) => s.zoom.factor === 1 || g.id !== 'trig');
   const missing = chanMathMissing(s.math, (i) => s.scope.ch[i].on);
   return (
@@ -70,36 +71,63 @@ export function SdsScopeView() {
         {s.zoom.factor > 1 && <Overview />}
         <div ref={box} className="relative overflow-hidden rounded-lg border border-border bg-plot"
           title={t("Wheel: time/div (zoomed: the zoom's); over a channel's marker, its V/div. Drag a marker: position, trigger level, trigger point")}>
-          <canvas ref={canvas} {...pointer} className={clsx('block h-[clamp(320px,58vh,680px)] w-full', CURSOR_CLASS[s.cursors])} />
+          <canvas ref={canvas} {...(s.xy ? { onPointerDown: xyp.handle, onPointerMove: xyp.handle, onPointerUp: xyp.handle } : pointer)} onPointerLeave={xyp.leave}
+            className={clsx('block h-[clamp(320px,58vh,680px)]', s.xy ? 'mx-auto aspect-5/4 max-w-full' : 'w-full', CURSOR_CLASS[cursors])} />
           <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-between gap-3 px-3 py-1.5 font-mono text-[11px] text-muted">
             <span className={clsx(s.zoom.factor > 1 && 'text-accent')}>{timeText(s)}</span>
             <span className="shrink-0">T {triggerText(s.scope.trig)}</span>
           </div>
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap gap-x-4 px-3 py-1.5 font-mono text-[11px]">
-            {s.scope.ch.map((ch, i) => ch.on && <span key={i} style={{ color: CH_COLOR[i] }}>{channelText(s, i)}<EdgeMark mark={markOf(s, i)} /></span>)}
-            {sdsData.math && <span style={{ color: MATH_COLOR }}>{chanMathLabel(s.math, s.mathR)}</span>}
-            {sdsData.refs.map((r, i) => r && <span key={i} className="opacity-60" style={{ color: CH_COLOR[i] }}>R{i + 1}</span>)}
-            {missing && <span className="text-amber">{missing}</span>}
-            <PersistBadge v={s.persist} zoomed={s.zoom.factor > 1} count={persistCount} clear={clearPersist} />
-          </div>
+          <PlotLabels missing={missing} />
           <KeyNote text={note} />
-          <DragHandles grabs={grabs} onDrag={drag} />
+          {!s.xy && <DragHandles grabs={grabs} onDrag={drag} />}
           <HistoryButtons />
           <readouts.Picker />
         </div>
-        {s.fft && <fft.Spectrum />}
+        {s.xy && <p ref={xyp.line} className="min-h-4 font-mono text-[11px] text-muted" aria-live="off" />}
+        {fftOn(s) && <fft.Spectrum />}
         <Panel title={t('Measurements')} right={<span className="flex gap-2"><readouts.Button /><ResetStatsButton onClick={resetStats} /></span>}>
           {sdsData.traces.map(({ ch, frame }) => frame.clipped && s.scope.ch[ch].on && <ClipNote key={ch} name={`CH${ch + 1}`} />)}
           {sdsData.math?.clipped && <ClipNote name="M" />}
           {s.back > 0 && <p className="mb-1.5 text-xs text-accent">{t('History −{back}: the values of that capture; the statistics stay those of every capture', { back: s.back })}</p>}
           <readouts.Rows />
-          {s.cursors !== 'OFF' && <Columns className="mt-2 border-t border-border pt-1.5 font-mono text-xs text-accent" head={<b>{t('CUR')}</b>}>
+          {cursors !== 'OFF' && <Columns className="mt-2 border-t border-border pt-1.5 font-mono text-xs text-accent" head={<b>{t('CUR')}</b>}>
             {cells(s).map((cell) => <M key={cell.l} {...cell} />)}
           </Columns>}
-          {s.fft && <div className="mt-2 font-mono text-xs"><fft.Cells /></div>}
+          {fftOn(s) && <div className="mt-2 font-mono text-xs"><fft.Cells /></div>}
         </Panel>
       </div>
       <Sidebar api={mathApi} missing={missing} />
+    </div>
+  );
+}
+
+// The plot drawn only when something it shows changed: Y-T, or X-Y (its readout line too).
+function usePlotDraw(canvas: React.RefObject<HTMLCanvasElement | null>, { at, line }: ReturnType<typeof useXyPointer>) {
+  useChangedDraw(() => {
+    const state = get(), c = canvas.current;
+    return c && { key: [state, at.current, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => {
+      const win = viewWindow(state.scope, state.zoom), ch = plotSetup(state.scope);
+      if (state.xy) {
+        const shown = drawChanXy(c, ch.ch, sdsData, state, at.current, win);
+        if (line.current) line.current.textContent = shown ? xyReadout() : '';
+      } else drawChannels(c, ch, sdsData.traces, sdsData.math, win, state, {
+        divisions: DIVS_X, interp: state.interp, left: markerLeft(state.scope, sdsData.math ? state.math.offsetDiv : undefined),
+        mark: measMarkOf(sdsData, state.measMark), refs: sdsData.refs, persist: state.persist && state.zoom.factor === 1 ? sdsData.persist : undefined,
+      });
+    } };
+  }, [canvas, at, line]);
+}
+
+// Along the plot's bottom: each channel on, MATH, the references and persistence.
+function PlotLabels({ missing }: { missing: string | null }) {
+  const s = useSds();
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap gap-x-4 px-3 py-1.5 font-mono text-[11px]">
+      {s.scope.ch.map((ch, i) => ch.on && <span key={i} style={{ color: CH_COLOR[i] }}>{tagOf(s, i)}{channelText(s, i)}<EdgeMark mark={markOf(s, i)} /></span>)}
+      {sdsData.math && <span style={{ color: MATH_COLOR }}>{tagOf(s, MATH_KEY)}{chanMathLabel(s.math, s.mathR)}</span>}
+      {!s.xy && <RefLabels refs={sdsData.refs} />}
+      {missing && <span className="text-amber">{missing}</span>}
+      <PersistBadge v={s.xy ? 0 : s.persist} zoomed={s.zoom.factor > 1} count={persistCount} clear={clearPersist} />
     </div>
   );
 }
@@ -115,9 +143,12 @@ function Toolbar({ save }: { save: () => void }) {
     </>}>
       <ChanMathPick m={s.math} r={s.mathR} api={mathApi} apart />
       <ZoomToggle on={zoom} onChange={(on) => setZoom(on ? 2 : 1, 0.5)} title={t('Magnify the downloaded samples. Drag the window above the plot to pan.')} />
-      <CursorPick value={s.cursors} onChange={(cursors) => s.set({ cursors })} />
-      <FftToggle on={s.fft} onChange={(on) => s.set({ fft: on })} />
-      <HistoryMenu />
+      <ChanXyControls s={s} set={s.set} ch={s.scope.ch} mathOn={s.math.op !== 'OFF'} apart />
+      {!s.xy && <>
+        <CursorPick value={s.cursors} onChange={(cursors) => s.set({ cursors })} />
+        <FftToggle on={s.fft} onChange={(on) => s.set({ fft: on })} />
+        <HistoryMenu />
+      </>}
       <SweepPick value={s.sweep === 'NORMAL' ? 'NORM' : 'AUTO'} onChange={(m) => {
         const sweep = m === 'NORM' ? 'NORMAL' : 'AUTO';
         s.set({ sweep });
@@ -169,17 +200,17 @@ function EdgeMark({ mark }: { mark: string }) {
 }
 
 function saveImage(canvas: HTMLCanvasElement) {
-  const s = get(), c = colors(), spectrum = s.fft && fft.canvas.current;
+  const s = get(), c = colors(), spectrum = fftOn(s) && fft.canvas.current;
   savePlotPng(spectrum ? [canvas, spectrum] : [canvas], (add) => {
     add([s.info?.model ?? 'SDS', timeText(s), triggerText(s.scope.trig)], ' · ', c.muted);
     s.scope.ch.forEach((ch, i) => {
       if (!ch.on) return;
       const m = sdsData.meas.get(i), mark = markOf(s, i);
-      add([channelText(s, i), ...(mark ? [mark === 'clip' ? 'CLIP' : mark] : []), ...(m ? [fmtHz(m.freq), `Vpp ${fmtVolt(m.vpp)}`] : [])], '   ', c.ch[i]);
+      add([tagOf(s, i) + channelText(s, i), ...(mark ? [mark === 'clip' ? 'CLIP' : mark] : []), ...(m ? [fmtHz(m.freq), `Vpp ${fmtVolt(m.vpp)}`] : [])], '   ', c.ch[i]);
     });
-    sdsData.refs.forEach((f, i) => { if (f) add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], '', c.ch[i]); });
+    sdsData.refs.forEach((f, i) => { if (f && !s.xy) add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], '', c.ch[i]); });
     if (s.back) add([t('history −{n}', { n: s.back })], '', c.accent);
-    if (sdsData.math) add([chanMathLabel(s.math, s.mathR)], ' ', c.math);
+    if (sdsData.math) add([tagOf(s, MATH_KEY) + chanMathLabel(s.math, s.mathR)], ' ', c.math);
     add(cells(s).map(({ l, v }) => `${l} ${v}`), '   ', c.accent);
     if (spectrum) {
       const model = fft.model(), parts = fftPngParts(model, fft.notes(model));

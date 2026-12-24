@@ -19,6 +19,8 @@ const yOf = (H: number, c: Omit<PlotChannel, 'on'>) => (v: number) => H / 2 - ((
 // MATH (`math`: its trace, null when off), on its scale and offset.
 type View = { cursors: CursorMode; cur: { a: number; b: number; ya: number; yb: number }; math: Pick<ChMath, 'scale' | 'offsetDiv'> };
 type Options = { divisions?: number; interp?: Interp; left?: number[]; refs?: readonly (Frame | null)[]; persist?: Persistence; mark?: MeasMark | null };
+// 'old': the live look, joined in `interp` between samples wider apart than a pixel (the Tektronix's frames say no
+// window of their own).
 export function drawChannels(cv: HTMLCanvasElement, s: PlotScope, traces: readonly Trace[], math: Frame | null, win: { t0: number; span: number }, view: View, opts: Options = {}) {
   const { divisions = 10, interp = 'sinc', left = [], refs, persist, mark } = opts;
   const { g, W, H, dpr } = fitCanvas(cv);
@@ -30,10 +32,10 @@ export function drawChannels(cv: HTMLCanvasElement, s: PlotScope, traces: readon
   });
   for (const { ch, frame } of traces) {
     const set = s.ch[ch];
-    if (set?.on) drawTrace(g, W, H, frame, yOf(H, set), colors().ch[ch], 'live', t0, span, interp, dpr);
+    if (set?.on) drawTrace(g, W, H, frame, yOf(H, set), colors().ch[ch], 'old', t0, span, interp, dpr);
   }
   const mY = yOf(H, { scale: view.math.scale, pos: view.math.offsetDiv, offset: 0 });
-  if (math) drawTrace(g, W, H, math, mY, colors().math, 'live', t0, span, interp, dpr);
+  if (math) drawTrace(g, W, H, math, mY, colors().math, 'old', t0, span, interp, dpr);
   const marks = s.ch.flatMap((c, i) => (c.on ? [{ i, left: left[i], Y: yOf(H, c), level: s.trig.src === i ? s.trig.level : null }] : []));
   const trigX = (-t0 / span) * W;
   channelMarks(g, W, H, marks, trigX, dpr);

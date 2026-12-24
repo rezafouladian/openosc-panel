@@ -1,6 +1,6 @@
 // The VirtualBench scope's trace canvas: the ZOYI scope's grid and markers (views/scopeCanvas.ts), four channels.
 // Pure drawing from the traces and settings it is given.
-import { mathUnit, perROp, xyValues, type Frame, type Interp, type XyAxisData } from '../../frame';
+import type { Frame, Interp } from '../../frame';
 import { t } from '../../i18n';
 import { colors } from '../../theme';
 import { fitCanvas } from '../../ui';
@@ -8,7 +8,6 @@ import { channelMarks, clampY, drawCursors, drawGrid, drawPersistence, drawTrace
 import type { Persistence } from '../../persist';
 import type { MeasMark } from '../../scopeAnalysis';
 import { drawChanMark } from '../../views/channelCanvas';
-import { plotXy, type XyPointer } from '../../views/ScopeXy';
 import { DIVS_Y, MATH_KEY, screenWindow, type VbRefs, type VbTrace, type VbView } from '../model';
 import type { VbChannel, VbScope, VbState } from '../store';
 
@@ -53,31 +52,4 @@ const trace = (g: CanvasRenderingContext2D, W: number, H: number, f: Frame, Y: (
 function markers(g: CanvasRenderingContext2D, W: number, H: number, s: VbScope, x: number, dpr: number) {
   const level = (i: number) => (s.trig.type === 'pattern' || s.trig.src !== i ? null : s.trig.level);
   channelMarks(g, W, H, s.ch.flatMap((ch, i) => (ch.on ? [{ i, Y: yOf(H, ch), level: level(i) }] : [])), x, dpr);
-}
-
-// ---- X-Y: one source against another, sample by sample (one acquisition: the same time axis).
-type XyState = Pick<VbState, 'xyAxes' | 'xyStyle' | 'math' | 'mathR'>;
-export const xySourceName = (src: number) => (src === MATH_KEY ? 'MATH' : `CH${src + 1}`);
-
-// An axis's samples on its scale and position; null when its source wasn't captured (a channel off, MATH off).
-function xyAxisOf(src: number, s: VbScope, traces: VbTrace[], math: Frame | null, st: XyState): XyAxisData | null {
-  if (src === MATH_KEY) return math && { v: xyValues(math)!, scale: st.math.scale, offsetDiv: st.math.offsetDiv };
-  const f = s.ch[src]?.on ? traces.find((tr) => tr.ch === src)?.frame : undefined;
-  return f ? { v: f.volts, scale: s.ch[src].vdiv, offsetDiv: s.ch[src].offsetDiv } : null;
-}
-
-// In the colour of the Y source; false when there is nothing to plot. V ÷ A at a point (MATH ÷ R on an axis) needs one ADC step of current.
-export function drawVbXy(c: HTMLCanvasElement, s: VbScope, traces: VbTrace[], math: Frame | null, st: XyState, pointer: XyPointer) {
-  const { g, W, H, dpr } = fitCanvas(c);
-  drawGrid(g, W, H, dpr);
-  const { x, y } = st.xyAxes, X = xyAxisOf(x, s, traces, math, st), Y = xyAxisOf(y, s, traces, math, st);
-  if (!X || !Y) {
-    const off = [x, y].filter((k, i, all) => all.indexOf(k) === i && !xyAxisOf(k, s, traces, math, st));
-    waiting(g, W, H, dpr, t('X-Y needs {src} on', { src: off.map(xySourceName).join(' and ') }));
-    return false;
-  }
-  const unit = (k: number) => (k === MATH_KEY ? mathUnit(st.math.op, st.math.perR) : 'V');
-  const code = Math.max(0, ...traces.map((tr) => tr.frame.scale?.yinc ?? 0)), r = st.math.perR && perROp(st.math.op) ? st.mathR : 1;
-  plotXy(g, W, H, X, Y, { style: st.xyStyle, pointer, ux: unit(x), uy: unit(y), floor: code / r, color: y === MATH_KEY ? colors().math : colors().ch[y] }, dpr);
-  return true;
 }

@@ -230,6 +230,12 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   near(sdsData.refs[0]!.xorig, frozen!.xorig, 1e-12, 'reference in trigger time');
   s().set({ persist: 500 });
   await until(() => sdsData.persist.records >= 3, 'captures accumulated in persistence');
+  // X-Y doesn't show the image: nothing added meanwhile.
+  s().set({ xy: true });
+  const image = sdsData.persist.records, at = s().frameSeq;
+  await until(() => s().frameSeq > at + 2, 'captures in X-Y');
+  assert.equal(sdsData.persist.records, image, 'persistence paused in X-Y');
+  s().set({ xy: false });
   // A running scope is read only after INR? tells of a new record: none in Normal without a trigger, one for Single.
   fake.untriggered = true;
   setRun('NORMAL');

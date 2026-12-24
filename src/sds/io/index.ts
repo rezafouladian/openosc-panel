@@ -58,10 +58,10 @@ export function clearPersist() {
 }
 function remember(traces: Trace[]) {
   if (!traces.length) return;
-  const { scope, interp, persist } = get();
+  const { scope, interp, persist, xy } = get();
   sdsData.history.push(traces);
   if (sdsData.history.length > 100) sdsData.history.shift();
-  if (!persist || scope.trigMode === 'STOPPED') return;
+  if (!persist || xy || scope.trigMode === 'STOPPED') return; // X-Y doesn't show the image
   const now = performance.now(), span = DIVS_X * scope.tdiv;
   const frames = traces.map(({ ch, frame }) => {
     const c = scope.ch[ch];

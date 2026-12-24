@@ -5,13 +5,12 @@
 import { download } from '../../download';
 import { bridgeWsUrl } from '../../io/scpi';
 import { errorToast } from '../../io/errors';
-import { analyze, updateMath } from '../../scopeAnalysis';
 import type { Frame } from '../../frame';
-import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { lanesCsv, type Logic } from '../../lanes';
 import { ACQ_QUERY, acqOf, AFG_QUERY, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_LINES, DIG_QUERY, DIG_SRC, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, isDigSrc, horizOf, partRange, preamble, preambleFits, settingCommands, thrGroup, TRIG_QUERY, trigSrcOf, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope, type TekSlope } from '../model';
 import { TEK_INITIAL, tekView, useTek, type TekState } from '../store';
 import { NoAnswer, QUERY_MS, TekConn, wsLink } from './conn';
+import { dropCaptures, recordPass, scopeData, type TekTrace } from './captures';
 import { clearDvm, dvmChanged, readDvm, showDvmEvents } from './dvm';
 import { pickUsb, usbLink, type UsbTmcKind } from '../../io/usbtmc';
 import { vxi11Link } from './vxi11';
@@ -162,6 +161,7 @@ export async function dvmReset() {
     fail(errText(e));
   }
 }
+export { clearHistory, clearPersist, clearRef, freezeRef, historyOn, loadRefCsv, resetStats, scopeData, showHistory } from './captures';
 export { dvmCsv, dvmFull, dvmLog, dvmTrend, pauseDvm } from './dvm';
 
 export async function force() {
@@ -200,43 +200,6 @@ const readable = (k: number) => !autosetting && get().scope.ch[k]?.on === true;
 const readableLines = (w: Watch) => (autosetting ? [] : w.dig.filter((k) => get().scope.dig.on[k]));
 
 // ---------------------------------------------------------------- capture
-// The traces shown (one per channel on), outside the store: frames are large.
-type TekTrace = { ch: number; frame: Frame };
-// traces: what the plot draws (zoomed into a long record: its window's part alone); record: the whole record's time
-// span (from the preamble); overview: the whole record's traces, for the zoom's overview bar, and their capture.
-// math: MATH of the traces (null when off or a source is missing); meas: each trace's readouts (by channel, MATH's at
-// MATH_KEY); stats: their statistics (by pick, `${source}:${readout}`).
-// logic: the digital lines on, of the same pass (null when none is).
-export const scopeData = {
-  logic: null as Logic | null,
-  traces: [] as TekTrace[], readMs: 0, record: null as TekRecord | null, overview: [] as TekTrace[], overviewSeq: 0,
-  math: null as Frame | null, meas: new Map<number, Meas>(), marks: new Map<number, Marks>(), stats: new Map<string, MeasStat>(),
-};
-
-// ---- readouts (meas.ts), of the traces read: the whole record (zoomed into one over WHOLE_MAX points, the part read). CH2–CH4's phase and delay are against
-// CH1, from the same pass: each channel is its own acquisition (one CURVe? each), so they hold for a stable triggered
-// signal only. The statistics take each acquisition once (a stopped one read again for a pan is not counted twice)
-// and only one whose preambles name the settings (the scope's waveform lags a change by a capture or two); a setting
-// change starts them over, Run / Stop does not. MATH, the panel's own, from the same pass's traces: like phase, of two
-// acquisitions, so it holds for a stable triggered signal (Single: one acquisition, exact).
-let statsAcq = '';
-function measureTraces(acq: string, current: boolean) {
-  analyze(scopeData, get(), viewOf());
-  if (!current || acq === statsAcq) return;
-  statsAcq = acq;
-  for (const [ch, m] of scopeData.meas) addMeas(scopeData.stats, ch, m);
-}
-// The time on screen, which MATH may follow: a zoom's move reads the capture again, stopped too (`wake`).
-const viewOf = () => viewWindow(get().scope, scopeData.record);
-export const resetStats = () => scopeData.stats.clear();
-const settingsOf = ({ run: _, ...rest }: TekScope) => JSON.stringify(rest);
-useTek.subscribe((s, prev) => {
-  const mathMoved = s.math !== prev.math || s.mathR !== prev.mathR;
-  if (mathMoved || (s.scope !== prev.scope && settingsOf(s.scope) !== settingsOf(prev.scope))) resetStats();
-  // A stopped scope shows MATH's change at once too: worked out again from the traces held.
-  if (mathMoved) { updateMath(scopeData, s, viewOf()); set({ mathSeq: s.mathSeq + 1 }); }
-});
-
 // The preamble per channel and the settings it was read under (channel scale, position, offset; timebase and record
 // length): read again when those change, so a frame is never scaled by another setting's preamble.
 let pre: ({ key: string; p: Preamble } | null)[] = [];
@@ -466,10 +429,7 @@ async function captureLoop(c: TekConn, alive: () => boolean) {
     }
     if (!alive()) return;
     if (!pass) { wake = true; continue; } // read again (also a stopped scope's capture)
-    const { traces } = pass;
-    scopeData.traces = traces;
-    scopeData.logic = pass.logic;
-    measureTraces(w.acq, traces.every((t) => pre[t.ch]));
+    recordPass(pass, w.acq, pass.traces.every((t) => pre[t.ch]));
     scopeData.readMs = performance.now() - t0;
     set({ frameSeq: seq++ });
   }
@@ -505,13 +465,9 @@ export async function connect(to: TekTarget) {
   lastSent = null;
   optSent.afg = optSent.dvm = null;
   pre = [];
-  scopeData.traces = [];
-  scopeData.logic = null;
+  dropCaptures();
   preDig = null;
   wide = false;
-  scopeData.meas = new Map();
-  scopeData.math = null;
-  resetStats();
   let c: TekConn | null = null;
   try {
     c = await openLink(to);

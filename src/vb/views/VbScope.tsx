@@ -5,7 +5,7 @@ import { FileSpreadsheet, ImageDown, ZoomIn } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { clamp, fmtTime, fmtVolt, stepIn } from '../../format';
 import type { Meas } from '../../meas';
-import { measMarkOf } from '../../scopeAnalysis';
+import { measMarkOf, xyTag } from '../../scopeAnalysis';
 import { t } from '../../i18n';
 import { useDev, type CursorMode } from '../../store';
 import { Btn, CH_COLOR, Columns, M, MenuItem, Panel, Refusal, Row, Seg, Select, SIDE, SPLIT, Slider, useChangedDraw } from '../../ui';
@@ -20,17 +20,17 @@ import { saveVbPng } from './vbPng';
 import { ARROW, chText, vbCursorCells, fmtSps, tdivText, trigText } from './vbText';
 import { DragHandles } from '../../views/DragHandles';
 import { useWheelSteps } from '../../views/wheelSteps';
-import { drawVb, drawVbXy } from './vbCanvas';
+import { drawVb } from './vbCanvas';
 import { VbFftCells, VbSpectrum } from './VbFft';
-import { HistorySteps } from '../../views/HistorySteps';
+import { historyKey, HistorySteps } from '../../views/HistorySteps';
 import { CursorPick, InterpPick, interpLabel } from '../../views/Pickers';
 import { LevelField, StepField } from '../../views/ScopeFields';
 import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, StateBadge, SweepPick, useFolds, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
 import { mathMissing, VbMathFold, VbMathPick, vbMathLabel } from './VbMath';
-import { VbXyControls, xyTag } from './VbXy';
+import { drawVbXy, VbXyControls } from './VbXy';
 import { VbMeasPicker, VbMeasRows, VbMeasureButton } from './VbMeas';
 import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
-import { HistoryMenu, RefLabels, VbPersistChip } from './VbHistory';
+import { HistoryMenu, VbPersistChip, VbRefLabels } from './VbHistory';
 import { useXyPointer, xyReadout, type XyPointer } from '../../views/ScopeXy';
 import { MATH_COLOR } from '../../views/ScopeMath';
 import { drawLogic } from './vbLogic';
@@ -94,7 +94,7 @@ function useDrawLoop(canvas: React.RefObject<HTMLCanvasElement | null>, at: Reac
     const draw = () => {
       if (!c) return;
       if (!s.xy) return drawVb(c, s.scope, traces, math, refs, s.persist ? persist : null, s, measMarkOf(vb.scopeData, s.measMark));
-      const shown = drawVbXy(c, s.scope, traces, math, s, at.current);
+      const shown = drawVbXy(c, s, at.current);
       if (line.current) line.current.textContent = shown ? xyReadout() : '';
     };
     return { key: [s.frameSeq, s.mathSeq, s.measMark, s.refSeq, s.interp, s.persist, persist.version, s.math, s.mathR, s.scope, s.cursors, s.cur, s.zoom, s.xy, s.xyStyle, s.xyAxes, at.current, useDev.getState().theme], draw };
@@ -160,16 +160,10 @@ function HistoryButtons() {
   return <HistorySteps back={back} n={vb.scopeData.history.length} show={vb.showHistory} step={vb.stepHistory} title={t('The captures the panel kept (the last 100 at most)')} />;
 }
 
-// , and . by their place on the keyboard (e.code), as the ZOYI's: e.key is another letter on some layouts.
-const HISTORY_KEYS: Record<string, () => void> = {
-  Comma: () => vb.stepHistory(1), Period: () => vb.stepHistory(-1), Home: () => vb.showHistory(Infinity), End: () => vb.showHistory(0),
-};
-
 // Esc: the held record's whole screen again; the history keys while stepping.
 const otherKey = (e: KeyboardEvent) => {
   if (e.key === 'Escape') vb.resetZoom();
-  const step = vb.historyOn(get()) && (HISTORY_KEYS[e.code] ?? HISTORY_KEYS[e.key]);
-  if (step) { e.preventDefault(); step(); }
+  if (vb.historyOn(get())) historyKey(e, get().scopeBack, vb.showHistory);
 };
 
 function Toolbar() {
@@ -286,7 +280,7 @@ function ChannelLabels() {
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex gap-4 px-3 py-1.5 font-mono text-[11px]">
       {ch.map((c, i) => c.on && <span key={i} style={{ color: CH_COLOR[i] }}>{tag(i)}{chText(i, c)}<EdgeMark c={c} m={vb.scopeData.meas.get(i)} /></span>)}
       {math && <span style={{ color: MATH_COLOR }}>{tag(vb.MATH_KEY)}{math}</span>}
-      {!xy && <RefLabels />}
+      {!xy && <VbRefLabels />}
       <VbPersistChip />
       {missing && <span className="text-amber">{missing}</span>}
     </div>

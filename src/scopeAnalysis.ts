@@ -1,8 +1,8 @@
 // Browser-side analysis for four-channel scopes. A trace carries its physical channel separately from Frame.
 import { IMP_R } from './bodeMath';
 import type { FftSpan, FftWindow } from './fft';
-import { CH_MATH_OFF, chMath, followsView, mathInputs, type ChMath, type Frame, type MathView } from './frame';
-import type { CursorMode, FftScale } from './store';
+import { CH_MATH_OFF, chMath, followsView, mathInputs, xyValues, type ChMath, type Frame, type MathView, type XyAxisData } from './frame';
+import type { CursorMode, FftScale, XyStyle } from './store';
 import { measureWithMarks, phaseDelay, type Marks, type Meas, type MeasKey } from './meas';
 
 export const MATH_KEY = 4;
@@ -75,4 +75,29 @@ export function updateMath(data: Omit<Data, 'traces'> & { traces: readonly Trace
   const { math, mathR } = view, m = (data.math = chMath(data.traces, math, mathR, win));
   if (m) readouts(data, MATH_KEY, m);
   else data.meas.delete(MATH_KEY);
+}
+
+// ---- X-Y: one source against another (0–3 a channel, MATH_KEY MATH), sample by sample, view-only.
+export type XyState = { xy: boolean; xyStyle: XyStyle; xyAxes: { x: number; y: number } };
+export const XY_OFF: XyState = { xy: false, xyStyle: 'dots', xyAxes: { x: 0, y: 1 } };
+export const xySourceName = (src: number) => (src === MATH_KEY ? 'MATH' : `CH${src + 1}`);
+// "X", "Y" or "XY" for a source on the axes, else "".
+export const xyTag = (src: number, a: XyState['xyAxes']) => (a.x === src ? 'X' : '') + (a.y === src ? 'Y' : '');
+
+// At most this many points: every n-th sample of a longer trace (a dot each, drawn again with every capture).
+export const XY_POINTS = 20_000;
+// A frame's samples in `win` (all of them without one), thinned to XY_POINTS.
+export function xySamples(f: Frame, win?: { t0: number; span: number }): Float32Array {
+  const v = xyValues(f)!, at = (t: number) => (t - f.xorig) / f.xinc;
+  const from = win ? Math.max(0, Math.ceil(at(win.t0) - 1e-6)) : 0, to = win ? Math.min(v.length, Math.floor(at(win.t0 + win.span) + 1e-6) + 1) : v.length;
+  const n = Math.max(0, to - from), step = Math.ceil(n / XY_POINTS);
+  if (step <= 1) return v.subarray(from, from + n);
+  return Float32Array.from({ length: Math.floor((n - 1) / step) + 1 }, (_, i) => v[from + i * step]);
+}
+// An axis's samples on its scale and position; null when its source has no trace (a channel off, MATH off).
+export function xyAxisOf(src: number, ch: readonly { on: boolean; scale: number; offset: number; pos: number }[], data: { traces: readonly Trace[]; math: Frame | null },
+  math: Pick<ChMath, 'scale' | 'offsetDiv'>, win?: { t0: number; span: number }): XyAxisData | null {
+  if (src === MATH_KEY) return data.math && { v: xySamples(data.math, win), scale: math.scale, offsetDiv: math.offsetDiv };
+  const c = ch[src], f = c?.on ? data.traces.find((t) => t.ch === src)?.frame : undefined;
+  return f ? { v: xySamples(f, win), scale: c.scale, offsetDiv: c.pos - c.offset / c.scale } : null;
 }

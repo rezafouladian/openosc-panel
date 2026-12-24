@@ -3,8 +3,10 @@
 // panels' stores: only one runs at a time.
 import { create } from 'zustand';
 import { METER_LOG, type MeterLogState } from '../meterLog';
-import { analysisDefaults, dropMark, type AnalysisState } from '../scopeAnalysis';
-import { ANALYSIS_VIEW, keepView } from '../viewPrefs';
+import type { Persist } from '../device';
+import type { Interp } from '../frame';
+import { analysisDefaults, dropMark, XY_OFF, type AnalysisState, type XyState } from '../scopeAnalysis';
+import { ANALYSIS_VIEW, keepView, PLOT_VIEW } from '../viewPrefs';
 import { DIG_LINES, type TekAfg, type TekChannel, type TekDig, type TekDvm, type TekDvmReading, type TekScope, type TekVia } from './model';
 
 type TekLink = 'disconnected' | 'connecting' | 'connected';
@@ -15,7 +17,7 @@ type TekInfo = { maker: string; model: string; serial: string; fw: string; chann
 // The pages: the scope, the DVM and the AFG with AUX OUT (each only with its option).
 export type TekPage = 'scope' | 'dvm' | 'afg';
 
-export type TekState = AnalysisState & {
+export type TekState = AnalysisState & XyState & {
   link: TekLink;
   info: TekInfo | null;
   error: string | null;
@@ -32,6 +34,9 @@ export type TekState = AnalysisState & {
   dbRef: number | null; // dB rel's reference (V), for the session: gone on leaving AC RMS
   tab: TekPage;
   frameSeq: number; // captures read: the plot redraws on it
+  // The plot, view-only: interpolation, persistence (ms, 0 off), the capture shown (0 the scope's own, k ≥ 1 the k-th
+  // before it: io/captures.ts), and refSeq, bumped as a reference or the persistence image changes.
+  interp: Interp; persist: Persist; back: number; refSeq: number;
   trigState: string; // TRIGger:STATE?: ARMED, AUTO, READY, SAVE or TRIGGER
   patch: <K extends 'scope' | 'afg' | 'dvm'>(k: K, p: Partial<TekState[K]>) => void;
   set: (p: Partial<TekState>) => void;
@@ -57,7 +62,9 @@ export const TEK_INITIAL = {
   dvmReading: null as TekDvmReading | null, dvmCount: 0, dvmNote: null as string | null, dvmRanging: false, dvmPaused: false, dvmLog: METER_LOG, dbRef: null as number | null,
   tab: 'scope' as TekPage,
   frameSeq: 0,
+  interp: 'sinc' as Interp, persist: 0 as Persist, back: 0, refSeq: 0,
   trigState: '',
+  ...XY_OFF,
   ...analysisDefaults(),
 } satisfies Omit<TekState, 'patch' | 'set'>;
 
@@ -68,7 +75,7 @@ export const useTek = create<TekState>((set) => ({
 }));
 
 // The view settings kept across reloads and connections (viewPrefs.ts).
-export const tekView = keepView(useTek, 'openosc-panel-tek-view', ANALYSIS_VIEW);
+export const tekView = keepView(useTek, 'openosc-panel-tek-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW });
 useTek.subscribe(dropMark);
 useTek.subscribe((s) => { if (s.dbRef !== null && s.dvm.mode !== 'ACRMS') s.set({ dbRef: null }); });
 

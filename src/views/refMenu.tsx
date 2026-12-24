@@ -3,7 +3,7 @@
 import { useRef, type ReactNode } from 'react';
 import { History, Eraser, FileUp, Snowflake, type LucideIcon } from 'lucide-react';
 import { t } from '../i18n';
-import { MenuItem, Menu, useToast } from '../ui';
+import { CH_COLOR, MenuItem, Menu, useToast } from '../ui';
 import { CsvInput, ItemText } from './exports';
 import { menuTrigger } from './ScopeRun';
 
@@ -68,3 +68,8 @@ export function ChannelHistory({ id, ch, api, children }: {
     </span>
   );
 }
+
+// The plot's label for each reference shown.
+export const RefLabels = ({ refs }: { refs: readonly unknown[] }) => refs.map((r, i) => r != null && (
+  <span key={`r${i}`} className="opacity-60" style={{ color: CH_COLOR[i] }} title={t("Reference on CH{n}'s scale", { n: i + 1 })}>R{i + 1}</span>
+));

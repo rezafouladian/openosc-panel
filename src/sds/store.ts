@@ -2,7 +2,7 @@
 // (diffed, as the other panels do) and writes the scope's answers back. Separate from the other panels' stores:
 // only one runs at a time.
 import { create } from 'zustand';
-import { analysisDefaults, dropMark, type AnalysisState } from '../scopeAnalysis';
+import { analysisDefaults, dropMark, XY_OFF, type AnalysisState, type XyState } from '../scopeAnalysis';
 import type { Persist } from '../device';
 import type { Interp } from '../frame';
 import { ANALYSIS_VIEW, keepView, PLOT_VIEW } from '../viewPrefs';
@@ -11,7 +11,7 @@ import type { SdsScope } from './model';
 type SdsLinkState = 'disconnected' | 'connecting' | 'connected';
 export type SdsInfo = { maker: string; model: string; serial: string; fw: string; channels: number; link: string };
 
-export type SdsState = AnalysisState & {
+export type SdsState = AnalysisState & XyState & {
   link: SdsLinkState;
   info: SdsInfo | null;
   error: string | null;
@@ -49,6 +49,7 @@ export const SDS_INITIAL = {
   interp: 'sinc' as const,
   persist: 0 as Persist, back: 0, historySeq: 0,
   zoom: { factor: 1, center: 0.5 },
+  ...XY_OFF,
   ...analysisDefaults(),
 };
 

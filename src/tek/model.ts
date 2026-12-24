@@ -132,6 +132,8 @@ export type TekChannel = {
   term: number; // Ω: 50 or 1e6
   probeGain: number; // read only: 0.1 for a 10X probe
 };
+// Where a channel's 0 V sits, divisions above the centre: its position, less its offset.
+export const offsetDivOf = (c: Pick<TekChannel, 'scale' | 'pos' | 'offset'>) => c.pos - c.offset / c.scale;
 export type TekSlope = 'RIS' | 'FALL' | 'EITH';
 type TekRunMode = 'RUN' | 'STOP' | 'SINGLE';
 export type TekScope = {

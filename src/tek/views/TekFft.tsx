@@ -5,7 +5,7 @@ import { chanSpectrum } from '../../views/ChanFft';
 import { scopeData } from '../io';
 import { useTek } from '../store';
 
-export const { Spectrum: TekSpectrum, Cells: TekFftCells } = chanSpectrum({
+export const tekFft = chanSpectrum({
   use: useTek, get: useTek.getState, set: (p) => useTek.getState().set(p),
   channels: (s) => s.info?.channels ?? 4, on: (s, i) => !!s.scope.ch[i]?.on, vdiv: (s, i) => s.scope.ch[i]?.scale ?? 1,
   frame: (ch) => scopeData.traces.find((tr) => tr.ch === ch)?.frame ?? null,

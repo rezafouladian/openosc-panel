@@ -1,6 +1,5 @@
 import { t } from '../../i18n';
-import { CH_COLOR } from '../../ui';
-import { ChannelHistory } from '../../views/refMenu';
+import { ChannelHistory, RefLabels } from '../../views/refMenu';
 import { PersistBadge, PersistPick } from '../../views/ScopePersist';
 import * as vb from '../io';
 import { useVb, type VbState } from '../store';
@@ -26,10 +25,7 @@ export function VbPersistChip() {
   return <PersistBadge v={v} zoomed={zoomed} count={count} clear={vb.clearPersist} />;
 }
 
-// The plot's label for each reference shown.
-export function RefLabels() {
+export function VbRefLabels() {
   useVb((s) => s.refSeq);
-  return vb.scopeData.refs.map((r, i) => r && (
-    <span key={`r${i}`} className="opacity-60" style={{ color: CH_COLOR[i] }} title={t("Reference on CH{n}'s scale", { n: i + 1 })}>R{i + 1}</span>
-  ));
+  return <RefLabels refs={vb.scopeData.refs} />;
 }

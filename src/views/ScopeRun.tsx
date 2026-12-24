@@ -90,7 +90,6 @@ export function useRunKeys(runStop: () => void, single: () => void, steps: StepK
 export const KeyNote = ({ text }: { text: string | null }) => text && (
   <span role="status" className="pointer-events-none absolute top-7 left-1/2 z-10 w-max max-w-9/10 -translate-x-1/2 rounded border border-border bg-panel px-2 py-0.5 text-center text-xs text-muted">{text}</span>
 );
-export const STEP_KEYS_HELP = N_('Keys: Space Run/Stop · S Single · ←/→ Time/div · ↑/↓ Volts/div · 1–4 pick the channel for ↑/↓');
 export const VIEW_KEYS_HELP = N_('Keys: Space Run/Stop · S Single · ←/→ Time/div · ↑/↓ Volts/div · 1–4 pick the channel for ↑/↓ · Esc end the zoom · stopped: , / . an older / newer frame, Home/End the oldest / held one');
 
 // The side's folds: which are open (`initial` at first, then as left: kept under `key`), and each one's open / onToggle.

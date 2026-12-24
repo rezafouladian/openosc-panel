@@ -8,8 +8,10 @@ import { fakeWebUsb, noWebUsb } from './fake-usbtmc.mts';
 import { localBridge } from './fake-net.mts';
 import { logicAt, logicBit } from '../src/lanes.ts';
 import { AFG_FUNCS, afgCommands, afgFn, afgOf, bandwidths, dvmCommands, dvmOf, dvmReadingOf, dvmReadQuery, isMeasEvent, DIG_SRC, digLogic, digOf, trigSrcOf, MATH_KEY, chOf, columns, curveFrame, preamble, preambleFits, recordWindow, scpiCut, screenWindow, settingCommands, stepIn, takenWith, TDIVS, units, vdivs, viewWindow, zoomOf, zoomRange, zoomScales, type TekAfg, type TekScope } from '../src/tek/model.ts';
-import { autoset, connect, csvParts, disconnect, dvmCsv, dvmLog, dvmReset, dvmTrend, force, pauseDvm, scopeData, setRun } from '../src/tek/io/index.ts';
+import { autoset, clearHistory, clearRef, connect, csvParts, disconnect, dvmCsv, dvmLog, dvmReset, dvmTrend, force, freezeRef, historyOn, loadRefCsv, pauseDvm, scopeData, setRun, showHistory } from '../src/tek/io/index.ts';
 import { patchTekChannel, patchTekDig, patchTekTrig, TEK_INITIAL, useTek } from '../src/tek/store.ts';
+import { PERSIST_INFINITE } from '../src/device.ts';
+import { xyAxisOf, xySamples, xyTag, XY_POINTS } from '../src/scopeAnalysis.ts';
 import { rpcCall, rpcCut, rpcResults } from '../src/tek/io/vxi11.ts';
 import { levelRange, tekDragPatch, tekHandles, tekWheel, trigAt } from '../src/tek/views/tekHandles.ts';
 import { chLabel, cursorCells, edgeMark, fmtPoints, fmtRate, runState, timeText, trigText } from '../src/tek/views/tekText.ts';
@@ -23,6 +25,25 @@ const cat = (...p: (string | Uint8Array)[]) => {
   for (const x of parts) { out.set(x, at); at += x.length; }
   return out;
 };
+
+// ---------------------------------------------------------------- X-Y: the samples on screen, at most XY_POINTS, both
+// axes thinned alike; a channel's place from its position and offset; MATH's from its own.
+{
+  const frame = (n: number, at = 0) => ({ ch: 0, seq: 1, xinc: 1e-6, xorig: at, volts: Float32Array.from({ length: n }, (_, i) => i) });
+  assert.deepEqual([...xySamples(frame(10), { t0: 2e-6, span: 3e-6 })], [2, 3, 4, 5], 'the window, both ends');
+  assert.equal(xySamples(frame(10)).length, 10, 'every sample without one');
+  assert.equal(xySamples(frame(10), { t0: 1, span: 1 }).length, 0, 'none in a window past the record');
+  const thin = xySamples(frame(1_000_000));
+  assert.ok(thin.length <= XY_POINTS && thin.length > XY_POINTS * 0.9, `thinned: ${thin.length}`);
+  assert.ok(thin.every((v, i) => v === i * 50), 'every 50th sample, none made up');
+  const ch = [{ on: true, scale: 0.5, offset: 1, pos: 2 }, { on: false, scale: 1, offset: 0, pos: 0 }], math = { scale: 3, offsetDiv: -1 };
+  const data = { traces: [{ ch: 0, frame: frame(4) }, { ch: 1, frame: frame(4) }], math: null };
+  assert.deepEqual([xyAxisOf(0, ch, data, math)!.offsetDiv, xyAxisOf(0, ch, data, math)!.scale], [0, 0.5], '1 V of offset at 0.5 V/div is the 2 divisions back');
+  assert.equal(xyAxisOf(1, ch, data, math), null, 'a channel that is off');
+  assert.equal(xyAxisOf(MATH_KEY, ch, data, math), null, 'no MATH');
+  assert.equal(xyAxisOf(MATH_KEY, ch, { ...data, math: frame(4) }, math)!.offsetDiv, -1, 'MATH on its own offset');
+  assert.deepEqual([0, 1, MATH_KEY].map((k) => xyTag(k, { x: 0, y: 0 })), ['XY', '', '']);
+}
 
 // ---------------------------------------------------------------- the message cut
 {
@@ -611,6 +632,9 @@ globalThis.WebSocket = class extends Plain {
     useTek.getState().patch('scope', { zoom: { ...tek().scope.zoom, on: false } });
     await until(() => !fake.zoom.mode && !fake.zoom.state, 'zoom off, its window\'s state too');
     await until(() => scopeData.traces[0]?.frame.volts.length === 1_000_000, 'the whole record again', 10_000);
+    await until(() => scopeData.history.length >= 2, 'whole records kept', 10_000);
+    const kept = [...new Set(scopeData.history.flatMap((c) => [...c.traces, ...c.overview]).map((x) => x.frame.volts.buffer))].reduce((n, b) => n + b.byteLength, 0);
+    assert.ok(kept <= 64 * 2 ** 20, `the history's memory is bounded: ${kept} bytes in ${scopeData.history.length} captures`);
     useTek.getState().patch('scope', was);
     await until(() => fake.horiz.recLen === was.recLen && scopeData.traces[0]?.frame.volts.length === was.recLen, 'the record as before', 15_000);
     assert.ok(!fake.events.some(([k]) => k === 410 || k === 2244), JSON.stringify(fake.events));
@@ -630,6 +654,86 @@ globalThis.WebSocket = class extends Plain {
   }
   useTek.getState().patch('scope', { tdiv: 4e-4 });
   await until(() => fake.horiz.scale === 4e-4 && near5(scopeData.traces[0]?.frame.xinc, 4e-7), 'back to 400 µs/div');
+
+  // Persistence: each acquisition adds once; a setting clears it, X-Y pauses it.
+  {
+    const p = scopeData.persist, ink = (k: number) => p.grids[k].reduce((n, w) => n + (w ? 1 : 0), 0);
+    const frames = async (k: number) => { const n = tek().frameSeq; await until(() => tek().frameSeq >= n + k, `${k} frames`); };
+    assert.equal(p.records, 0, 'off: nothing accumulated');
+    tek().set({ persist: PERSIST_INFINITE });
+    await until(() => p.records >= 4, 'captures accumulated');
+    assert.ok(ink(0) > 1000 && ink(1) > 1000 && ink(2) === 0, 'CH1 and CH2, not CH3 (off)');
+    assert.ok(p.records <= fake.acq.count, 'no acquisition twice');
+    tek().set({ xy: true });
+    const n = p.records;
+    await frames(4);
+    assert.equal(p.records, n, 'paused in X-Y');
+    tek().set({ xy: false });
+    patchTekChannel(0, { pos: 1 });
+    assert.equal(p.records, 0, 'a moved trace clears it');
+    patchTekChannel(0, { pos: 0 });
+    await until(() => p.records >= 2, 'and it starts over');
+    tek().set({ interp: 'linear' });
+    assert.equal(p.records, 0, 'another interpolation too');
+    tek().set({ interp: 'sinc' });
+  }
+
+  // References and the frame history: stopped, an older capture takes the plot, the readouts and the CSV; the
+  // statistics and persistence stay; a setting made then reads the scope's own capture again without leaving it.
+  {
+    const settled = async () => { // the loop quiet: the held record's last pass is in
+      for (let last = -1; last !== tek().frameSeq; await new Promise((r) => setTimeout(r, 300))) last = tek().frameSeq;
+    };
+    await until(() => scopeData.history.length >= 5, 'captures kept');
+    assert.equal(historyOn(tek()), false, 'not steppable while running');
+    setRun('STOP');
+    await until(() => !fake.acq.on, 'stopped');
+    await settled();
+    const h = scopeData.history, n = h.length, held = scopeData.traces, stats = scopeData.stats.get('0:vpp')!.run.n, recs = scopeData.persist.records;
+    assert.ok(historyOn(tek()) && h.at(-1)!.traces === held && n <= 100, `${n} captures, the scope's own last`);
+    h.at(-2)!.traces[0].frame.volts[0] = 9; // the simulator's captures are alike: one marked
+    showHistory(1);
+    assert.ok(tek().back === 1 && scopeData.traces === h.at(-2)!.traces && scopeData.traces !== held, 'the one before it');
+    assert.match(csvParts()![1], /^[^,]*,9[,.\n]/, 'the CSV is of the capture shown');
+    tek().set({ math: { ...tek().math, op: 'ADD', a: 0, b: 1 } });
+    near(scopeData.math!.volts[7], scopeData.traces[0].frame.volts[7] + scopeData.traces[1].frame.volts[7], 1e-6, 'MATH of the capture shown');
+    tek().set({ math: { ...tek().math, op: 'OFF' } });
+    showHistory(Infinity);
+    assert.equal(tek().back, n - 1, 'the oldest');
+    showHistory(-3);
+    assert.ok(tek().back === 0 && scopeData.traces === held, 'the scope\'s own again');
+    assert.equal(scopeData.persist.records, recs, 'persistence untouched by the steps');
+    assert.ok(stats > 0);
+    showHistory(2);
+    const shown = scopeData.traces, seq = tek().frameSeq;
+    patchTekChannel(0, { pos: 0.5 });
+    await until(() => tek().frameSeq > seq && fake.ch[0].pos === 0.5, 'the held record read again');
+    await settled();
+    assert.ok(tek().back === 2 && scopeData.traces === shown, 'the older capture stays on the plot');
+    assert.ok(scopeData.history.length <= n + 1, `no capture kept again and again: ${scopeData.history.length} of ${n}`);
+    patchTekChannel(0, { pos: 0 });
+
+    assert.equal(freezeRef(0), true, 'CH1 frozen');
+    assert.equal(freezeRef(2), false, 'CH3 is off');
+    assert.deepEqual([...scopeData.refs[0]!.volts.subarray(0, 50)], [...shown[0].frame.volts.subarray(0, 50)], 'R1: the capture shown');
+    assert.deepEqual(loadRefCsv(csvParts()!.join('')), { chans: [0, 1] }, 'its CSV loads as R1 and R2');
+    near(scopeData.refs[1]!.xorig, shown[1].frame.xorig, 1e-9, 'in the trigger\'s time');
+    clearRef(1);
+    assert.deepEqual(scopeData.refs.map((r) => !!r), [true, false, false, false]);
+
+    setRun('RUN');
+    assert.equal(tek().back, 0, 'Run goes back to the live capture at once');
+    await until(() => fake.acq.on, 'running');
+    patchTekChannel(1, { on: false });
+    await until(() => scopeData.traces.length === 1, 'CH2 off');
+    assert.ok(scopeData.history.every((c) => c.traces.length === 1), 'other channels on: the history starts over');
+    patchTekChannel(1, { on: true });
+    await until(() => scopeData.traces.length === 2, 'CH2 back');
+    clearHistory();
+    assert.equal(scopeData.history.length, 1, 'cleared but the last');
+    clearRef(0);
+    tek().set({ persist: 0 });
+  }
 
   // Stop: no new captures; Single: one more, then stopped.
   setRun('STOP');

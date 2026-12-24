@@ -3,7 +3,7 @@
 // same ones its front panel shows: a change on either side shows on the other within a second). Space: Run/Stop,
 // S: Single.
 import { clsx } from 'clsx';
-import { FileSpreadsheet } from 'lucide-react';
+import { FileSpreadsheet, ImageDown } from 'lucide-react';
 import { useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { fmtTime, fmtVolt } from '../../format';
@@ -12,26 +12,30 @@ import { useDev } from '../../store';
 import { CH_COLOR, Columns, M, MenuItem, Panel, Row, Seg, Select, SIDE, SiField, Slider, SPLIT, Stepper, Toggle, useChangedDraw } from '../../ui';
 import { ItemText } from '../../views/exports';
 import { CURSOR_CLASS, hasT, useCursorPointer } from '../../views/cursors';
-import { CursorPick } from '../../views/Pickers';
+import { CursorPick, InterpPick } from '../../views/Pickers';
 import { FIELD, LevelField, StepField, typed } from '../../views/ScopeFields';
-import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, StateBadge, STEP_KEYS_HELP, SweepPick, useFolds, useRunKeys, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
+import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, StateBadge, SweepPick, useFolds, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
 import { Fold } from '../../views/ScopeCapture';
 import { autoset, exportCsv, force, resetStats, scopeData, setRun } from '../io';
 import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
 import { TekMeasPicker, TekMeasRows, TekMeasureButton } from './TekMeas';
-import { TekFftCells, TekSpectrum } from './TekFft';
+import { tekFft } from './TekFft';
+import { otherKey, TekHistoryMenu, TekHistorySteps, TekViewLabels } from './TekHistory';
+import { saveTekPng } from './tekPng';
 import { TekMathFold, tekMathLabel, tekMathMissing, TekMathPick } from './TekMath';
 import { MATH_COLOR } from '../../views/ScopeMath';
 import { offsetDrag } from '../../views/grab';
 import { bandwidths, DIG_SRC, digLabel, DIVS_Y, isDigSrc, RECORD_LENGTHS, recordWindow, TDIVS, THRESHOLD, thrGroup, vdivs, viewWindow, zoomScales, type TekChannel, type TekCoupling, type TekScope } from '../model';
-import { patchTekChannel, patchTekDig, patchTekTrig, useTek } from '../store';
+import { patchTekChannel, patchTekDig, patchTekTrig, useTek, type TekState } from '../store';
 import { drawTekLogic } from './tekLogic';
 import { DIG_COLOR, LineGroup, ThresholdControls } from '../../views/DigLines';
 import { LaneGrip, laneHeight, useLaneHeight } from '../../views/LaneGrip';
 import { DragHandles } from '../../views/DragHandles';
 import { useWheelSteps } from '../../views/wheelSteps';
-import { measMarkOf } from '../../scopeAnalysis';
+import { MATH_KEY, measMarkOf, xyTag } from '../../scopeAnalysis';
 import { drawChannels } from '../../views/channelCanvas';
+import { ChanXyControls, drawChanXy } from '../../views/ChanXy';
+import { useXyPointer, xyReadout } from '../../views/ScopeXy';
 import { TekZoomBar } from './TekZoomBar';
 import { chLabel, cursorCells, edgeMark, fmtPoints, runState, timeText, trigText } from './tekText';
 import { levelRange, POS_RANGE, tekDragPatch, tekHandles, tekWheel, type TekHandleId } from './tekHandles';
@@ -47,12 +51,10 @@ const stepKeys: StepKeys = { channels: () => useTek.getState().scope.ch, tdiv: (
 export function TekScopeView() {
   const canvas = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null);
   useWheel(box);
-  const note = useRunKeys(runStop, single, stepKeys);
-  useChangedDraw(() => {
-    const s = useTek.getState(), c = canvas.current;
-    return c && { key: [s.frameSeq, s.mathSeq, s.measMark, s.math, s.scope, s.cursors, s.cur, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => drawChannels(c, s.scope, scopeData.traces, scopeData.math, viewOf(s.scope), s, { mark: measMarkOf(scopeData, s.measMark) }) };
-  }, []);
-  const cursors = useTek((s) => s.cursors), pointer = useCursorPointer(cursors, useTek.getState);
+  const note = useRunKeys(runStop, single, stepKeys, otherKey);
+  const xy = useTek((s) => s.xy), xyp = useXyPointer(xy);
+  usePlotDraw(canvas, xyp);
+  const cursors = useTek(cursorsOf), pointer = useCursorPointer(cursors, useTek.getState);
   return (
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_340px]`}>
       <div className="min-w-0 space-y-3">
@@ -62,11 +64,15 @@ export function TekScopeView() {
           title={t('Wheel: time/div (zoomed: the zoom\'s); over a channel\'s marker, its V/div. Drag a marker: position, trigger level, trigger point')}>
           <PlotHeader />
           <KeyNote text={note} />
-          <canvas ref={canvas} {...pointer} className={clsx('block h-[clamp(320px,58vh,680px)] w-full', CURSOR_CLASS[cursors])} />
-          <Handles />
+          <canvas ref={canvas} data-tek-png="plot" {...(xy ? { onPointerDown: xyp.handle, onPointerMove: xyp.handle, onPointerUp: xyp.handle } : pointer)} onPointerLeave={xyp.leave}
+            className={clsx('block h-[clamp(320px,58vh,680px)]', xy ? 'mx-auto aspect-5/4 max-w-full' : 'w-full', CURSOR_CLASS[cursors])} />
+          {!xy && <Handles />}
+          <TekHistorySteps />
           <ChannelLabels />
           <TekMeasPicker />
         </div>
+        {/* X-Y: the point at the pointer, written by the draw loop. */}
+        {xy && <p ref={xyp.line} className="min-h-4 font-mono text-[11px] text-muted" aria-live="off" />}
         <LogicLanes />
         <Spectrum />
         <Measurements />
@@ -74,6 +80,23 @@ export function TekScopeView() {
       <Sidebar />
     </div>
   );
+}
+
+// X-Y has no time axis: the cursors, the spectrum, the references and persistence wait in Y-T.
+const cursorsOf = (s: TekState) => (s.xy ? 'OFF' : s.cursors);
+const fftOn = (s: TekState) => s.fft && !s.xy;
+
+// The plot drawn only when something it shows changed: Y-T, or X-Y (its readout line too).
+function usePlotDraw(canvas: React.RefObject<HTMLCanvasElement | null>, { at, line }: ReturnType<typeof useXyPointer>) {
+  useChangedDraw(() => {
+    const s = useTek.getState(), c = canvas.current;
+    return c && { key: [s.frameSeq, s.mathSeq, s.refSeq, s.measMark, s.math, s.scope, s.cursors, s.cur, s.interp, s.persist, scopeData.persist.version, s.xy, s.xyStyle, s.xyAxes, at.current, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => {
+      const { traces, math, refs, persist } = scopeData, win = viewOf(s.scope);
+      if (!s.xy) return drawChannels(c, s.scope, traces, math, win, s, { mark: measMarkOf(scopeData, s.measMark), interp: s.interp, refs, persist: s.persist ? persist : undefined });
+      const shown = drawChanXy(c, s.scope.ch, scopeData, s, at.current, win);
+      if (line.current) line.current.textContent = shown ? xyReadout() : '';
+    } };
+  }, [canvas, at, line]);
 }
 
 // The time the plot shows: the screen, or the zoom's window in the record read.
@@ -87,25 +110,41 @@ function Toolbar() {
   const { run, state, mode } = useTek(useShallow((s) => ({ run: s.scope.run, state: s.trigState, mode: s.scope.trig.mode })));
   const shown = runState(state, run), running = run !== 'STOP';
   return (
-    <ScopeToolbar keys={t(STEP_KEYS_HELP)} run={<>
+    <ScopeToolbar keys={t(VIEW_KEYS_HELP)} run={<>
       <RunButtons running={running} single={run === 'SINGLE'} runStop={runStop} onSingle={single} force={() => void force()} canForce={running && shown !== 'TRIG'}
         auto={autoset} autoTitle={t('The scope\'s Autoset: it changes the vertical, timebase and trigger settings')} />
       {shown && <StateBadge state={shown} />}
     </>}>
       <TekMathPick />
       <TekZoomToggle />
-      <CursorPick value={useTek((s) => s.cursors)} onChange={(cursors) => useTek.getState().set({ cursors })} />
-      <FftToggle on={useTek((s) => s.fft)} onChange={(fft) => useTek.getState().set({ fft })} />
+      <XyControls />
+      <YtTools />
       <SweepPick value={mode} onChange={(m) => patchTekTrig({ mode: m })} />
       <TekExport />
     </ScopeToolbar>
   );
 }
 
+function XyControls() {
+  const s = useTek(useShallow(({ xy, xyStyle, xyAxes }) => ({ xy, xyStyle, xyAxes }))), n = useTek((x) => x.info?.channels ?? 4);
+  return <ChanXyControls s={s} set={useTek.getState().set} ch={useTek((x) => x.scope.ch).slice(0, n)} mathOn={useTek((x) => x.math.op !== 'OFF')} apart />;
+}
+
+// Cursors, the FFT, persistence and the references: Y-T only (X-Y keeps their settings).
+function YtTools() {
+  const xy = useTek((s) => s.xy), cursors = useTek((s) => s.cursors), fft = useTek((s) => s.fft), { set } = useTek.getState();
+  return !xy && <>
+    <CursorPick value={cursors} onChange={(v) => set({ cursors: v })} />
+    <FftToggle on={fft} onChange={(on) => set({ fft: on })} />
+    <TekHistoryMenu />
+  </>;
+}
+
 function TekExport() {
   return (
     <ScopeExportMenu id="tek-scope-export">
       <MenuItem onClick={exportCsv}><ItemText Icon={FileSpreadsheet} label="CSV" hint={t('The traces and lines shown, as CSV')} /></MenuItem>
+      <MenuItem onClick={saveTekPng}><ItemText Icon={ImageDown} label="PNG" hint={t('Plot image, as shown, with the settings and readouts')} /></MenuItem>
     </ScopeExportMenu>
   );
 }
@@ -141,13 +180,13 @@ function Lanes({ lines }: { lines: number }) {
   useWheel(box);
   useChangedDraw(() => {
     const s = useTek.getState(), c = canvas.current;
-    return c && { key: [s.frameSeq, s.scope, s.cursors, s.cur, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => drawTekLogic(c, s.scope, scopeData.logic, viewOf(s.scope), s) };
+    return c && { key: [s.frameSeq, s.mathSeq, s.scope, cursorsOf(s), s.cur, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => drawTekLogic(c, s.scope, scopeData.logic, viewOf(s.scope), { cursors: cursorsOf(s), cur: s.cur }) };
   }, [lines]);
-  const time = hasT(useTek((s) => s.cursors)), pointer = useCursorPointer(time ? 'T' : 'OFF', useTek.getState);
+  const time = hasT(useTek(cursorsOf)), pointer = useCursorPointer(time ? 'T' : 'OFF', useTek.getState);
   const [chosen, setLane] = useLaneHeight('openosc-panel-tek-lanes'), lane = chosen ?? laneHeight(lines);
   return (
     <div ref={box} className="overflow-hidden rounded-lg border border-border bg-plot">
-      <canvas ref={canvas} {...pointer} className={clsx('block w-full', time && CURSOR_CLASS.T)} style={{ height: lines * lane }} />
+      <canvas ref={canvas} data-tek-png="lanes" {...pointer} className={clsx('block w-full', time && CURSOR_CLASS.T)} style={{ height: lines * lane }} />
       <LaneGrip px={lane} lanes={lines} set={setLane} />
     </div>
   );
@@ -155,15 +194,16 @@ function Lanes({ lines }: { lines: number }) {
 
 // Mounted only while on: its hooks look at each frame.
 function Spectrum() {
-  return useTek((s) => s.fft) ? <TekSpectrum /> : null;
+  return useTek(fftOn) ? <tekFft.Spectrum /> : null;
 }
 
 // Over the plot's top: the timebase on the left, the trigger on the right (the run state: the toolbar's badge).
 function PlotHeader() {
-  const scope = useTek(useShallow((s) => ({ scope: s.scope, seq: s.frameSeq }))).scope;
+  const { scope, back } = useTek(useShallow((s) => ({ scope: s.scope, back: s.back, seq: s.frameSeq })));
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between gap-3 px-3 py-1.5 font-mono text-[11px] text-muted">
-      <span className={clsx(scope.zoom.on && 'text-accent')}>{timeText(scope, scopeData.traces[0]?.frame.xinc, scopeData.record)}</span>
+      <span><span className={clsx(scope.zoom.on && 'text-accent')}>{timeText(scope, scopeData.traces[0]?.frame.xinc, scopeData.record)}</span>
+        {back > 0 && <span className="text-accent"> · {t('history −{n}', { n: back })}</span>}</span>
       <span>T {trigText(scope.trig, scope.dig)}</span>
     </div>
   );
@@ -171,15 +211,18 @@ function PlotHeader() {
 
 // Along the plot's bottom: each channel on, in its colour, with CLIP or an arrow when its trace leaves the screen.
 function ChannelLabels() {
-  const { scope, full } = useTek(useShallow((s) => ({ scope: s.scope, full: s.info?.bandwidth ?? 1e9, seq: s.frameSeq })));
+  const { scope, full } = useTek(useShallow((s) => ({ scope: s.scope, full: s.info?.bandwidth ?? 1e9, seq: s.frameSeq + s.mathSeq })));
+  const xy = useTek((s) => s.xy), axes = useTek((s) => s.xyAxes);
+  const tag = (src: number) => { const k = xy ? xyTag(src, axes) : ''; return k && `${k} `; }; // X-Y: the axes it is on
   const math = useTek((s) => (s.mathSeq >= 0 && scopeData.math ? tekMathLabel(s) : '')), missing = useTek(tekMathMissing);
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap gap-x-4 px-3 py-1.5 font-mono text-[11px]">
       {scope.ch.map((c, i) => c.on && (
-        <span key={i} style={{ color: CH_COLOR[i] }}>{chLabel(i, c, full)}<EdgeMark mark={markOf(i, scope)} /></span>
+        <span key={i} style={{ color: CH_COLOR[i] }}>{tag(i)}{chLabel(i, c, full)}<EdgeMark mark={markOf(i, scope)} /></span>
       ))}
-      {math && <span style={{ color: MATH_COLOR }}>{math}{scopeData.math?.clipped && <EdgeMark mark="clip" />}</span>}
+      {math && <span style={{ color: MATH_COLOR }}>{tag(MATH_KEY)}{math}{scopeData.math?.clipped && <EdgeMark mark="clip" />}</span>}
       {missing && <span className="text-amber">{missing}</span>}
+      {!xy && <TekViewLabels />}
     </div>
   );
 }
@@ -198,19 +241,20 @@ function EdgeMark({ mark }: { mark: string }) {
 // Under the plot, as the VirtualBench's Measurements panel: the clipped channels, the readouts and the cursors' (shown
 // only when there are some).
 function Measurements() {
-  const { cursors, cur, scope, fft } = useTek(useShallow((s) => ({ cursors: s.cursors, cur: s.cur, scope: s.scope, fft: s.fft, seq: s.frameSeq + s.mathSeq })));
+  const { cursors, cur, scope, fft, back } = useTek(useShallow((s) => ({ cursors: cursorsOf(s), cur: s.cur, scope: s.scope, fft: fftOn(s), back: s.back, seq: s.frameSeq + s.mathSeq })));
   const chans = scope.ch.flatMap((c, i) => (c.on && markOf(i, scope) === 'clip' ? [`CH${i + 1}`] : []));
   const clipped = scopeData.math?.clipped ? [...chans, 'M'] : chans;
   return (
     <Panel title={t('Measurements')} right={<span className="flex gap-2"><TekMeasureButton /><ResetStatsButton onClick={resetStats} /></span>}>
       {clipped.map((name) => <ClipNote key={name} name={name} />)}
+      {back > 0 && <p className="mb-1.5 text-xs text-accent">{t('History −{back}: the values of that capture; the statistics stay those of every capture', { back })}</p>}
       <TekMeasRows />
       {cursors !== 'OFF' && (
         <Columns className="mt-2 border-t border-border pt-1.5 font-mono text-xs text-accent" head={<span className="font-bold" title={t('drag the lines on the plot')}>{t('CUR')}</span>}>
           {cursorCells(cursors, cur, scope, viewOf(scope)).map((c) => <M key={c.l} {...c} />)}
         </Columns>
       )}
-      {fft && <div className="mt-2 font-mono text-xs"><TekFftCells /></div>}
+      {fft && <div className="mt-2 font-mono text-xs"><tekFft.Cells /></div>}
     </Panel>
   );
 }
@@ -278,7 +322,7 @@ function DigitalFold({ open, onToggle }: FoldProps) {
 }
 
 function HorizontalFold({ open, onToggle }: FoldProps) {
-  const s = useTek((x) => x.scope);
+  const s = useTek((x) => x.scope), interp = useTek((x) => x.interp);
   const where = s.delayOn ? t('delay {t}', { t: fmtTime(s.delay) }) : `${s.pos.toFixed(0)} %`;
   const summary = [`${fmtTime(s.tdiv)}/div`, t('{n} pts', { n: fmtPoints(s.recLen) }), where, s.zoom.on && t('zoom {t}/div', { t: fmtTime(s.zoom.scale) })].filter(Boolean).join(' · ');
   return (
@@ -295,6 +339,9 @@ function HorizontalFold({ open, onToggle }: FoldProps) {
           <Slider label={t('Trigger position')} value={s.pos} min={0} max={100} step={1} show={`${s.pos.toFixed(0)} %`} reset={50} onChange={(pos) => setScope({ pos })} />
         )}
         <ZoomControls />
+        {/* View-only: the scope sends its samples, the panel interpolates. */}
+        <InterpPick value={interp} onChange={(v) => useTek.getState().set({ interp: v })}
+          note={t('Between samples when they are wider apart than a pixel: short records, fast timebases, or zoomed in. The measurements use the samples.')} />
       </div>
     </Fold>
   );

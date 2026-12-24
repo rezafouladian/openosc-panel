@@ -36,7 +36,7 @@ function Bar() {
   const from = useRef<{ x: number; pos: number } | null>(null); // a drag's press: pointer x, zoom position
   useChangedDraw(() => {
     const s = get(), c = canvas.current;
-    return c && { key: [s.frameSeq, s.scope, c.clientWidth, useDev.getState().theme], draw: () => {
+    return c && { key: [s.frameSeq, s.mathSeq, s.scope, c.clientWidth, useDev.getState().theme], draw: () => {
       drawOverview(c, s.scope, record(), colsFor(Math.max(50, Math.round(c.clientWidth * devicePixelRatio))));
     } };
   }, []);
