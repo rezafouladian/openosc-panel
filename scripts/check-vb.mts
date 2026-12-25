@@ -18,7 +18,7 @@ import { framed, framedCut, type MsgPipe } from '../src/vb/io/pipes.ts';
 import { Inbox } from '../src/inbox.ts';
 import { VbConn } from '../src/vb/io/conn.ts';
 import { logicAt, logicBit } from '../src/lanes.ts';
-import { DIG_SRC, EXT_SRC, genMaxHz, jackOf, leastRange, MIN_PRETRIGGER, psLimits, isDigSrc, isLineSrc, productOf, dmmLsd, dmmReads, logicPeriod, MAX_POINTS, MAX_RATE, parseLines, PATTERN_ANY, patternOf, patternTerms, pickRate, readLogic, readTraces, refsFromCsv, scopeCsv, TARGET_POINTS, TDIVS, DIVS_X, trigSourceLabel, trigSourceName, trigSourceOf, widthLimits, nextVbZoom, screenWindow, deepWindow, deepRescale, nextTdiv, MATH_KEY } from '../src/vb/model.ts';
+import { DIG_SRC, EXT_SRC, genMaxHz, jackOf, leastRange, MIN_PRETRIGGER, psLimits, isDigSrc, isLineSrc, productOf, dmmLsd, dmmReads, dmmText, logicPeriod, MAX_POINTS, MAX_RATE, parseLines, PATTERN_ANY, patternOf, patternTerms, pickRate, readLogic, readTraces, refsFromCsv, scopeCsv, TARGET_POINTS, TDIVS, DIVS_X, trigSourceLabel, trigSourceName, trigSourceOf, widthLimits, nextVbZoom, screenWindow, deepWindow, deepRescale, nextTdiv, MATH_KEY } from '../src/vb/model.ts';
 import { readDetails, readHealth, benchResults, benchText, clearHistory, clearTrend, discardDmm, dmmLog, pauseDmm, recFull, clearPersist, clearRef, connect, disconnect, freezeRef, historyOn, loadRefCsv, showHistory, stepHistory, resetScopeStats, resetZoom, runBench, scopeAuto, scopeData, scopeForce, setTab, trend, zoomScope } from '../src/vb/io/index.ts';
 import { patchPsOut, patchVbChannel, useVb, VB_INITIAL } from '../src/vb/store.ts';
 import { levelRange, vbDragPatch, vbHandles } from '../src/vb/views/vbHandles.ts';
@@ -678,6 +678,16 @@ assert.ok(trend.stats.lsd <= 1e-6 + 1e-15, 'one count 1 µV near 0');
 assert.equal(vb().frameSeq, 0);
 setTab('scope');
 await until(() => vb().frameSeq > 2, 'scope frames arrive', 5000);
+// The scope page's small panel: read there too, beside the captures, and its reading in a line.
+{
+  const n = vb().dmmCount, k = scopeData.captures;
+  await until(() => vb().dmmCount > n + 3 && scopeData.captures > k + 3, 'the meter is read while the scope captures', 8000);
+  await until(() => vb().reading?.over === false, 'a DC reading');
+  assert.match(dmmText(vb()), /^DC voltage -?\d+(\.\d+)? [mµ]?V$/);
+  assert.equal(dmmText({ ...vb(), dmmPaused: true }), '', 'paused: none');
+  assert.equal(dmmText({ ...vb(), reading: null }), '', 'none yet');
+  assert.equal(dmmText({ ...vb(), reading: { v: Infinity, at: 0, over: true } }), 'DC voltage OL');
+}
 let m = scopeData.meas.get(0)!;
 near(m.freq, 1000, 5, 'CH1 frequency');
 near(m.vpp, 5, 0.3, 'CH1 Vpp');

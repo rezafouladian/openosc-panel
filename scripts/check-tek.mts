@@ -552,8 +552,12 @@ globalThis.WebSocket = class extends Plain {
   // Stopped: the statistics stay, and no capture is counted again.
   setRun('STOP');
   await until(() => !fake.acq.on, 'stopped');
-  await new Promise((r) => setTimeout(r, 300));
-  const kept = scopeData.stats.get('0:freq')!.run.n;
+  let kept = -1, at = 0; // the capture on its way may still be counted (late on a loaded machine)
+  await until(() => {
+    const n = scopeData.stats.get('0:freq')!.run.n;
+    if (n !== kept) [kept, at] = [n, performance.now()];
+    return tek().trigState.startsWith('SAV') && performance.now() - at > 500;
+  }, 'the last capture counted', 10_000);
   assert.ok(kept > 0, 'Stop keeps the statistics');
   assert.ok(kept <= fake.acq.count, `no acquisition counted twice (${kept} of ${fake.acq.count})`);
   await new Promise((r) => setTimeout(r, 1200)); // a settings poll and a pass or two
@@ -888,7 +892,7 @@ globalThis.WebSocket = class extends Plain {
     await until(() => tek().scope.ch[3].scale === 0.5, 'the scope page follows the channel\'s V/div');
     assert.ok(dvmTrend.rec.length - dvmTrend.rec.valid > before, 'readings while ranging are gaps');
     near(tek().dvmReading!.v!, 0.5, 0.01, 'DC once settled');
-    // Reset; CSV; a change on the scope's front panel; the scope page reads no DVM.
+    // Reset; CSV; a change on the scope's front panel; then the scope page's small panel.
     await dvmReset();
     await until(() => fake.log.includes('DVM RESET'), 'DVM RESET sent');
     assert.equal(tek().dvmCount, 0, 'the recording cleared');
@@ -910,11 +914,26 @@ globalThis.WebSocket = class extends Plain {
     await until(() => tek().dvmLog.phase === 'free' && tek().dvmLog.trig.start === null, 'a mode change on the scope records freely again', 4000);
     await until(() => tek().dvm.mode === 'FREQUENCY' && Math.abs((tek().dvmReading?.v ?? 0) - 1000) < 1, 'front-panel mode read back and measured', 4000);
     assert.equal(tek().error, null, JSON.stringify(fake.events));
+    // Read there too, between the captures and into the same recording, at the DVM's own pace.
     useTek.getState().set({ tab: 'scope' });
+    await until(() => dvmTrend.rec.valid > 0, 'the frequency recorded');
+    const { first } = dvmTrend.rec, n = tek().dvmCount, seen = tek().frameSeq, from = performance.now();
+    await until(() => tek().dvmCount >= n + 4 && tek().frameSeq >= seen + 4, 'readings and captures on the scope page', 5000);
+    assert.ok(tek().dvmCount - n <= (performance.now() - from) / 250 + 1, 'four readings a second at most');
+    assert.equal(dvmTrend.rec.first, first, 'the recording goes on');
+    pauseDvm(true);
+    await new Promise((r) => setTimeout(r, 100));
+    const paused = tek().dvmCount, before2 = tek().frameSeq;
+    await until(() => tek().frameSeq >= before2 + 4, 'captures while the DVM is paused', 5000);
     await new Promise((r) => setTimeout(r, 300));
-    const n = tek().dvmCount;
-    await new Promise((r) => setTimeout(r, 600));
-    assert.equal(tek().dvmCount, n, 'no DVM reads on the scope page');
+    assert.equal(tek().dvmCount, paused, 'paused: not read there either');
+    pauseDvm(false);
+    useTek.getState().set({ tab: 'afg' });
+    await new Promise((r) => setTimeout(r, 300));
+    const elsewhere = tek().dvmCount;
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(tek().dvmCount, elsewhere, 'no DVM reads on the other pages');
+    useTek.getState().set({ tab: 'scope' });
     tek().patch('dvm', { mode: 'OFF', auto: false });
     tek().patch('afg', { out: false });
     await until(() => fake.dvm.mode === 'OFF' && !fake.afg.on, 'DVM and AFG off');

@@ -253,9 +253,10 @@ export function Stepper({ label, value, display, count, onChange, color }: {
   );
 }
 
-export function Row({ label, children }: { label: string; children: ReactNode }) {
+// A select with long options shrinks to the row. wrap: a wide control goes under the label where the two don't fit side by side.
+export function Row({ label, children, wrap }: { label: string; children: ReactNode; wrap?: boolean }) {
   return (
-    <div className="flex items-center justify-between gap-3 text-xs">
+    <div className={clsx('flex items-center justify-between gap-x-3 text-xs [&>select]:min-w-0', wrap && 'flex-wrap gap-y-1.5')}>
       <span className="text-muted">{label}</span>
       {children}
     </div>

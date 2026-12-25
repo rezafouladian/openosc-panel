@@ -1,16 +1,17 @@
 // The Tektronix DVM (option DVM, MDO3000): the reading, its trend and the panel's statistics beside the scope's own
 // (its history and the minimum / maximum since Reset), the frequency beside an AC reading; mode, source channel and
-// auto range on the side. Laid out as the other meters (src/vb/views/VbDmm.tsx).
+// auto range on the side. Laid out as the other meters (src/vb/views/VbDmm.tsx). On the scope's page: a small panel (TekDvmFold).
 import { clsx } from 'clsx';
 import { fmtStable } from '../../format';
 import { downloadCsv } from '../../io/core';
 import { N_, t } from '../../i18n';
 import { dbViews } from '../../views/DbLevel';
 import { METER_COLUMN, MeterBigValue, MeterEmptyNote, MeterStats, MeterTrendViews } from '../../views/meterTrend';
-import { CH_COLOR, Panel, Seg, SIDE, SPLIT, Stat, Toggle } from '../../ui';
+import { CH_COLOR, Panel, Seg, Select, SIDE, SPLIT, Stat, Toggle } from '../../ui';
 import { MeterLogging, PhaseBadge } from '../../views/MeterLogging';
+import { MeterFold, SmallExtremes, SmallMeterHead } from '../../views/MeterFold';
 import { MeterRecording, SavedOffer } from '../../views/SavedRec';
-import { dvmCsv, dvmFull, dvmLog, dvmReset, dvmSaving, dvmTrend, pauseDvm } from '../io';
+import { dvmCsv, dvmFull, dvmLog, dvmReset, dvmSaving, dvmTrend, pauseDvm, setTab } from '../io';
 import { DVM_MODES, dvmUnit, type TekDvm, type TekDvmMode, type TekDvmReading } from '../model';
 import { useTek, type TekState } from '../store';
 
@@ -37,6 +38,7 @@ export function TekDvmView() {
 }
 
 const MODE_LABEL: Record<TekDvmMode, string> = { OFF: N_('Off'), DC: N_('DC'), ACRMS: N_('AC RMS'), ACDCRMS: N_('AC+DC RMS'), FREQUENCY: N_('Frequency') };
+const MODES: TekDvmMode[] = [...DVM_MODES.map((m) => m.id), 'OFF'];
 
 const dvmName = (d: TekDvm) => `${t(MODE_LABEL[d.mode])} CH${d.src + 1}`;
 function SavedNotice() {
@@ -84,15 +86,15 @@ const readingNow = (s: TekState) => (s.dvmRanging ? null : (s.dvmReading?.v ?? n
 // AC RMS: the reading's dB level and its settings (views/DbLevel.tsx).
 const Db = dbViews(() => useTek((s) => s.dvm.mode === 'ACRMS'), () => useTek(readingNow), () => useTek((s) => s.dbRef), (dbRef) => useTek.getState().set({ dbRef }));
 
-function BigValue({ r, unit, live }: { r: TekDvmReading | null; unit: string; live: boolean }) {
-  return <MeterBigValue value={r?.v ?? null} over={false} unit={unit} live={live} digits={unit === 'Hz' ? 5 : DIGITS} />;
+function BigValue({ r, unit, live, small }: { r: TekDvmReading | null; unit: string; live: boolean; small?: boolean }) {
+  return <MeterBigValue small={small} value={r?.v ?? null} over={false} unit={unit} live={live} digits={unit === 'Hz' ? 5 : DIGITS} />;
 }
 
 // Why the reading is missing or doubtful: auto range still moving the V/div, the scope's qualifier, or no value yet.
 function ReadoutNote({ note, ranging, waiting }: { note: string | null; ranging: boolean; waiting: boolean }) {
   const text = ranging ? t('Auto range is setting the channel\'s V/div: readings until it settles are left out.')
     : note ? t('The scope says: {note}', { note })
-      : waiting ? t('No value yet: the DVM measures after a change, or finds nothing to measure.') : null;
+      : waiting ? t('No value: the DVM is starting over after a change, or the signal is past the channel\'s range (raise its V/div, or turn on auto range).') : null;
   return text && <p className={clsx('mb-2 text-center text-xs', ranging || note ? 'text-amber' : 'text-muted')}>{text}</p>;
 }
 
@@ -130,7 +132,7 @@ function ModePanel() {
   return (
     <Panel title={t('Mode')}>
       <div className="grid grid-cols-2 gap-2">
-        {[...DVM_MODES.map((m) => m.id), 'OFF' as const].map((m) => (
+        {MODES.map((m) => (
           <button key={m} onClick={() => setDvm({ mode: m })} aria-pressed={mode === m}
             className={clsx('rounded-md border px-3 py-2 text-sm font-medium', mode === m ? 'border-accent bg-accent text-on-accent' : 'border-border bg-canvas text-muted hover:text-fg')}>
             {t(MODE_LABEL[m])}
@@ -142,13 +144,16 @@ function ModePanel() {
   );
 }
 
+const sources = (n: number) => Array.from({ length: n }, (_, k) => ({ id: k, label: `CH${k + 1}` }));
+const AutoRange = () => <Toggle label={t('Auto range')} on={useTek((s) => s.dvm.auto)} onChange={(auto) => setDvm({ auto })} />;
+
 function InputPanel() {
   const d = useTek((s) => s.dvm), n = useTek((s) => s.info?.channels ?? 4);
   return (
     <Panel title={t('Input')}>
       <div className="space-y-3">
-        <Seg value={d.src} onChange={(src) => setDvm({ src })} options={Array.from({ length: n }, (_, k) => ({ id: k, label: `CH${k + 1}` }))} />
-        <Toggle label={t('Auto range')} on={d.auto} onChange={(auto) => setDvm({ auto })} />
+        <Seg value={d.src} onChange={(src) => setDvm({ src })} options={sources(n)} />
+        <AutoRange />
         <p className="text-xs text-muted">
           {d.auto
             ? t('Auto range moves the channel\'s V/div until the signal fits, about one step a second.')
@@ -165,10 +170,57 @@ function RecordPanel() {
   useTek((s) => s.dvmCount); // re-render per reading
   return (
     <MeterRecording paused={paused} count={dvmTrend.rec.valid} full={dvmFull()} offered={useTek((s) => s.savedOffer !== null)}
-      note={`${t('Readings are recorded while this page is shown and saved in the browser. A mode or source change starts a new recording; Clear also resets the scope\'s own history, minimum and maximum.')} ${t('The conditions below are watched only then too.')}`}
+      note={`${t('Readings are recorded while this page or the scope\'s is shown, and saved in the browser. A mode or source change starts a new recording; Clear also resets the scope\'s own history, minimum and maximum.')} ${t('The conditions below are watched only then too.')}`}
       saveState={useTek((s) => s.saveState)} restored={useTek((s) => s.restored)}
       pause={() => pauseDvm(!paused)} clear={() => void dvmReset()} csv={() => downloadCsv('tek-dvm', dvmCsv(unit))}>
       {!off && <MeterLogging log={dvmLog} state={log} rec={dvmTrend.rec} unit={unit} value={value} check={() => null} />}
     </MeterRecording>
   );
+}
+
+// ---------------------------------------------------------------- on the scope's page
+// Its reading in a line: folded, and in the PNG. Empty: off, paused, or no value.
+export function dvmText(s: TekState) {
+  const v = s.dvm.mode === 'OFF' || s.dvmPaused ? null : readingNow(s);
+  return v === null ? '' : `${dvmName(s.dvm)} ${si(v, dvmUnit(s.dvm.mode), s.dvm.mode === 'FREQUENCY' ? 5 : DIGITS)}`;
+}
+
+// The DVM as a small panel over the scope's settings, as the scope's own screen shows it beside the traces: the reading, its
+// extremes since the mode or source changed, and its settings. Folded: the reading alone. The rest is on the Multimeter page.
+export function TekDvmFold() {
+  const has = useTek((s) => !!s.info?.dvm), mode = useTek((s) => s.dvm.mode), off = mode === 'OFF';
+  const text = useTek(dvmText), paused = useTek((s) => s.dvmPaused), src = useTek((s) => s.dvm.src), n = useTek((s) => s.info?.channels ?? 4);
+  const offered = useTek((s) => s.savedOffer !== null);
+  if (!has) return null;
+  return (
+    <MeterFold keep="openosc-panel-tek-dvm-fold" summary={off ? t('off') : paused ? t('PAUSED') : text || '—'} onPage={() => setTab('dvm')} offered={offered}>
+      {!off && <SmallReadout />}
+      <div className="flex justify-between gap-2">
+        <Select label={t('Multimeter mode')} value={mode} options={MODES.map((id) => ({ id, label: t(MODE_LABEL[id]) }))} onChange={(m) => setDvm({ mode: m })} />
+        <Select label={t('Multimeter source')} value={src} options={sources(n)} onChange={(k) => setDvm({ src: k })} />
+      </div>
+      <AutoRange />
+    </MeterFold>
+  );
+}
+
+function SmallReadout() {
+  const mode = useTek((s) => s.dvm.mode), r = useTek((s) => s.dvmReading), note = useTek((s) => s.dvmNote), ranging = useTek((s) => s.dvmRanging), paused = useTek((s) => s.dvmPaused);
+  const none = (r?.v ?? null) === null, live = !none && !ranging && !paused;
+  return (
+    <div>
+      <SmallMeterHead badges={<Badges live={live} />} paused={paused} resume={() => pauseDvm(false)} />
+      <BigValue small r={r} unit={dvmUnit(mode)} live={live} />
+      {r && <Extremes r={r} unit={dvmUnit(mode)} />}
+      <ReadoutNote note={note} ranging={ranging} waiting={!paused && none} />
+    </div>
+  );
+}
+
+// Under the small reading: the frequency beside an AC one, the scope's minimum and maximum.
+function Extremes({ r, unit }: { r: TekDvmReading; unit: string }) {
+  return <>
+    {r.freq !== null && <p className="text-center font-mono text-sm text-muted">{si(r.freq, 'Hz', 5)}</p>}
+    <SmallExtremes min={si(r.infMin, unit)} max={si(r.infMax, unit)} titles={[t('Minimum since reset'), t('Maximum since reset')]} />
+  </>;
 }

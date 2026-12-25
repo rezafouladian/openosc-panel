@@ -3,8 +3,8 @@
 import { bodeSettle } from '../bodeSweep';
 import type { Frame } from '../frame';
 import { lanesCsv, type Logic } from '../lanes';
-import { N_ } from '../i18n';
-import { clamp, step125 } from '../format';
+import { N_, t } from '../i18n';
+import { clamp, fmtStable, step125 } from '../format';
 
 export type VbModel = 'VB-8012' | 'VB-8034' | 'VB-8054' | 'ADP5250' | 'ADP5470' | 'ADP5490';
 export type VbVia = 'net' | 'usb'; // the bridge to TCP 9090, or USB HID
@@ -72,6 +72,12 @@ export const jackOf = (d: { func: VbDmmFunc; auto: boolean; range: number; jack:
 export const leastRange = (d: { func: VbDmmFunc; auto: boolean; range: number; jack: VbJack }) =>
   d.auto ? dmmSpec(d.func).ranges[isCurrent(d.func) && d.jack === 'A' ? 2 : 0] ?? null : d.range;
 export const dmmSpec = (f: VbDmmFunc) => DMM_FUNCS.find((d) => d.id === f)!;
+// The meter's reading in a line, for its small panel on the scope's page (folded) and the PNG. Empty: paused, or none yet.
+export function dmmText({ dmm, reading, dmmPaused }: { dmm: { func: VbDmmFunc }; reading: { v: number; over: boolean } | null; dmmPaused: boolean }) {
+  if (!reading || dmmPaused) return '';
+  const { label, unit } = dmmSpec(dmm.func);
+  return `${t(label)} ${reading.over ? 'OL' : fmtStable(reading.v, unit, 6).text}`;
+}
 // What the meter reads in a function, for a typed chart value: ± the top range for DC, 0 up to it for AC and
 // resistance (as the ZOYI's dmmLimits). Diode and continuity have no ranges: 0 up, no top known.
 export function dmmReads(f: VbDmmFunc): [number, number] {

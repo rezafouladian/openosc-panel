@@ -21,6 +21,7 @@ import { ARROW, chText, vbCursorCells, fmtSps, tdivText, trigText } from './vbTe
 import { DragHandles } from '../../views/DragHandles';
 import { useWheelSteps } from '../../views/wheelSteps';
 import { drawVb } from './vbCanvas';
+import { VbDmmFold } from './VbDmm';
 import { VbFftCells, VbSpectrum } from './VbFft';
 import { historyKey, HistorySteps } from '../../views/HistorySteps';
 import { CursorPick, InterpPick, interpLabel } from '../../views/Pickers';
@@ -344,6 +345,7 @@ function Sidebar() {
   const fold = useFolds('openosc-panel-vb-folds', ['ch0', 'math', 'hor', 'trig']);
   return (
     <aside className={`space-y-3 ${SIDE}`}>
+      <VbDmmFold />
       {Array.from({ length: n }, (_, i) => <ChannelFold key={i} i={i} {...fold(`ch${i}`)} />)}
       <VbMathFold {...fold('math')} />
       <DigitalFold {...fold('dig')} />
@@ -474,7 +476,7 @@ function SourceControls({ scope, set }: { scope: Scope; set: SetTrig }) {
   const n = useVb((s) => s.info?.channels ?? 4);
   return (
     <>
-      <Row label={t('Source')}>
+      <Row wrap label={t('Source')}>
         <Seg size="xs" value={line ? -1 : trig.src} onChange={(src) => set({ src: src < 0 ? firstLine(scope) : src })}
           options={[...Array.from({ length: n }, (_, i) => ({ id: i, label: `CH${i + 1}` })), { id: -1, label: t('Digital'), title: t('A logic line') },
             { id: EXT_SRC, label: 'TRIG', title: trig.type === 'width' ? t('The pulse width trigger does not take the TRIG input') : t('The TRIG input on the front panel'), disabled: trig.type === 'width' }]} />

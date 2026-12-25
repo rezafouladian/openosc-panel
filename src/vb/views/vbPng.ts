@@ -9,7 +9,7 @@ import { pngChannel, savePlotPng, type PngText } from '../../views/plotPng';
 import { fftPngParts } from '../../views/ScopeFft';
 import { persistLine } from '../../views/ScopePersist';
 import * as vb from '../io';
-import { DIG_LINES, digLabel } from '../model';
+import { DIG_LINES, digLabel, dmmText } from '../model';
 import { useVb, type VbState } from '../store';
 import { vbFftCanvas, vbFftModel, vbFftNotes } from './VbFft';
 import { chText } from './vbText';
@@ -36,6 +36,8 @@ function pngLines(add: PngText, s: VbState, withFft: boolean) {
   if (math) add([`${tag(vb.MATH_KEY)}${vbMathLabel(s)}`], ' ', c.math);
   const lines = Array.from({ length: DIG_LINES }, (_, k) => k).filter((k) => s.scope.dig.on[k]);
   if (lines.length) add([...lines.map(digLabel), t('threshold {v}', { v: fmtVolt(s.scope.dig.threshold) })], ' ', c.dig);
+  const dmm = dmmText(s);
+  if (dmm) add(['DMM', dmm], ' ', c.accent);
   if (!s.xy) refs.forEach((r, i) => r && add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], ' ', c.ch[i]));
   if (s.scopeBack) add([t('history −{back} / {n}: an earlier capture, readouts from it', { back: s.scopeBack, n: history.length })], ' ', c.accent);
   const ph = phosphorText();

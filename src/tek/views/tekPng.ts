@@ -11,6 +11,7 @@ import { persistLine } from '../../views/ScopePersist';
 import { scopeData } from '../io';
 import { lineName, viewWindow } from '../model';
 import { useTek, type TekState } from '../store';
+import { dvmText } from './TekDvm';
 import { tekFft } from './TekFft';
 import { tekMathLabel } from './TekMath';
 import { chLabel, cursorCells, timeText, trigText } from './tekText';
@@ -37,6 +38,8 @@ function sources(add: PngText, s: TekState) {
   if (math) add([`${tag(MATH_KEY)}${tekMathLabel(s)}`], ' ', c.math);
   const dig = s.scope.dig, lines = dig.on.flatMap((on, k) => (on ? [k] : []));
   if (lines.length) add([...lines.map((k) => lineName(dig, k)), t('threshold {v}', { v: [...new Set(dig.thr.map(fmtVolt))].join(' / ') })], ' ', c.dig);
+  const dvm = dvmText(s);
+  if (dvm) add(['DVM', dvm], ' ', c.ch[s.dvm.src]);
   return notes;
 }
 

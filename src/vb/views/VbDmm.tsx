@@ -1,14 +1,15 @@
 // The VirtualBench multimeter: readout, trend, statistics; function, range and input on the side, as the ZOYI
-// multimeter view lays them out (views/Dmm.tsx).
+// multimeter view lays them out (views/Dmm.tsx). On the scope's page: a small panel (VbDmmFold).
 import { fmtCharge, fmtStable } from '../../format';
 import { t } from '../../i18n';
 import { dbViews } from '../../views/DbLevel';
 import { SavedOffer, MeterRecording } from '../../views/SavedRec';
 import { MeterEmptyNote, FunctionButtons, manualYOf, METER_COLUMN, MeterBadges, MeterBigValue, MeterMeta, MeterSettling, MeterStats, MeterRate, MeterTrendViews, type YRange } from '../../views/meterTrend';
+import { MeterFold, SmallExtremes, SmallMeterHead } from '../../views/MeterFold';
 import { MeterLogging } from '../../views/MeterLogging';
-import { Btn, Panel, Row, Seg, SIDE, SPLIT, Stat, Toggle } from '../../ui';
+import { Btn, Panel, Row, Seg, Select, SIDE, SPLIT, Stat, Toggle } from '../../ui';
 import * as vb from '../io';
-import { CONT_OHMS, DMM_FUNCS, dmmLsd, isCurrent, jackOf, leastRange, dmmReads, dmmSpec, type VbDmmFunc } from '../model';
+import { CONT_OHMS, DMM_FUNCS, dmmLsd, isCurrent, jackOf, leastRange, dmmReads, dmmSpec, dmmText, type VbDmmFunc } from '../model';
 import { useVb, type VbState } from '../store';
 
 const DIGITS = 6; // 5½ digits
@@ -41,12 +42,9 @@ function Readout() {
   const spec = dmmSpec(dmm.func);
   const phase = useVb((s) => s.dmmLog.phase);
   const live = reading !== null && !reading.over && !paused;
-  const beep = dmm.func === 'CONT' && live && reading.v < CONT_OHMS;
   return (
     <Panel title={t(spec.label)} right={<MeterBadges auto={auto} phase={phase} paused={paused} live={live} />}>
-      <MeterBigValue value={reading && !reading.over ? reading.v : null} over={reading?.over ?? false} unit={spec.unit} live={live} />
-      {reading === null && !paused && <MeterSettling text={t('The meter is settling: the first AC reading on auto range takes about 5 s.')} />}
-      {beep && <p className="mb-2 text-center text-sm font-semibold text-success">{t('Continuity: below {ohms} Ω', { ohms: CONT_OHMS })}</p>}
+      <Value live={live} />
       <div className="flex flex-wrap justify-around gap-x-4 gap-y-1 border-t border-border pt-3 text-xs">
         <MeterMeta label={t('Range')} value={rangeText(dmm)} />
         {dmm.func === 'DCV' && <MeterMeta label={t('Input')} value={dmm.hiZ ? '> 10 GΩ' : '10 MΩ'} />}
@@ -56,6 +54,17 @@ function Readout() {
       </div>
     </Panel>
   );
+}
+
+// The reading, and under it: still settling, or continuity found.
+function Value({ live, small }: { live: boolean; small?: boolean }) {
+  const reading = useVb((s) => s.reading), func = useVb((s) => s.dmm.func), paused = useVb((s) => s.dmmPaused);
+  const beep = func === 'CONT' && live && reading !== null && reading.v < CONT_OHMS;
+  return <>
+    <MeterBigValue small={small} value={reading && !reading.over ? reading.v : null} over={reading?.over ?? false} unit={dmmSpec(func).unit} live={live} />
+    {reading === null && !paused && <MeterSettling text={t('The meter is settling: the first AC reading on auto range takes about 5 s.')} />}
+    {beep && <p className="mb-2 text-center text-sm font-semibold text-success">{t('Continuity: below {ohms} Ω', { ohms: CONT_OHMS })}</p>}
+  </>;
 }
 
 const readingNow = (s: VbState) => (s.reading && !s.reading.over ? s.reading.v : null);
@@ -107,9 +116,10 @@ function Statistics() {
 }
 
 // ---------------------------------------------------------------- controls
+const pick = (func: VbDmmFunc) => useVb.getState().patch('dmm', { func, auto: true });
+
 function FunctionPanel() {
   const func = useVb((s) => s.dmm.func);
-  const pick = (f: VbDmmFunc) => useVb.getState().patch('dmm', { func: f, auto: true });
   return (
     <Panel title={t('Function')}>
       <FunctionButtons funcs={DMM_FUNCS} current={func} pick={pick} />
@@ -179,4 +189,37 @@ function LogPanel() {
     pause={() => vb.pauseDmm(!paused)} clear={vb.clearTrend} csv={vb.exportDmmCsv}>
     <MeterLogging log={vb.dmmLog} state={log} rec={vb.trend.rec} unit={dmmSpec(func).unit} value={useVb(readingNow)} check={(x) => unreadable(x, func)} />
   </MeterRecording>;
+}
+
+// ---------------------------------------------------------------- on the scope's page
+// The meter as a small panel over the scope's settings. It is read on every page, on its own connection, so it costs the
+// captures nothing (live VB-8034: the same frames a second with the meter paused).
+export function VbDmmFold() {
+  const open = useVb((s) => s.open.dmm), text = useVb(dmmText), paused = useVb((s) => s.dmmPaused), dmm = useVb((s) => s.dmm), spec = dmmSpec(dmm.func);
+  const offered = useVb((s) => s.savedOffer !== null);
+  if (!open) return null;
+  return (
+    <MeterFold keep="openosc-panel-vb-dmm-fold" summary={paused ? t('PAUSED') : text || '—'} onPage={() => vb.setTab('dmm')} offered={offered}>
+      <SmallReadout />
+      <div className="flex justify-between gap-2">
+        <Select label={t('Multimeter function')} value={dmm.func} options={DMM_FUNCS.map(({ id, label }) => ({ id, label: t(label) }))} onChange={pick} />
+        {spec.ranges.length > 0 && <Select label={t('Multimeter range')} value={dmm.auto ? 0 : dmm.range} onChange={(range) => useVb.getState().patch('dmm', range ? { auto: false, range } : { auto: true })}
+          options={[{ id: 0, label: t('Auto') }, ...spec.ranges.map((r) => ({ id: r, label: si(r, spec.unit, 3) }))]} />}
+      </div>
+      {isCurrent(dmm.func) && <CurrentInput />}
+    </MeterFold>
+  );
+}
+
+function SmallReadout() {
+  const reading = useVb((s) => s.reading), paused = useVb((s) => s.dmmPaused), unit = useVb((s) => dmmSpec(s.dmm.func).unit), phase = useVb((s) => s.dmmLog.phase);
+  useVb((s) => s.dmmCount); // re-render per reading
+  const live = reading !== null && !reading.over && !paused, { n, min, max } = vb.trend.stats;
+  return (
+    <div>
+      <SmallMeterHead badges={<MeterBadges phase={phase} paused={paused} live={live} />} paused={paused} resume={() => vb.pauseDmm(false)} />
+      <Value small live={live} />
+      {n > 0 && <SmallExtremes min={si(min, unit)} max={si(max, unit)} titles={[t('The recording\'s lowest reading'), t('The recording\'s highest reading')]} />}
+    </div>
+  );
 }

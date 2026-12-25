@@ -16,7 +16,7 @@ import { RF_ANSWERS, RF_QUERY, RF_TRACES, rfCommands, rfOf, rfShown, rfSlack, ty
 import { TEK_INITIAL, tekView, useTek, type TekState } from '../store';
 import { NoAnswer, QUERY_MS, TekConn, wsLink } from './conn';
 import { dropCaptures, recordPass, showMixed, wholeTraces, scopeData, type TekTrace } from './captures';
-import { clearDvm, dvmChanged, dvmSaving, readDvm, showDvmEvents, startDvm } from './dvm';
+import { clearDvm, dvmChanged, dvmDue, dvmSaving, readDvm, showDvmEvents, startDvm } from './dvm';
 import { readArb, recallArb, sendArb, setArb, storeArb } from './arb';
 import { bodeKept, sweepWith, tekBodeStop } from './bode';
 import { dropMath, readMath, type OwnMath } from './math';
@@ -414,6 +414,7 @@ async function newCapture(c: TekConn, n: number, lines: number, w: Watch) {
 // A pass's captures; null: read again (also a stopped scope's capture); undefined: nothing to read yet.
 async function nextPass(c: TekConn, n: number, lines: number, w: Watch, seq: number) {
   if (holding || get().tab !== 'scope') { await elsewhere(c, w); return undefined; }
+  if (!flushing && dvmDue()) await readDvm(c, report); // its small panel there: ~5 ms, four a second at most
   if (!(await newCapture(c, n, lines, w))) { await sleep(15); return undefined; }
   return readPass(c, w, seq);
 }

@@ -78,7 +78,7 @@ function readingRate(r: Recording) {
 
 // The live reading as a meter's screen shows it: `digits` digits, the prefix held while it hovers at a decade
 // (fmtStable); OL on an overload.
-export function MeterBigValue({ value, over, unit, live, digits = 6 }: { value: number | null; over: boolean; unit: string; live: boolean; digits?: number }) {
+export function MeterBigValue({ value, over, unit, live, digits = 6, small }: { value: number | null; over: boolean; unit: string; live: boolean; digits?: number; small?: boolean }) {
   const prev = useRef<number | undefined>(undefined);
   const font = useDev((s) => s.dmmFont);
   let text = '—', shown = unit;
@@ -91,12 +91,12 @@ export function MeterBigValue({ value, over, unit, live, digits = 6 }: { value: 
   }
   const tone = over ? 'text-danger' : live ? 'text-accent' : 'text-muted';
   return (
-    <div className="@container flex items-end justify-center gap-4 py-6">
-      <span className={clsx(READOUT_FONT[font], 'text-[length:clamp(3rem,14cqw,7rem)] leading-none tabular-nums', tone)}
+    <div className={clsx('@container flex items-end justify-center', small ? 'gap-2 py-1' : 'gap-4 py-6')}>
+      <span className={clsx(READOUT_FONT[font], small ? 'text-4xl' : 'text-[length:clamp(3rem,14cqw,7rem)]', 'leading-none tabular-nums', tone)}
         style={live ? { textShadow: '0 0 28px color-mix(in srgb, var(--color-accent) var(--glow-text), transparent)' } : undefined}>
         {text}
       </span>
-      <span className={clsx('mb-2 text-3xl text-muted', UNIT_FONT[font])}>{shown}</span>
+      <span className={clsx(small ? 'text-lg' : 'mb-2 text-3xl', 'text-muted', UNIT_FONT[font])}>{shown}</span>
     </div>
   );
 }

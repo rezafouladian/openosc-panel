@@ -221,7 +221,7 @@ function Source({ scope, analog = false }: { scope: TekScope; analog?: boolean }
     ...(!analog ? [{ id: LINE_SRC, label: t('Line'), title: t('The AC power line') }] : []),
     ...(src === -1 ? [{ id: -1, label: t('Other'), title: t('Set on the scope'), disabled: true }] : [])];
   return <>
-    <Row label={t('Source')}><Seg size="xs" value={digital ? DIG_SRC : src} options={sources} onChange={(v) => patchTekTrig({ src: v !== DIG_SRC ? v : digital ? src : first })} /></Row>
+    <Row wrap label={t('Source')}><Seg size="xs" value={digital ? DIG_SRC : src} options={sources} onChange={(v) => patchTekTrig({ src: v !== DIG_SRC ? v : digital ? src : first })} /></Row>
     {digital && !analog && <TriggerLine label={t('Digital line')} line={src - DIG_SRC} on={scope.dig.on.slice(0, lines)} name={(k) => lineName(scope.dig, k)} onChange={(k) => patchTekTrig({ src: DIG_SRC + k })} />}
   </>;
 }

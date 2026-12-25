@@ -18,6 +18,7 @@ import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, StateBad
 import { Fold } from '../../views/ScopeCapture';
 import { autoset, exportCsv, exportDecoded, force, resetStats, scopeData, setRun } from '../io';
 import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
+import { TekDvmFold } from './TekDvm';
 import { TekLineRows } from './TekLines';
 import { TekMeasPicker, TekMeasRows, TekMeasureButton } from './TekMeas';
 import { tekFft } from './TekFft';
@@ -282,6 +283,7 @@ function Sidebar() {
   const ch = useTek((s) => s.scope.ch), lines = useTek((s) => s.info?.lines ?? 0), fold = useFolds('openosc-panel-tek-folds', ['ch0', 'math', 'hor', 'trig']);
   return (
     <aside className={`space-y-3 ${SIDE}`}>
+      <TekDvmFold />
       {ch.map((_, i) => <ChannelFold key={i} i={i} {...fold(`ch${i}`)} />)}
       {lines > 0 && <DigitalFold {...fold('dig')} />}
       <DecodeFold {...fold('dec')} />

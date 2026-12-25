@@ -1,4 +1,4 @@
-// The Tektronix DVM (option DVM, MDO3000): its readings while its page is shown, and the panel's recording of them
+// The Tektronix DVM (option DVM, MDO3000): its readings while its page or the scope's is shown, and the panel's recording of them
 // (../../recording.ts, as the other meters') for the trend, statistics and CSV.
 // Live (MDO3104, 2026-12-16): ~4 readings a second whatever the scope does; a reading line ~5 ms. After a mode or
 // source change the first ~70 ms answer the old mode's value, then 9.91E+37 until the first of the new one; the scope's
@@ -45,6 +45,9 @@ export const dvmSaving = meterSaving<TekDvm>({
 const SETTLE_MS = 400, RANGING_MS = 1500, NOTE_MS = 1500, PACE_MS = 250;
 let changedAt = -Infinity, rangedAt = -Infinity, noteAt = -Infinity, lastAt = -Infinity;
 let last = { key: '', vdiv: 0 };
+
+// Time for a reading: the scope's page takes one between captures (its own page waits for it in readDvm).
+export const dvmDue = () => get().dvm.mode !== 'OFF' && performance.now() - lastAt >= PACE_MS;
 
 export function dvmChanged() { changedAt = performance.now(); }
 
