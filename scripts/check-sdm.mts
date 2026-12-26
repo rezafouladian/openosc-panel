@@ -2,7 +2,7 @@
 // settings diffs, then the panel's I/O end to end through the real bridge (scripts/vb-bridge.mjs, path /sdm) to the
 // simulator (scripts/sdm-fake.mts) on 127.0.0.1:5025. Run: `npm run check`.
 import { assert, passed } from './assert.mts';
-import { until } from './fake-device.mts';
+import { until, settled } from './fake-device.mts';
 import { FakeSdm, FakeUsbSdm, serveFakeSdm } from './sdm-fake.mts';
 import { fakeWebUsb, noWebUsb, refusedWithoutUsb } from './fake-usbtmc.mts';
 import { bridgedLan } from './fake-net.mts';
@@ -167,9 +167,9 @@ const enc = (s: string) => new TextEncoder().encode(s);
   await until(() => s().setup.func === 'VDC' && s().setup.filter && s().reading !== null, 'volts\' still on');
   assert.deepEqual([s().setup.null, s().setup.nullAt], [false, null], 'NULL off after a function change');
   // The meter set to an external trigger: no READ? (it would block the meter), and back by the panel.
-  fake.trig.src = 'EXT';
-  await until(() => s().held?.src === 'EXT', 'seen', 5000); // asked once a second
-  const asked = fake.got.filter((x) => x === 'READ?').length;
+  fake.press = () => { fake.trig.src = 'EXT'; };
+  await until(() => s().held?.src === 'EXT', 'seen');
+  const asked = await settled(() => fake.got.filter((x) => x === 'READ?').length, 'no READ? while held');
   await new Promise((r) => setTimeout(r, 1300));
   assert.deepEqual([fake.got.filter((x) => x === 'READ?').length, fake.stuck, s().link], [asked, false, 'connected'], 'left alone, the link up');
   assert.ok(Number.isNaN(trend.rec.v(trend.rec.length - 1)), 'the line breaks there');
@@ -178,7 +178,7 @@ const enc = (s: string) => new TextEncoder().encode(s);
   await until(() => s().held === null && s().count > n0 + 2, 'reading again');
   // Set while paused, and resumed at once.
   togglePause();
-  await new Promise((r) => setTimeout(r, 150));
+  await settled(() => fake.got.filter((x) => x === 'READ?').length, 'no READ? while paused');
   fake.trig.src = 'EXT';
   togglePause();
   await until(() => s().held?.src === 'EXT', 'seen before the first READ?');

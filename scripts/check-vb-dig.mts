@@ -1,7 +1,7 @@
 // Self-check for the VirtualBench's digital I/O page (src/vb/dig.ts, src/vb/io/dig.ts): the pins, and SPI and I2C
 // transfers, through the real bridge to the simulator (scripts/vb-fake-dig.mts). Run: `npm run check`.
 import { assert, passed } from './assert.mts';
-import { until } from './fake-device.mts';
+import { until, settled } from './fake-device.mts';
 import type { FakeDig } from './vb-fake-dig.mts';
 import { linkFakeVb } from './vb-fake-link.mts';
 import { allInputs, busSend, connect, disconnect, setTab } from '../src/vb/io/index.ts';
@@ -45,8 +45,7 @@ setTab('dig');
 io.outside[5] = true;
 await until(() => vb().digLevels?.[5] === true, 'an input goes high');
 setTab('gen');
-await new Promise((r) => setTimeout(r, 250));
-const reads = calls('LCI_Dig_Read').length;
+const reads = await settled(() => calls('LCI_Dig_Read').length, 'no reads on another page');
 await new Promise((r) => setTimeout(r, 350));
 assert.equal(calls('LCI_Dig_Read').length, reads, 'no reads on another page');
 setTab('dig');

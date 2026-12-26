@@ -2,7 +2,7 @@
 // panel's I/O end to end through the real bridge (scripts/vb-bridge.mjs) to the simulator (scripts/vb-fake.mts),
 // which listens on 127.0.0.1:9090 (the only port the bridge dials). Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
-import { until, within } from './fake-device.mts';
+import { until, settled, within } from './fake-device.mts';
 import { DUT_FC, FakeVb, serveFakeVb } from './vb-fake.mts';
 import { PERSIST_INFINITE } from '../src/device.ts';
 import { MEAS_KEYS, measure, measureWithMarks } from '../src/meas.ts';
@@ -730,7 +730,7 @@ fake.handle = handle;
 // Normal sweep with the level out of reach waits; Force takes one.
 vb().patch('scope', { sweep: 'NORM', trig: { ...vb().scope.trig, level: 10 } });
 await until(() => fake.trig.level === 10 && vb().stat === 'ARM', 'normal sweep waits for a trigger', 3000);
-const waiting = vb().frameSeq;
+const waiting = await settled(() => vb().frameSeq, 'no frame without a trigger');
 await new Promise((r) => setTimeout(r, 300));
 assert.equal(vb().frameSeq, waiting, 'no frame without a trigger');
 // The daemon holds each Read ~250 ms without a trigger; a change made meanwhile waits behind it, not longer.
@@ -751,8 +751,7 @@ await until(() => vb().frameSeq > waiting, 'Force acquires a frame');
   await until(() => scopeData.captures > c0 + 3, 'captures counted');
   vb().set({ run: false });
   await until(() => vb().stat === 'STOP', 'stopped');
-  await new Promise((r) => setTimeout(r, 100));
-  const c1 = scopeData.captures;
+  const c1 = await settled(() => scopeData.captures, 'none while stopped');
   await new Promise((r) => setTimeout(r, 400));
   assert.equal(scopeData.captures, c1, 'none while stopped');
   vb().set({ run: true });
@@ -777,8 +776,7 @@ await until(() => vb().frameSeq > waiting, 'Force acquires a frame');
   vb().set({ run: false });
   await until(() => vb().stat === 'STOP', 'stopped again');
   zoomScope({ step: -1, at: 0.5 });
-  await new Promise((r) => setTimeout(r, 200)); // the stop's own calls first
-  const scopeCalls = () => fake.calls.filter((x) => x.method.startsWith('LCI_MSO')).length, calls = scopeCalls();
+  const scopeCalls = () => fake.calls.filter((x) => x.method.startsWith('LCI_MSO')).length, calls = await settled(scopeCalls, 'the stop\'s own calls');
   vb().set({ xy: true });
   assert.equal(vb().zoom, null, 'X-Y ends it');
   zoomScope({ step: -1, at: 0.5 });
@@ -904,7 +902,7 @@ await until(() => fake.autoTimeout === autoFor(tdiv0), 'timeout back with the ti
   assert.ok(p.records >= 1, 'and it fills again');
   vb().set({ run: false });
   await until(() => vb().stat === 'STOP', 'stopped');
-  const held = p.records;
+  const held = await settled(() => p.records, 'nothing while stopped');
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(p.records, held, 'nothing while stopped');
   clearPersist();
@@ -1011,7 +1009,7 @@ await until(() => fake.autoTimeout === autoFor(tdiv0), 'timeout back with the ti
   const ons = vb().scope.ch.map((c) => c.on);
   vb().patch('scope', { ch: vb().scope.ch.map((c) => ({ ...c, on: false })) });
   await until(() => vb().stat === 'STOP' && fake.ch.every((c) => !c.on), 'no channel on: the scope stops');
-  const n = vb().frameSeq;
+  const n = await settled(() => vb().frameSeq, 'no channel on');
   await new Promise((r) => setTimeout(r, 400));
   assert.equal(vb().frameSeq, n);
   assert.equal(vb().error, null, 'and reports no error');
@@ -1478,7 +1476,7 @@ async function checkBuses() {
   assert.deepEqual(vb().scope.buses[1], clkBus, 'the clock survives the read back');
   // Stopped: an edge change re-decodes the capture on screen, without a capture.
   vb().set({ run: false });
-  await new Promise((r) => setTimeout(r, 400));
+  await settled(() => scopeData.captures, 'stopped');
   const held = scopeData.logic, before = scopeData.buses![0].data.length;
   vb().patch('scope', { buses: [null, { ...clkBus, clkEdge: 'Either' }, null, null] });
   await until(() => scopeData.buses?.[0]?.data.length !== before, 'stopped: re-decoded');

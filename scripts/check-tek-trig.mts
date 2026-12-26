@@ -2,7 +2,7 @@
 // both ways, then end to end through the real bridge to the simulator (scripts/tek-fake-trig.mts): each type set and
 // read back, 2-byte averages, a Single of several captures, FastAcq. Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
-import { until } from './fake-device.mts';
+import { until, settled } from './fake-device.mts';
 import { localBridge, pageSocket } from './fake-net.mts';
 import { FakeTek, serveFakeTek } from './tek-fake.mts';
 import { connect, disconnect, scopeData, setRun } from '../src/tek/io/index.ts';
@@ -217,8 +217,8 @@ fake.events.length = 0;
 fake.acq.fast = true;
 fake.horiz.recLen = 1000;
 await until(() => tek().scope.fast, 'FastAcq seen'); // 5 s when it came on just before a CURVe?, which is never answered
-const still = tek().frameSeq;
-await sleep(1500);
+const still = await settled(() => tek().frameSeq, 'no captures in FastAcq');
+await sleep(500);
 assert.equal(tek().link, 'connected');
 assert.equal(tek().frameSeq, still, 'no captures meanwhile');
 assert.ok(refused().length <= 1, `at most the read on its way: ${JSON.stringify(fake.events)}`);

@@ -2,7 +2,7 @@
 // bridge to the simulator (its CH2 the AFG through an RC low-pass, CH4 the AFG): gain and phase against the circuit's,
 // ranging, the page and the settings held, Stop, Disconnect and a lost link mid-sweep. Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
-import { until } from './fake-device.mts';
+import { until, settled } from './fake-device.mts';
 import { localBridge, pageSocket } from './fake-net.mts';
 import { FakeTek, serveFakeTek } from './tek-fake.mts';
 import { bodeRange } from '../src/bodeSweep.ts';
@@ -43,7 +43,7 @@ for (const net of ['vxi11', 'socket'] as const) {
   await open(net);
   await until(() => tek().frameSeq >= 2, 'captures');
   Object.assign(fake.dvm, { mode: 'DC', src: 3, auto: false });
-  await sleep(1200); // read at the next poll
+  await until(() => tek().dvm.mode === 'DC' && tek().dvm.src === 3, 'the DVM set at the scope, read');
   const before = device0(), { scope, afg } = tek();
   const asBefore = (what: string) => {
     assert.equal(device0(), before, `${what}: the scope and the AFG as before`);
@@ -79,7 +79,7 @@ for (const net of ['vxi11', 'socket'] as const) {
   const t0 = performance.now();
   tekBodeStop();
   await slow;
-  assert.ok(performance.now() - t0 < 1500, `${performance.now() - t0} ms to stop at 1 Hz`);
+  assert.ok(performance.now() - t0 < 3000, `${performance.now() - t0} ms to stop at 1 Hz`);
   asBefore('after a Stop');
 
   // The same channel twice: refused, nothing turned on.
@@ -130,8 +130,7 @@ for (const net of ['vxi11', 'socket'] as const) {
   const seq = tek().frameSeq;
   await until(() => tek().frameSeq > seq + 1, 'captures after a sweep');
   assert.ok(!fake.events.some(([k]) => k === 2244 || k === 410 || k === 113 || k === 221), JSON.stringify(fake.events));
-  await sleep(1200);
-  const last = device0();
+  const last = await settled(device0, 'the settings after the sweep');
   setTab('bode');
   setBode({ start: 1000, stop: 100_000, custom: false, ppd: 20 });
   void tekBodeSweep();

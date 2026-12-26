@@ -132,7 +132,7 @@ setTab('dvm');
 await until(() => dvmTrend.rec.valid > tek().restored!.valid, 'new readings into it');
 const whole = dvmTrend.rec.valid;
 disconnect();
-await new Promise((r) => setTimeout(r, 50));
+await until(() => tek().link === 'disconnected', 'closed');
 // Another mode set at the scope meanwhile: offered, and nothing is recorded over it.
 Object.assign(fake.dvm, { mode: 'FREQUENCY', auto: false });
 await link();
@@ -146,14 +146,14 @@ await until(() => dvmTrend.rec.valid > whole, 'and recording on');
 assert.deepEqual([tek().savedOffer, dvmTrend.rec.first], [null, first]);
 // Discarded: gone for good.
 disconnect();
-await new Promise((r) => setTimeout(r, 50));
+await until(() => tek().link === 'disconnected', 'closed');
 fake.dvm.mode = 'ACRMS';
 await link();
 assert.ok(tek().savedOffer);
 await dvmSaving.discard();
 assert.equal(tek().savedOffer, null);
 disconnect();
-await new Promise((r) => setTimeout(r, 50));
+await until(() => tek().link === 'disconnected', 'closed');
 fake.dvm.mode = 'DC';
 await link();
 assert.deepEqual([tek().savedOffer, tek().restored], [null, null]);

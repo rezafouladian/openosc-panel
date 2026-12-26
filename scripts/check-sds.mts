@@ -2,7 +2,7 @@
 // waveform parsing, the settings model, then the panel's I/O end to end through the real bridge (path /sds) to the
 // simulator (scripts/sds-fake.mts). Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
-import { until } from './fake-device.mts';
+import { until, settled } from './fake-device.mts';
 import { FakeSds, FakeUsbSds, serveFakeSds } from './sds-fake.mts';
 import { fakeWebUsb, noWebUsb, refusedWithoutUsb } from './fake-usbtmc.mts';
 import { bridgedLan } from './fake-net.mts';
@@ -238,8 +238,7 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   fake.untriggered = true;
   setRun('NORMAL');
   await until(() => fake.trmd === 'NORMAL' && s().scope.trigMode === 'NORMAL', 'Normal sweep');
-  await new Promise((r) => setTimeout(r, 150));
-  const waiting = s().frameSeq, wfs = fake.got.filter((g) => /WF\?/.test(g)).length, asked = fake.inrAsked;
+  const waiting = await settled(() => s().frameSeq, 'no frame without a new record'), wfs = fake.got.filter((g) => /WF\?/.test(g)).length, asked = fake.inrAsked;
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(s().frameSeq, waiting, 'no frame without a new record');
   assert.equal(fake.got.filter((g) => /WF\?/.test(g)).length, wfs, 'and no waveform read');
@@ -253,8 +252,7 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   await until(() => s().frameSeq >= waiting + 3, 'frames again in Auto');
   setRun('STOPPED');
   await until(() => fake.trmd === 'STOP', 'stopped');
-  await new Promise((r) => setTimeout(r, 130));
-  const held = s().frameSeq, latest = sdsData.traces;
+  const held = await settled(() => s().frameSeq, 'stopped'), latest = sdsData.traces;
   showHistory(1);
   assert.equal(s().back, 1);
   assert.ok(sdsData.traces !== latest);

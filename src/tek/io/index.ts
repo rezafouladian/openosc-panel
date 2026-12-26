@@ -47,7 +47,7 @@ let applying = false;
 
 // asked: sent, the count of the panel's writes when the reading was queued. A reading queued before a write (a poll
 // just ahead of an edit) holds the values before it: dropped, the edit's own read-back follows.
-type Settings = { scope: TekScope; afg: TekAfg | null; dvm: TekDvm | null; rf: TekRf | null; asked: number };
+type Settings = { scope: TekScope; afg: TekAfg | null; dvm: TekDvm | null; rf: TekRf | null; asked: number; from: TekConn };
 let sent = 0;
 // An option's settings read (null: the scope has not the option), kept unless the panel's edit is on its way.
 function remoteOpt<K extends 'afg' | 'dvm' | 'rf'>(k: K, v: TekState[K] | null) {
@@ -55,8 +55,8 @@ function remoteOpt<K extends 'afg' | 'dvm' | 'rf'>(k: K, v: TekState[K] | null) 
   if (JSON.stringify(v) !== JSON.stringify(get()[k])) set({ [k]: v });
   optSent[k] = get()[k];
 }
-function remote({ scope, afg, dvm, rf, asked }: Settings) {
-  if (holding || asked !== sent) return;
+function remote({ scope, afg, dvm, rf, asked, from }: Settings) {
+  if (holding || asked !== sent || from !== conn) return; // from another connection: an answer that came after Disconnect
   applying = true;
   try {
     // A change made on the scope (a probe's gain, a coupling…) may change the scaling: preambles are read again.
@@ -98,7 +98,7 @@ async function readSettings(c: TekConn): Promise<Settings> {
     math: mathOf(take(MATH_ANSWERS), get().scope.math),
     dig: lines ? digOf(take(DIG_ANSWERS)) : get().scope.dig,
   };
-  const out: Settings = { scope, afg: null, dvm: null, rf: null, asked };
+  const out: Settings = { scope, afg: null, dvm: null, rf: null, asked, from: c };
   for (const o of has) Object.assign(out, { [o.k]: o.of(take(o.len)) });
   if (scope.trig.type === 'bus') scope.busTrig = await readBusTrig(c);
   if (out.rf) c.slack = rfSlack(out.rf);

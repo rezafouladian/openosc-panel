@@ -2,7 +2,7 @@
 // settings to commands, then the panel's I/O end to end through the real bridge (scripts/vb-bridge.mjs, path /tek)
 // to the simulator (scripts/tek-fake.mts) on 127.0.0.1:4000. Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
-import { until } from './fake-device.mts';
+import { until, settled } from './fake-device.mts';
 import { FakeTek, FakeUsbTek, serveFakeTek } from './tek-fake.mts';
 import { fakeWebUsb, noWebUsb } from './fake-usbtmc.mts';
 import { localBridge } from './fake-net.mts';
@@ -556,7 +556,7 @@ globalThis.WebSocket = class extends Plain {
   await until(() => {
     const n = scopeData.stats.get('0:freq')!.run.n;
     if (n !== kept) [kept, at] = [n, performance.now()];
-    return tek().trigState.startsWith('SAV') && performance.now() - at > 500;
+    return tek().trigState.startsWith('SAV') && performance.now() - at > 1000;
   }, 'the last capture counted', 10_000);
   assert.ok(kept > 0, 'Stop keeps the statistics');
   assert.ok(kept <= fake.acq.count, `no acquisition counted twice (${kept} of ${fake.acq.count})`);
@@ -728,14 +728,12 @@ globalThis.WebSocket = class extends Plain {
   // References and the frame history: stopped, an older capture takes the plot, the readouts and the CSV; the
   // statistics and persistence stay; a setting made then reads the scope's own capture again without leaving it.
   {
-    const settled = async () => { // the loop quiet: the held record's last pass is in
-      for (let last = -1; last !== tek().frameSeq; await new Promise((r) => setTimeout(r, 900))) last = tek().frameSeq;
-    };
+    const quiet = () => settled(() => tek().frameSeq, 'the held record\'s last pass');
     await until(() => scopeData.history.length >= 5, 'captures kept');
     assert.equal(historyOn(tek()), false, 'not steppable while running');
     setRun('STOP');
     await until(() => !fake.acq.on, 'stopped');
-    await settled();
+    await quiet();
     const h = scopeData.history, n = h.length, held = scopeData.traces, stats = scopeData.stats.get('0:vpp')!.run.n, recs = scopeData.persist.records;
     assert.ok(historyOn(tek()) && h.at(-1)!.traces === held && n <= 100, `${n} captures, the scope's own last`);
     h.at(-2)!.traces[0].frame.volts[0] = 9; // the simulator's captures are alike: one marked
@@ -755,7 +753,7 @@ globalThis.WebSocket = class extends Plain {
     const shown = scopeData.traces, seq = tek().frameSeq;
     patchTekChannel(0, { pos: 0.5 });
     await until(() => tek().frameSeq > seq && fake.ch[0].pos === 0.5, 'the held record read again');
-    await settled();
+    await quiet();
     assert.ok(tek().back === 2 && scopeData.traces === shown, 'the older capture stays on the plot');
     assert.ok(scopeData.history.length <= n + 1, `no capture kept again and again: ${scopeData.history.length} of ${n}`);
     patchTekChannel(0, { pos: 0 });
@@ -787,13 +785,7 @@ globalThis.WebSocket = class extends Plain {
   await until(() => !fake.acq.on, 'stopped');
   // The STOP write releases the preambles and wakes one last pass of the held record: let that pass finish (a
   // slower CI can take longer than any fixed wait), then see that the loop is quiet.
-  let last = tek().frameSeq, quiet = performance.now();
-  for (const end = performance.now() + 15_000; performance.now() < end; ) {
-    await new Promise((r) => setTimeout(r, 20));
-    if (tek().frameSeq !== last) { last = tek().frameSeq; quiet = performance.now(); }
-    else if (performance.now() - quiet >= 1000) break;
-  }
-  const held = tek().frameSeq;
+  const held = await settled(() => tek().frameSeq, 'no captures while stopped');
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(tek().frameSeq, held, 'no captures while stopped');
   setRun('SINGLE');
@@ -811,8 +803,7 @@ globalThis.WebSocket = class extends Plain {
   {
     assert.deepEqual(tek().afg, { ...TEK_INITIAL.afg }, 'the AFG\'s power-on settings, read');
     useTek.getState().set({ tab: 'afg' });
-    await new Promise((r) => setTimeout(r, 100)); // a pass already on its way lands
-    const before = tek().frameSeq;
+    const before = await settled(() => tek().frameSeq, 'no waveforms read on the generator\'s page'); // a pass on its way lands
     const sent: string[] = [], unit = fake.unit.bind(fake);
     fake.unit = (text: string) => { if (/^\s*:?(AFG|AUX)/i.test(text) && !text.includes('?')) sent.push(text.trim()); return unit(text); }; // commands, not the read-back
     tek().patch('afg', { fn: 'SQUARE', freq: 1e3, amp: 2, offset: 1, load: 'FIFTY', out: true, aux: 'AFG' });
@@ -924,15 +915,13 @@ globalThis.WebSocket = class extends Plain {
     assert.ok(tek().dvmCount - n <= (performance.now() - from) / 250 + 1, 'four readings a second at most');
     assert.equal(dvmTrend.rec.first, first, 'the recording goes on');
     pauseDvm(true);
-    await new Promise((r) => setTimeout(r, 100));
-    const paused = tek().dvmCount, before2 = tek().frameSeq;
+    const paused = await settled(() => tek().dvmCount, 'the DVM paused'), before2 = tek().frameSeq;
     await until(() => tek().frameSeq >= before2 + 4, 'captures while the DVM is paused', 5000);
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(tek().dvmCount, paused, 'paused: not read there either');
     pauseDvm(false);
     useTek.getState().set({ tab: 'afg' });
-    await new Promise((r) => setTimeout(r, 300));
-    const elsewhere = tek().dvmCount;
+    const elsewhere = await settled(() => tek().dvmCount, 'the DVM on the other pages');
     await new Promise((r) => setTimeout(r, 500));
     assert.equal(tek().dvmCount, elsewhere, 'no DVM reads on the other pages');
     useTek.getState().set({ tab: 'scope' });
@@ -1023,7 +1012,7 @@ globalThis.WebSocket = class extends Plain {
 
   // A scope (or a bridge) without VXI-11: the socket server instead, where an unanswered query drops the link.
   disconnect();
-  await new Promise((r) => setTimeout(r, 300));
+  await until(() => tek().link === 'disconnected', 'closed');
   const plain = await localBridge(1); // a portmapper port nothing listens on
   await connect({ via: 'net', host: '127.0.0.1', bridge: plain.bridge });
   assert.equal(tek().link, 'connected', tek().error ?? '');
@@ -1040,7 +1029,7 @@ globalThis.WebSocket = class extends Plain {
   assert.equal(tek().info?.link, 'socket server', 'the socket server when picked');
   await until(() => tek().frameSeq >= 2, 'captures over the picked socket server');
   disconnect();
-  await new Promise((r) => setTimeout(r, 300));
+  await until(() => tek().link === 'disconnected', 'closed');
 
   // A scope without the AFG and DVM options (an MDO4000, a DPO): never asked about them (an unknown query goes
   // unanswered).
@@ -1053,7 +1042,7 @@ globalThis.WebSocket = class extends Plain {
   await new Promise((r) => setTimeout(r, 1200)); // a settings poll
   assert.ok(!fake.events.some(([k]) => k === 113), JSON.stringify(fake.events));
   disconnect();
-  await new Promise((r) => setTimeout(r, 300));
+  await until(() => tek().link === 'disconnected', 'closed');
   fake.hasAfg = true;
   fake.hasDvm = true;
 
@@ -1065,8 +1054,7 @@ globalThis.WebSocket = class extends Plain {
   assert.equal(fake.events.length, 0, 'the earlier session\'s events are cleared at connection');
   await until(() => tek().frameSeq >= 2, 'captures again');
   disconnect();
-  await new Promise((r) => setTimeout(r, 200));
-  assert.equal(tek().link, 'disconnected');
+  await until(() => tek().link === 'disconnected', 'closed');
   assert.ok(!fake.events.some(([k]) => k === 410), 'disconnecting waits for the answer on its way');
 
   // Not a Tektronix: refused.

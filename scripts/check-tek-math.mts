@@ -1,7 +1,7 @@
 // Self-check for the Tektronix scope's own MATH and FFT (src/tek/math.ts, io/math.ts), through the real bridge to the
 // simulator (scripts/tek-fake-math.mts). Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
-import { until } from './fake-device.mts';
+import { until, settled } from './fake-device.mts';
 import { FakeTek, bridgedTek } from './tek-fake.mts';
 import { findPeak } from '../src/fft.ts';
 import { mathInputs, chMathUnit } from '../src/frame.ts';
@@ -119,7 +119,7 @@ setRun('RUN');
 await until(() => scopeData.history.length > 3, 'it came');
 setRun('STOP');
 await until(() => tek().trigState === 'SAVE');
-await new Promise((r) => setTimeout(r, 200));
+await settled(() => tek().frameSeq, 'stopped');
 showHistory(1);
 assert.ok(tek().back === 1 && scopeData.math === scopeData.history.at(-2)!.own!.frame, 'an older capture with its own');
 setRun('RUN');
@@ -145,7 +145,7 @@ await until(() => scopeData.ownFft?.src === 0 && Math.abs(peak()!.hz - 1000) < 1
 // Past 100 k points it is not asked for.
 tek().patch('scope', { recLen: 1_000_000, tdiv: 4e-4 });
 await until(() => scopeData.traces[0]?.frame.volts.length === 1_000_000, 'a long record', 8000);
-const read = fake.math.curves;
+const read = await settled(() => fake.math.curves, 'an FFT of 1 M points not asked for');
 await new Promise((r) => setTimeout(r, 400));
 assert.deepEqual([fake.math.curves, scopeData.ownFft], [read, null], 'an FFT of 1 M points');
 
@@ -173,7 +173,7 @@ assert.ok(!fftOn(tek().scope.math));
 
 // Found on at the connection.
 disconnect();
-await new Promise((r) => setTimeout(r, 50));
+await until(() => tek().link === 'disconnected', 'closed');
 fake.math.press({ on: true, type: 'DUAL', def: 'CH1+CH2' });
 await link();
 await until(() => tek().math.own?.expr === 'CH1+CH2' && !!scopeData.math, 'found on');

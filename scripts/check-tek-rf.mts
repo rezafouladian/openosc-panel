@@ -2,7 +2,7 @@
 // peaks, then the page end to end through the real bridge to the simulator (scripts/tek-fake-rf.mts): the RF input and
 // the channels in turn, traces after a change, holds, the scope's own buttons. Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
-import { until } from './fake-device.mts';
+import { until, settled } from './fake-device.mts';
 import { localBridge, pageSocket } from './fake-net.mts';
 import { FakeTek, serveFakeTek } from './tek-fake.mts';
 import { TONES } from './tek-fake-rf.mts';
@@ -161,7 +161,7 @@ for (const net of ['vxi11', 'socket'] as const) {
   // Stopped: a change keeps the last spectrum at its own frequencies; Single then makes one capture of the new.
   setRun('STOP');
   await until(() => !fake.acq.on && tek().scope.run === 'STOP', 'stopped');
-  await sleep(150);
+  await settled(() => tek().rfSeq, 'no spectra while stopped');
   setRf(rfWindow(100e6, 50e6, 3e9));
   await until(() => fake.rf.span === 50e6 && tek().rf.rbw === 50e3, 'the span changed while stopped');
   await sleep(500);
@@ -269,7 +269,7 @@ for (const net of ['vxi11', 'socket'] as const) {
   tek().set({ tab: 'spectrum' });
   await until(() => fake.rf.on.NORM && tek().rf.on.NORM, 'left on the spectrum');
   disconnect();
-  await sleep(200);
+  await until(() => tek().link === 'disconnected', 'closed');
   await connect({ via: 'net', host: '127.0.0.1', bridge, net });
   assert.equal(tek().tab, 'spectrum');
   await until(() => !!rfData.traces.NORM, 'its spectrum at once');
@@ -279,7 +279,7 @@ for (const net of ['vxi11', 'socket'] as const) {
   patchTekChannel(1, { on: false });
   await until(() => !fake.ch[1].on, 'as at first');
   disconnect();
-  await sleep(200);
+  await until(() => tek().link === 'disconnected', 'closed');
 }
 
 // A scope without the RF input (an MSO4000B): not asked about it, no page.
@@ -293,7 +293,7 @@ for (const net of ['vxi11', 'socket'] as const) {
   await until(() => tek().frameSeq >= 2, 'captures');
   assert.ok(!fake.events.some(([k]) => k === 113), JSON.stringify(fake.events));
   disconnect();
-  await sleep(200);
+  await until(() => tek().link === 'disconnected', 'closed');
 }
 
 await device.close();

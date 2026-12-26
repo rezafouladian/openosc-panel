@@ -169,6 +169,17 @@ export async function within(ms: number, cond: () => boolean, what: string) {
 // GitHub's machine a step takes several times as long as here.
 const UNTIL_MS = 30_000;
 export const until = (cond: () => boolean, what: string, ms = UNTIL_MS) => within(Math.max(ms, UNTIL_MS), cond, what);
+// Waits until `value` has stayed the same for a second, and gives it: what was still on its way when something stopped has
+// landed (no fixed sleep is long enough for that everywhere). It fails when the value goes on changing.
+export async function settled<T>(value: () => T, what: string, still = 1000) {
+  let last = value(), at = performance.now();
+  await until(() => {
+    const v = value();
+    if (v !== last) [last, at] = [v, performance.now()];
+    return performance.now() - at >= still;
+  }, `${what}: settled`);
+  return last;
+}
 
 // Recorded data outlives a loop and a link: each DMM section starts from none.
 export const freshDmm = async () => { stopDmmLog(); await clearDmmData(); };

@@ -34,6 +34,15 @@ export class FakeSdm {
   trig = { src: 'IMM', count: 1, samples: 1, auto: true, delay: 0 };
   begun = 'IMM'; // the trigger source as the message came: a reading under way is not held by a change
   stuck = false; // a READ? waits for a trigger that never comes: nothing is answered any more
+  press: (() => void) | null = null; // the meter's keys, during the next READ?: a trigger set between two would block the next
+  // A message begins: how long until its answer (ms).
+  begin(cmd: string) {
+    this.begun = this.trig.src;
+    if (!cmd.toUpperCase().includes('READ?')) return 0;
+    this.press?.();
+    this.press = null;
+    return 20;
+  }
   impedance = '10M';
   unit = 'C';
   cont = 50; // the continuity threshold, Ω
@@ -174,7 +183,7 @@ function message(fake: FakeSdm, msg: string): string {
 // Serves `fake` on 127.0.0.1:5025 (0: any free port).
 export async function serveFakeSdm(fake = new FakeSdm(), port = 5025) {
   const answer = (cmd: string) => message(fake, cmd);
-  return serveOn(port, (s) => serveLines(s, answer, (cmd) => { fake.begun = fake.trig.src; return cmd.toUpperCase().includes('READ?') ? 20 : 0; }));
+  return serveOn(port, (s) => serveLines(s, answer, (cmd) => fake.begin(cmd)));
 }
 
 // The meter over USB, as WebUSB shows it (scripts/fake-usbtmc.mts): Siglent's vendor ID; the product ID and name are
@@ -193,9 +202,8 @@ export class FakeUsbSdm extends FakeUsbTmc {
       push: (line: string) => {
         this.longest = Math.max(this.longest, line.length);
         this.messages++;
-        fake.begun = fake.trig.src;
-        const g = gen, a = message(fake, line);
-        if (a) setTimeout(() => g === gen && this.answered(Buffer.from(a)), line.toUpperCase().includes('READ?') ? 20 : 0);
+        const g = gen, wait = fake.begin(line), a = message(fake, line);
+        if (a) setTimeout(() => g === gen && this.answered(Buffer.from(a)), wait);
       },
       clear: () => { gen++; },
     };
