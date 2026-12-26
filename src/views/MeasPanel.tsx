@@ -3,9 +3,10 @@
 // `${source id}:${readout}` (meas.ts MEAS_KEYS), kept in the picker's order. The ZOYI's own table is ScopeMeas.tsx.
 import { ListChecks, RotateCcw } from 'lucide-react';
 import { MEAS_KEYS, type Meas, type MeasKey, type MeasStat } from '../meas';
-import { t } from '../i18n';
+import { N_, t } from '../i18n';
 import { Btn } from '../ui';
 import { coarseWidth, MeasPickDialog, MeasRows, type MarkFocus, type MeasRow, type MeasSrc } from './ScopeMeas';
+import { MEAS_GROUPS } from './screens';
 
 type Readouts = { srcs: MeasSrc[]; meas: Map<number, Meas>; picks: string[] };
 const pickOf = (src: MeasSrc, k: MeasKey) => `${src.id}:${k}`;
@@ -46,6 +47,7 @@ export function PickDialog({ srcs, meas, picks, max, has, onPicks, onClose }: Re
     // In the picker's order: source by source, readouts as listed.
     onPicks(srcs.flatMap((s) => MEAS_KEYS.map((key) => pickOf(s, key))).filter((x) => next.includes(x)));
   };
-  return <MeasPickDialog srcs={srcs} kinds={MEAS_KEYS} count={picks.length} max={max} onClose={onClose} toggle={toggle}
-    has={has} picked={(src, k) => picks.includes(pickOf(src, k))} value={valueOf(meas)} />;
+  const groups = (src: MeasSrc) => MEAS_GROUPS.map((g) => ({ l: g.kinds.some((k) => k === 'phase') ? N_('Against CH1') : g.l, tiles: MEAS_KEYS.filter((k) => (g.kinds as readonly string[]).includes(k) && has(src, k)).map((k) => ({ k })) })).filter((g) => g.tiles.length);
+  return <MeasPickDialog srcs={srcs} groups={groups} count={picks.length} max={max} onClose={onClose} toggle={toggle}
+    picked={(src, k) => picks.includes(pickOf(src, k))} value={valueOf(meas)} />;
 }

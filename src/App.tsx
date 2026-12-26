@@ -261,6 +261,7 @@ function SwitchingOverlay({ reconnecting }: { reconnecting: boolean }) {
                 : t('{from} → {to} · over {link}, ~{s} s', { from: profile, to: profile === 'DS1052' ? 'XDM1041' : 'DS1052', link: LINK_LABEL[via], s: (SWITCH_MS / 1000).toFixed(1) })}
           </div>
         </div>
+        {reconnecting && <Btn onClick={() => void io.disconnect()}>{t('Stop')}</Btn>}
       </div>
     </div>
   );
@@ -338,16 +339,37 @@ const LINK_ICON = { usb: Usb, ble: Bluetooth, wifi: Wifi } satisfies Record<Link
 const MODULE_PANEL = 'http://openosc.local/panel/';
 const PAGES_PANEL = 'https://fyfar.github.io/openosc-panel/';
 
+// The connect screen's buttons: a Reconnect for each known Bluetooth scope, then the usual one (the chooser).
+function ConnectButtons({ kind, away }: { kind: LinkKind; away: boolean }) {
+  const busy = useDev((s) => s.link === 'connecting');
+  const scopes = useDev((s) => s.bleScopes);
+  const known = kind === 'ble' ? scopes : [];
+  const again = known.length > 0;
+  const Icon = LINK_ICON[kind];
+  const label = again ? t('Choose another device…') : away ? t('Open the Wi-Fi panel') : t('Connect over {link}', { link: LINK_LABEL[kind] });
+  return (
+    <>
+      {known.map((s) => (
+        <Btn key={s.id} tone="accent" className="mt-5 w-full py-2.5 text-sm" onClick={() => void io.connect('ble', s.id)} disabled={busy}>
+          <Bluetooth size={15} /> {t('Reconnect to {name}', { name: s.name })}
+        </Btn>
+      ))}
+      <Btn tone={again ? undefined : 'accent'} className={`${again ? 'mt-2' : 'mt-5'} w-full py-2.5 text-sm`} onClick={() => (away ? location.assign(MODULE_PANEL) : void io.connect(kind))} disabled={busy}>
+        {busy ? <><Loader2 size={15} className="animate-spin" /> {t('Connecting…')}</> : <><Icon size={15} /> {label}</>}
+      </Btn>
+    </>
+  );
+}
+
 function ConnectScreen({ onFamily }: { onFamily: (f: Family) => void }) {
   const link = useDev((s) => s.link);
   const [place] = useState(here); // fixed for the page's life
   const links = linksAt(place);
   const choices = choicesAt(place);
-  const [kind, setKind] = useState<LinkKind | undefined>(choices[0]);
+  const [kind, setKind] = useState<LinkKind | undefined>(() => choices.find((c) => c === useDev.getState().lastLink) ?? choices[0]);
   const wsAddr = useDev((s) => s.wsAddr);
   // Wi-Fi only from the module's page, or at a typed address (another firmware's simulator or device)
   const away = kind === 'wifi' && !links.includes('wifi') && !wsAddr;
-  const Icon = kind && LINK_ICON[kind];
   return (
     <ConnectFrame family="zoyi" onFamily={onFamily} busy={link === 'connecting'}>
       <h1 className="text-xl font-semibold">{msgText(connectTexts.title)}</h1>
@@ -371,12 +393,7 @@ function ConnectScreen({ onFamily }: { onFamily: (f: Family) => void }) {
           <span>{rich(t("The USB port is <b>not isolated</b>. Probe ground is tied to your computer's ground. Never measure mains while the cable is connected."))}</span>
         </div>
       )}
-      {kind && Icon && (
-        <Btn tone="accent" className="mt-5 w-full py-2.5 text-sm" onClick={() => (away ? location.assign(MODULE_PANEL) : void io.connect(kind))} disabled={link === 'connecting'}>
-          {link === 'connecting' ? <><Loader2 size={15} className="animate-spin" /> {t('Connecting…')}</>
-            : <><Icon size={15} /> {away ? t('Open the Wi-Fi panel') : t('Connect over {link}', { link: LINK_LABEL[kind] })}</>}
-        </Btn>
-      )}
+      {kind && <ConnectButtons kind={kind} away={away} />}
       {!links.length && (
         <p className="mt-4 text-xs text-muted">
           {t('This browser has neither Web Serial nor Web Bluetooth: use Chrome, Edge or Opera on a desktop for USB and Bluetooth.')}

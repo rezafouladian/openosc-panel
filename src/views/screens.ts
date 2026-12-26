@@ -68,6 +68,22 @@ export function xyOff(d: Device, ch: Ch) {
 }
 // A readout kind with no CH1 pick (phase/delay: CH2 against CH1) on a one-input device.
 export const measKindOff = (d: Device, ch1Pick: boolean) => (ch1Pick ? undefined : ch2Off(d));
+// The Measure picker's groups; every readout kind is in exactly one (check-screens).
+type MeasKind = MeasPick extends infer P ? (P extends `${string}:${infer K}` ? K : never) : never;
+export const MEAS_GROUPS = [
+  { l: N_('Amplitude'), kinds: ['vpp', 'max', 'min', 'amp', 'top', 'base', 'mean', 'rms', 'acRms'] },
+  { l: N_('Timing'), kinds: ['freq', 'period', 'fc', 'duty', 'edges', 'rise', 'pwid', 'nwid'] },
+  { l: N_('CH2 vs CH1'), kinds: ['phase', 'delay'] },
+] as const satisfies readonly { l: string; kinds: readonly MeasKind[] }[];
+// A source's tiles by group: the readouts it has, plus phase/delay off with the reason on a one-input device.
+export const measGroups = (d: Device, src: 0 | 1 | 2) =>
+  MEAS_GROUPS.map((g) => ({
+    l: g.l,
+    tiles: g.kinds.flatMap((k) => {
+      const p = `${src}:${k}` as MeasPick, own = MEAS_PICKS.includes(p), off = own ? undefined : measKindOff(d, false);
+      return own || off ? [{ k, p, off }] : [];
+    }),
+  })).filter((g) => g.tiles.length);
 
 // Decoder
 export const decoderSetup = (d: Device) => !!d.decoder?.setup;

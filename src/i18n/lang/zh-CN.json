@@ -15,7 +15,7 @@
   "1 record": "1 条记录",
   "10–90 %; an edge sharper than one screen point reads about one point": "10–90 %；比一个屏幕点更陡的边沿读数约为一个点",
   ": the ADC clipped. Levels, rise time, pulse widths and CH2's phase and delay read wrong and stay out of the statistics.": "：ADC 已削波。电平、上升时间、脉宽以及 CH2 的相位和延时读数有误，且不计入统计。",
-  ": untick one to add another": "：取消勾选一个才能添加另一个",
+  ": remove one to add another": "：移除一个才能添加另一个",
   "< max": "< 最大",
   "<{n}-byte block>": "<{n} 字节块>",
   "> min": "> 最小",
@@ -987,5 +987,11 @@
   "This view stopped. The connection and the other views still work.": "此视图已停止。连接和其他视图仍可使用。",
   "Try again": "重试",
   "Open Scope or Multimeter here to switch it back": "在此打开示波器或万用表即可切回",
-  "Device shows {mode}": "设备显示 {mode}"
+  "Device shows {mode}": "设备显示 {mode}",
+  "Timing": "时间",
+  "CH2 vs CH1": "CH2 相对 CH1",
+  "Choose another device…": "选择其他设备…",
+  "Reconnect to {name}": "重新连接到 {name}",
+  "the scope was not heard": "未检测到示波器",
+  "Reconnect failed. Is the scope on and not connected to another device? If the pairing was removed, turn Bluetooth off and on in the meter.": "重新连接失败。示波器是否已开机且未连接到其他设备？如果配对已被删除，请在仪表中关闭再打开蓝牙。"
 }

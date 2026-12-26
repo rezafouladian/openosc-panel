@@ -15,7 +15,7 @@
   "1 record": "1 запис",
   "10–90 %; an edge sharper than one screen point reads about one point": "10–90 %; фронт, різкіший за одну точку екрана, показується приблизно як одна точка",
   ": the ADC clipped. Levels, rise time, pulse widths and CH2's phase and delay read wrong and stay out of the statistics.": ": АЦП обмежив сигнал. Рівні, час наростання, ширина імпульсів, а також фаза й затримка CH2 вимірюються хибно та не враховуються в статистиці.",
-  ": untick one to add another": ": зніміть позначку з одного, щоб додати інший",
+  ": remove one to add another": ": приберіть одне, щоб додати інше",
   "< max": "< макс.",
   "<{n}-byte block>": "<блок {n} байт>",
   "> min": "> мін.",
@@ -987,5 +987,11 @@
   "This view stopped. The connection and the other views still work.": "Цей екран зупинився. З'єднання та інші екрани працюють.",
   "Try again": "Спробувати ще",
   "Open Scope or Multimeter here to switch it back": "Відкрийте тут Осцилограф або Мультиметр, щоб повернути його",
-  "Device shows {mode}": "Пристрій показує {mode}"
+  "Device shows {mode}": "Пристрій показує {mode}",
+  "Timing": "Час",
+  "CH2 vs CH1": "CH2 відносно CH1",
+  "Choose another device…": "Вибрати інший пристрій…",
+  "Reconnect to {name}": "Перепідключитися до {name}",
+  "the scope was not heard": "осцилограф не знайдено",
+  "Reconnect failed. Is the scope on and not connected to another device? If the pairing was removed, turn Bluetooth off and on in the meter.": "Не вдалося перепідключитися. Осцилограф увімкнено і не підключено до іншого пристрою? Якщо сполучення видалено, вимкніть і знову увімкніть Bluetooth у приладі."
 }

@@ -15,7 +15,7 @@
   "1 record": "1 запись",
   "10–90 %; an edge sharper than one screen point reads about one point": "10–90 %; фронт короче одной точки экрана читается как около одной точки",
   ": the ADC clipped. Levels, rise time, pulse widths and CH2's phase and delay read wrong and stay out of the statistics.": ": ADC перегружен. Уровни, время нарастания, длительности импульсов, а также фаза и задержка CH2 измерены неверно и не входят в статистику.",
-  ": untick one to add another": ": снимите отметку с одного, чтобы добавить другой",
+  ": remove one to add another": ": уберите одно, чтобы добавить другое",
   "< max": "< макс",
   "<{n}-byte block>": "<блок {n} байт>",
   "> min": "> мин",
@@ -987,5 +987,11 @@
   "This view stopped. The connection and the other views still work.": "Этот экран остановился. Соединение и другие экраны работают.",
   "Try again": "Повторить",
   "Open Scope or Multimeter here to switch it back": "Откройте здесь Осциллограф или Мультиметр, чтобы вернуть его",
-  "Device shows {mode}": "Устройство показывает {mode}"
+  "Device shows {mode}": "Устройство показывает {mode}",
+  "Timing": "Время",
+  "CH2 vs CH1": "CH2 относительно CH1",
+  "Choose another device…": "Выбрать другое устройство…",
+  "Reconnect to {name}": "Переподключиться к {name}",
+  "the scope was not heard": "осциллограф не найден",
+  "Reconnect failed. Is the scope on and not connected to another device? If the pairing was removed, turn Bluetooth off and on in the meter.": "Не удалось переподключиться. Осциллограф включён и не подключён к другому устройству? Если сопряжение удалено, выключите и снова включите Bluetooth в приборе."
 }

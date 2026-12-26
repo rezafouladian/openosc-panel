@@ -1,13 +1,14 @@
 import { clsx } from 'clsx';
 import { Crosshair, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { measKindOff, measSources, shownMeasPicks, toggleMeasPick, useDevice } from './screens';
+import { measGroups, measSources, shownMeasPicks, toggleMeasPick, useDevice } from './screens';
+import { MeasIcon } from './measIcons';
 import { approxFreq, hasMarks, type MeasKey, type MeasStat } from '../meas';
 import { mathUnit } from '../frame';
 import { stdDev } from '../stats';
 import { fmtStable } from '../format';
 import * as io from '../io';
-import { MEAS_MAX, MEAS_PICKS, mathShown, set, useDev, type MeasPick } from '../store';
+import { MEAS_MAX, mathShown, set, useDev, type MeasPick } from '../store';
 import { MATH_COLOR } from './ScopeMath';
 import { CH_COLOR } from '../ui';
 import { N_, t } from '../i18n';
@@ -143,15 +144,17 @@ function StatCells({ spec, st, exp }: { spec: Spec; st?: MeasStat; exp: number }
   );
 }
 
-// Every readout of every source with its current value; the ticked ones (at most `max`) show in MeasRows. Inside the
-// plot area: the trace stays visible around it. has: whether the source has that readout (phase: not CH1's);
-// rowOff: why a readout's row is dimmed, if it is.
-export function MeasPickDialog<K extends Kind>({ srcs, kinds, has, picked, value, toggle, count, max, onClose, rowOff = () => undefined }: {
-  srcs: MeasSrc[]; kinds: readonly K[]; has: (src: MeasSrc, k: K) => boolean; picked: (src: MeasSrc, k: K) => boolean;
+// One source at a time (tabs; none with one), its readouts as tiles by group with their current values. The picked ones
+// (at most `max`) show in MeasRows. Inside the plot area: the trace stays visible around it. groups: a source's tiles
+// (screens.ts MEAS_GROUPS); off: why one can't be picked.
+type PickGroup<K> = { l: string; tiles: { k: K; off?: string }[] };
+export function MeasPickDialog<K extends Kind>({ srcs, groups, picked, value, toggle, count, max, onClose }: {
+  srcs: MeasSrc[]; groups: (src: MeasSrc) => PickGroup<K>[]; picked: (src: MeasSrc, k: K) => boolean;
   value: (src: MeasSrc, k: K) => number; toggle: (src: MeasSrc, k: K) => void; count: number; max: number; onClose: () => void;
-  rowOff?: (k: K) => string | undefined;
 }) {
   const full = count >= max;
+  const [id, setId] = useState(() => (srcs.find((x) => x.on) ?? srcs[0]).id);
+  const src = srcs.find((x) => x.id === id) ?? srcs[0];
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
@@ -159,41 +162,54 @@ export function MeasPickDialog<K extends Kind>({ srcs, kinds, has, picked, value
   }, [onClose]);
   return (
     <div className="absolute inset-0 z-20 flex items-start justify-center overflow-auto bg-black/60 p-3" onClick={onClose}>
-      <div role="dialog" aria-label={t('Measurements')} className="rounded-lg border border-border bg-panel p-3" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-label={t('Measurements')} className="w-full max-w-2xl rounded-lg border border-border bg-panel p-3" onClick={(e) => e.stopPropagation()}>
         <div className="mb-2 flex items-center justify-between gap-4">
           <h2 className="text-sm font-semibold">
-            {t('Measurements')} <span className={clsx('font-normal', full ? 'text-amber' : 'text-muted')}>· {count}/{max}{full && t(': untick one to add another')}</span>
+            {t('Measurements')} <span className={clsx('font-normal', full ? 'text-amber' : 'text-muted')}>· {count}/{max}{full && t(': remove one to add another')}</span>
           </h2>
           <button aria-label={t('Close')} onClick={onClose} className="text-muted hover:text-fg"><X size={16} /></button>
         </div>
-        <table className="font-mono text-xs">
-          <thead>
-            <tr><th />{srcs.map((src) => (
-              <th key={src.id} className="px-2 pb-1 text-left font-bold" style={{ color: src.color }}>{src.name}{!src.on && <span className="font-normal text-muted"> {t('(off)')}</span>}</th>
-            ))}</tr>
-          </thead>
-          <tbody>
-            {kinds.map((k) => (
-              <tr key={k}>
-                <td className={clsx('pr-2 text-muted', rowOff(k) && 'opacity-40')} title={rowOff(k) ?? specHint(k)}>{t(SPECS[k].l)}</td>
-                {srcs.map((src) => {
-                  if (!has(src, k)) return <td key={src.id} />;
-                  const on = picked(src, k);
-                  return (
-                    <td key={src.id} className="px-2">
-                      <label className={clsx('flex items-center gap-2', !on && full && 'opacity-40')}>
-                        <input type="checkbox" checked={on} disabled={!on && full} onChange={() => toggle(src, k)} />
-                        <span className="w-[11ch] tabular-nums text-fg">{src.on ? measText(src, k, value(src, k)) : '—'}</span>
-                      </label>
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {srcs.length > 1 && (
+          <div role="tablist" className="mb-3 flex flex-wrap gap-1 border-b border-border">
+            {srcs.map((x) => <SourceTab key={x.id} src={x} active={x === src} n={groups(x).flatMap((g) => g.tiles).filter(({ k }) => picked(x, k)).length} onClick={() => setId(x.id)} />)}
+          </div>
+        )}
+        {groups(src).map((g) => (
+          <section key={g.l} className="mb-2 last:mb-0">
+            <h3 className="mb-1 text-[11px] text-muted">{t(g.l)}</h3>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-1.5">
+              {g.tiles.map(({ k, off }) => <Tile key={k} k={k} off={off} color={src.color} picked={picked(src, k)} full={full} onPick={() => toggle(src, k)}
+                text={src.on && !off ? measText(src, k, value(src, k)) : '—'} />)}
+            </div>
+          </section>
+        ))}
       </div>
     </div>
+  );
+}
+
+function SourceTab({ src, active, n, onClick }: { src: MeasSrc; active: boolean; n: number; onClick: () => void }) {
+  return (
+    <button role="tab" aria-selected={active} onClick={onClick}
+      className={clsx('-mb-px flex items-center gap-1.5 border-b-2 px-3 py-1.5 text-xs font-bold', !active && 'border-transparent opacity-70 hover:opacity-100')}
+      style={{ color: src.color, borderColor: active ? src.color : undefined }}>
+      {src.name === 'M' ? 'MATH' : src.name}
+      {!src.on && <span className="font-normal text-muted">{t('(off)')}</span>}
+      {n > 0 && <span className="rounded-full px-1.5 text-[10px] leading-4 text-canvas" style={{ background: src.color }}>{n}</span>}
+    </button>
+  );
+}
+
+// aria-disabled, not disabled: a disabled button shows no tooltip in some browsers, and the reason is in it.
+function Tile({ k, off, color, picked, full, onPick, text }: { k: Kind; off?: string; color: string; picked: boolean; full: boolean; onPick: () => void; text: string }) {
+  const dim = !!off || (!picked && full);
+  return (
+    <button aria-pressed={picked} aria-disabled={dim} title={off ?? specHint(k)} onClick={() => !dim && onPick()}
+      className={clsx('flex min-h-11 flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left', dim ? 'cursor-default border-border opacity-40' : picked ? '' : 'border-border hover:border-muted')}
+      style={picked ? { borderColor: color, background: `color-mix(in srgb, ${color} 15%, transparent)` } : undefined}>
+      <span className="flex items-center gap-1.5 text-xs text-fg"><MeasIcon k={k} style={{ color: picked ? color : 'var(--color-muted)' }} />{t(SPECS[k].l)}</span>
+      <span className="font-mono text-[11px] text-muted tabular-nums">{text}</span>
+    </button>
   );
 }
 
@@ -248,19 +264,16 @@ export function MeasTable() {
   );
 }
 
-const KINDS = [...new Set(MEAS_PICKS.map((p) => split(p)[1]))];
-
 export function MeasPicker({ onClose }: { onClose: () => void }) {
   useFrameTick();
   const picks = useDev((st) => st.scopeMeas);
   const all = useSources();
   const dev = useDevice();
-  const srcs = measSources(dev).map((i) => all[i]); // one input: no CH2 and MATH columns
+  const srcs = measSources(dev).map((i) => all[i]); // one input: no CH2 and MATH tabs
   const shown = shownMeasPicks(dev, picks); // CH2/MATH picks of a two-input meter stay saved, unseen and uncounted
   const fcnt = useDev((st) => st.scopeStatus.fcnt);
   const pick = (src: MeasSrc, k: Kind) => `${src.id}:${k}` as MeasPick;
   const toggle = (src: MeasSrc, k: Kind) => set({ scopeMeas: toggleMeasPick(dev, picks, pick(src, k)) });
-  return <MeasPickDialog srcs={srcs} kinds={KINDS} count={shown.length} max={MEAS_MAX} onClose={onClose} toggle={toggle}
-    has={(src, k) => MEAS_PICKS.includes(pick(src, k))} picked={(src, k) => picks.includes(pick(src, k))} value={(src, k) => current(src.id as Src, k, fcnt)}
-    rowOff={(k) => measKindOff(dev, MEAS_PICKS.includes(`0:${k}` as MeasPick))} />; // phase/delay: CH2 against CH1
+  return <MeasPickDialog srcs={srcs} groups={(src) => measGroups(dev, src.id as Src)} count={shown.length} max={MEAS_MAX} onClose={onClose} toggle={toggle}
+    picked={(src, k) => picks.includes(pick(src, k))} value={(src, k) => current(src.id as Src, k, fcnt)} />;
 }

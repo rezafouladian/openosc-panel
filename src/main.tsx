@@ -13,6 +13,7 @@ import { loadTheme } from './theme';
 import { errText, fail } from './io/core';
 import { adapter } from './io/adapter';
 import { Catch } from './ui';
+import { listBle } from './io';
 
 // A render error would otherwise blank the page while the device keeps running (generator on).
 const crashed = (error: Error) => (
@@ -44,6 +45,7 @@ function Localized() {
 addEventListener('unhandledrejection', (e) => { if (adapter) fail(errText(e.reason)); });
 loadTheme();
 loadPrefs();
+void listBle();
 bodeKept.start();
 // The first render waits for the saved language up to LANGUAGE_WAIT_MS: no English first, and no remount when the
 // file comes in time. A slower one (first visit on a slow link) still switches when it arrives.

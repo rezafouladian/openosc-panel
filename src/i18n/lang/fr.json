@@ -15,7 +15,7 @@
   "1 record": "1 enregistrement",
   "10–90 %; an edge sharper than one screen point reads about one point": "10–90 %; un front plus raide qu’un point d’écran se lit environ un point",
   ": the ADC clipped. Levels, rise time, pulse widths and CH2's phase and delay read wrong and stay out of the statistics.": ": l’ADC est saturé. Les niveaux, le temps de montée, les largeurs d’impulsion ainsi que la phase et le retard de CH2 sont faussés et exclus des statistiques.",
-  ": untick one to add another": ": décochez-en un pour en ajouter un autre",
+  ": remove one to add another": ": retirez-en un pour en ajouter un autre",
   "< max": "< max",
   "<{n}-byte block>": "<bloc de {n} octets>",
   "> min": "> min",
@@ -987,5 +987,11 @@
   "This view stopped. The connection and the other views still work.": "Cette vue s'est arrêtée. La connexion et les autres vues fonctionnent toujours.",
   "Try again": "Réessayer",
   "Open Scope or Multimeter here to switch it back": "Ouvrez ici Oscilloscope ou Multimètre pour y revenir",
-  "Device shows {mode}": "L'appareil affiche {mode}"
+  "Device shows {mode}": "L'appareil affiche {mode}",
+  "Timing": "Temps",
+  "CH2 vs CH1": "CH2 par rapport à CH1",
+  "Choose another device…": "Choisir un autre appareil…",
+  "Reconnect to {name}": "Se reconnecter à {name}",
+  "the scope was not heard": "l’oscilloscope n’a pas été détecté",
+  "Reconnect failed. Is the scope on and not connected to another device? If the pairing was removed, turn Bluetooth off and on in the meter.": "Échec de la reconnexion. L’oscilloscope est-il allumé et non connecté à un autre appareil ? Si l’appairage a été supprimé, désactivez puis réactivez le Bluetooth sur l’appareil."
 }

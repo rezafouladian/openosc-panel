@@ -44,6 +44,7 @@ function linesFor(model: Model, fw: string): string[] {
   add('scope channels', sc.scopeChannels(d));
   add('readout sources', sc.measSources(d));
   for (const k of MEAS_KEYS) add(`readout ${k}`, sc.measKindOff(d, MEAS_PICKS.includes(`0:${k}` as MeasPick)));
+  for (const src of sc.measSources(d)) add(`readout tiles ${src}`, sc.measGroups(d, src).map((g) => [g.l, g.tiles.map((x) => (x.off ? `${x.k} off` : x.k))]));
   add('probes', sc.probeChoices(d));
   add('V/div', sc.vdivSteps(d));
   add('time/div steps', [sc.timebaseSteps(d, false).length, sc.timebaseSteps(d, true).length]);
@@ -75,6 +76,8 @@ function linesFor(model: Model, fw: string): string[] {
 }
 
 const lines = BOARDS.flatMap((m) => LEVELS.flatMap((fw) => linesFor(m, fw)));
+const grouped = sc.MEAS_GROUPS.flatMap((g) => g.kinds as readonly string[]);
+assert.deepEqual([...new Set(MEAS_PICKS.map((p) => p.slice(2)))].sort(), [...grouped].sort(), 'every readout kind is in exactly one Measure group');
 assert.equal(new Set(lines).size, lines.length, 'every decision is one line');
 assert.ok(TRIG_TYPES.length && lines.length > 1000, `snapshot covers the decisions (${lines.length} lines)`);
 const text = lines.join('\n') + '\n';

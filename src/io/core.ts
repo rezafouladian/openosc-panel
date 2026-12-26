@@ -20,11 +20,11 @@ export { nearest } from '../format';
 export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 let errTimer: ReturnType<typeof setTimeout> | undefined;
-export function fail(msg: string) {
+export function fail(msg: string, ms = 8000) {
   console.warn('[openosc]', msg);
   set({ error: msg, errors: get().errors + 1 });
   clearTimeout(errTimer);
-  errTimer = setTimeout(() => set({ error: null }), 8000);
+  errTimer = setTimeout(() => set({ error: null }), ms);
 }
 
 // Command batch wrapped in *CLS … SYST:ERR? so failures surface (toast). Returns null on success, else

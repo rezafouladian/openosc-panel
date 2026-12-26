@@ -76,7 +76,8 @@ export function signalWarning(s: Signal, kind: LinkKind): string | null {
 
 // The module's WebSocket answers 409 until TCP keepalive drops a half-open client: idle 15 s + 3 × 5 s
 // (OpenOSC src/esp32c3/main/scpi_websocket.cpp).
-export const reconnectMs = (kind: LinkKind) => (kind === 'wifi' ? 35_000 : RECONNECT_MS);
+// Bluetooth: a meter switched off and on is back about 5 s after switching it on; 30 s leaves room for the off time.
+export const reconnectMs = (kind: LinkKind) => (kind === 'wifi' ? 35_000 : kind === 'ble' ? 30_000 : RECONNECT_MS);
 
 export const TIMEBASES = [
   10e-9, 25e-9, 50e-9, 100e-9, 250e-9, 500e-9,

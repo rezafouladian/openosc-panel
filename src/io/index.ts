@@ -10,7 +10,7 @@ import { modeOff } from '../caps/derive';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
 import { matches, sleep, VID, type Transport } from '../link';
-import { blePipe, pickBle, wifiUrl, wsPipe } from '../transports';
+import { allowedBle, blePipe, heardBle, pickBle, wifiUrl, wsPipe } from '../transports';
 import { useDev, type State } from '../store';
 import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, looping, now, on, onOff, runLoop, serves, set, stopLoop } from './core';
 import { flushDec, leaveDecoder } from './decoder';
@@ -208,7 +208,18 @@ async function pickPort() {
   await openPort(await navigator.serial!.requestPort(all ? {} : { filters: [{ usbVendorId: VID }] }));
 }
 
-export async function connect(kind: LinkKind = 'usb') {
+// What a failed connect() or Reconnect says.
+function connectFailed(e: unknown, kind: LinkKind, scope?: string) {
+  const m = errText(e);
+  if (/No port selected|cancelled the requestDevice/i.test(m)) return; // the user closed the browser's chooser
+  if (e instanceof Error && e.cause instanceof Refused) return fail(m); // the device itself, not the port
+  if (scope) console.warn('[openosc] reconnect:', m);
+  if (scope) return fail(t("Reconnect failed. Is the scope on and not connected to another device? If the pairing was removed, turn Bluetooth off and on in the meter."), 15000);
+  if (kind !== 'usb' || skipGranted) return fail(t('Connect failed: {error}.', { error: m }));
+  fail(t('Connect failed: {error}. On Linux add yourself to the dialout group; check Settings → Files & USB on the device.', { error: m }));
+}
+
+export async function connect(kind: LinkKind = 'usb', scope?: string) {
   if (kind === 'usb' && !navigator.serial) return fail(t('Web Serial is not available in this browser. Use Chrome, Edge or Firefox 151+.'));
   set({ link: 'connecting', error: null });
   wireless = null;
@@ -216,29 +227,50 @@ export async function connect(kind: LinkKind = 'usb') {
   try {
     if (kind === 'usb') await pickPort();
     else {
-      wireless = await opener(kind);
-      await openWireless(wireless);
+      wireless = await opener(kind, scope);
+      // Just after a Disconnect the module takes a few seconds to accept a link again: a Reconnect keeps trying.
+      if (scope) await reopenWireless(10_000, true, () => false);
+      else await openWireless(wireless);
     }
     skipGranted = false;
     if (!(await askFw())) return await closeUnused();
     await afterOpen();
+    set({ lastLink: kind });
   } catch (e) {
     set({ link: 'disconnected' });
-    const m = errText(e);
-    if (/No port selected|cancelled the requestDevice/i.test(m)) return; // the user closed the browser's chooser
-    if (e instanceof Error && e.cause instanceof Refused) return fail(m); // the device itself, not the port
-    if (kind !== 'usb' || skipGranted) return fail(t('Connect failed: {error}.', { error: m }));
-    fail(t('Connect failed: {error}. On Linux add yourself to the dialout group; check Settings → Files & USB on the device.', { error: m }));
+    connectFailed(e, kind, scope);
   }
 }
 
-// Bluetooth asks for the device once (needs the click); the returned opener reconnects to it without asking.
-async function opener(kind: 'wifi' | 'ble'): Promise<() => Promise<Transport>> {
+// Scopes chosen on this page: their device objects stay usable without the chooser, in every browser.
+const bleDevices = new Map<string, BluetoothDevice>();
+const unheard = new Set<string>(); // listed by the browser after a reload, not seen yet
+
+function rememberBle(device: BluetoothDevice) {
+  bleDevices.set(device.id, device);
+  const scope = { id: device.id, name: device.name ?? 'OpenOSC' };
+  set({ bleLast: scope.id, bleScopes: [scope, ...get().bleScopes.filter((s) => s.id !== scope.id)] });
+}
+
+// After a reload: what the browser still allows, last used first. Only a list, nothing connects.
+export async function listBle() {
+  const devices = await allowedBle();
+  devices.sort((a, b) => Number(b.id === get().bleLast) - Number(a.id === get().bleLast));
+  for (const d of devices) if (!bleDevices.has(d.id)) { bleDevices.set(d.id, d); unheard.add(d.id); }
+  set({ bleScopes: devices.map((d) => ({ id: d.id, name: d.name ?? 'OpenOSC' })) });
+}
+
+// scope: the id of a remembered one; without it Bluetooth asks (needs the click). The returned opener reconnects without asking.
+async function opener(kind: 'wifi' | 'ble', scope?: string): Promise<() => Promise<Transport>> {
   if (kind === 'wifi') {
     const typed = get().wsAddr, url = typed || wifiUrl();
     return () => wsPipe(url, !!typed);
   }
-  const device = await pickBle();
+  const device = scope ? bleDevices.get(scope) : await pickBle();
+  if (!device) throw new Error(t('the scope was not heard'));
+  if (scope && unheard.has(scope) && !(await heardBle(device))) throw new Error(t('the scope was not heard'));
+  unheard.delete(device.id);
+  rememberBle(device);
   return () => blePipe(device);
 }
 

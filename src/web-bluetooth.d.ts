@@ -18,11 +18,14 @@ interface BluetoothRemoteGATTServer {
 
 interface BluetoothDevice extends EventTarget {
   readonly name?: string;
+  readonly id: string;
   readonly gatt?: BluetoothRemoteGATTServer;
+  watchAdvertisements?(options?: { signal?: AbortSignal }): Promise<void>;
 }
 
 interface Bluetooth {
   requestDevice(options: { filters: { services: string[] }[] }): Promise<BluetoothDevice>;
+  getDevices?(): Promise<BluetoothDevice[]>;
 }
 
 interface Navigator {
