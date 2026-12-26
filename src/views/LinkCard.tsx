@@ -3,6 +3,7 @@
 import { Loader2, Network, Usb } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { t } from '../i18n';
+import { webUsb } from '../io/usbtmc';
 import { hostOs } from '../platform';
 import { Btn, Seg } from '../ui';
 import { remember, remembered } from '../viewPrefs';
@@ -18,6 +19,12 @@ type LinkText = {
 };
 const DEFAULT_BRIDGE = 'localhost:8090';
 const field = 'w-full rounded-md border border-border bg-canvas px-2.5 py-1.5 font-mono text-sm text-fg outline-none focus:border-accent';
+
+// The link props of a panel over the network or USBTMC (WebUSB) with nothing else to choose: the Siglent SDM and SDS.
+export const lanOrUsb = (connect: (to: { via: 'usb' } | { via: 'net'; host: string; bridge: string }) => Promise<void>) => ({
+  usbOk: !!webUsb() && isSecureContext,
+  onConnect: (c: LinkChoice) => void connect(c.via === 'usb' ? { via: 'usb' } : { via: 'net', host: c.host, bridge: c.bridge }),
+});
 
 // `storeKey`: the localStorage key of the fields; `ours`: whether the page's own bridge relays to this family (its
 // /vb/hello); `onConnect` is given the bridge to use (the page's own when it relays). `protocols`: network protocols to

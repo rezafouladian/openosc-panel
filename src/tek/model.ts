@@ -429,7 +429,8 @@ export const dvmReadQuery = (d: TekDvm) =>
 const hasFreq = (m: TekDvmMode) => m === 'ACRMS' || m === 'ACDCRMS';
 const NO_VALUE = 9.9e37;
 const num = (x: string | Uint8Array | undefined) => { const v = +String(x ?? ''); return Number.isFinite(v) && Math.abs(v) < NO_VALUE ? v : null; };
-// lsd: one count of the readout (its mantissa's last digit: 7.113E-01 is 1e-4).
+// lsd: one count of the readout (its mantissa's last digit: 7.113E-01 is 1e-4); parsed, exact: 10 ** −4 differs by an
+// ulp between V8 versions (Node 22 vs 26).
 export type TekDvmReading = { v: number | null; lsd: number; freq: number | null; avg: number | null; max: number | null; min: number | null; infMax: number | null; infMin: number | null; vdiv: number; esr: number };
 export function dvmReadingOf(u: readonly (string | Uint8Array)[], d: TekDvm): TekDvmReading {
   const text = String(u[0] ?? '').trim(), m = /^[-+]?\d*\.(\d+)E([-+]?\d+)$/i.exec(text);
@@ -437,7 +438,7 @@ export function dvmReadingOf(u: readonly (string | Uint8Array)[], d: TekDvm): Te
   // The history before its first period (~0.8 s after a change) answers 0 for all three.
   const none = !+String(u[2]) && !+String(u[3]) && !+String(u[4]) && v !== 0;
   return {
-    v, lsd: m ? 10 ** (+m[2] - m[1].length) : 0, freq: hasFreq(d.mode) ? num(u[1]) : null,
+    v, lsd: m ? Number(`1e${+m[2] - m[1].length}`) : 0, freq: hasFreq(d.mode) ? num(u[1]) : null,
     avg: none ? null : num(u[2]), max: none ? null : num(u[3]), min: none ? null : num(u[4]), infMax: num(u[5]), infMin: num(u[6]),
     vdiv: +String(u[7]), esr: +String(u[8]) || 0,
   };

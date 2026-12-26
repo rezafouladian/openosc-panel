@@ -1,9 +1,8 @@
 // The SDM3055 half of the connect screen: over the network (SCPI on TCP 5025, through the bridge: a browser cannot
 // open a TCP port itself) or over USB (USBTMC through WebUSB; not yet tried on the meter).
 import { t } from '../../i18n';
-import { webUsb } from '../../io/usbtmc';
 import { UDEV_INSTALL } from '../../platform';
-import { LinkCard } from '../../views/LinkCard';
+import { LinkCard, lanOrUsb } from '../../views/LinkCard';
 import { connect } from '../io';
 import { useSdm } from '../store';
 
@@ -13,9 +12,8 @@ export function SdmConnect() {
     <LinkCard
       storeKey="openosc-panel.sdm"
       ours={(j) => j.sdm === 5025} // a bridge that relays to the meters names their port
-      usbOk={!!webUsb() && isSecureContext}
       busy={busy}
-      onConnect={(c) => void connect(c.via === 'usb' ? { via: 'usb' } : { via: 'net', host: c.host, bridge: c.bridge })}
+      {...lanOrUsb(connect)}
       text={{
         title: t('Connect your Siglent SDM multimeter'),
         intro: t('SDM3055: DC / AC voltage and current, resistance, capacitance, frequency, continuity, diode and temperature.'),

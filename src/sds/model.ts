@@ -37,7 +37,7 @@ export const timeOf = (k: number, trdl: number, tdiv: number, dt: number) => trd
 export const DIVS_X = 14, DIVS_Y = 8;
 export type SdsChannel = { on: boolean; vdiv: number; offset: number; coupling: 'DC' | 'AC' | 'GND'; attn: number; bwLimit: boolean };
 // WINDOW: either edge (the manual's TRSL value for Rising & Falling; not yet tried on the bench scope).
-export type SdsSlope = 'POS' | 'NEG' | 'WINDOW';
+type SdsSlope = 'POS' | 'NEG' | 'WINDOW';
 type SdsTrigMode = 'AUTO' | 'NORMAL' | 'SINGLE' | 'STOPPED';
 export type SdsScope = {
   ch: SdsChannel[];

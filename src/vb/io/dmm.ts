@@ -48,6 +48,17 @@ async function setFunction(from: VbDmmFunc, to: VbDmmFunc) {
   return true;
 }
 
+// The input of DC volts (its resistance) and of current (its jack), sent with the function too.
+async function flushInput(a: Dmm, b: Dmm) {
+  const h = handles.dmm, conn = conns.dmm, moved = a.func !== b.func;
+  if (b.func === 'DCV' && (moved || a.hiZ !== b.hiZ)) {
+    await configure(conn, 'LCI_DMM_ConfigureDCVoltage', { InstrumentHandle: h, InputResistance: b.hiZ ? 'k10GOhm' : 'k10MOhm' });
+  }
+  if (isCurrent(b.func) && (moved || a.jack !== b.jack)) {
+    await configure(conn, b.func === 'DCI' ? 'LCI_DMM_ConfigureDCCurrent' : 'LCI_DMM_ConfigureACCurrent', { InstrumentHandle: h, AutoRangeTerminal: b.jack === 'A' ? 'High' : 'Low' });
+  }
+}
+
 export async function flushDmm(a: Dmm, b: Dmm) {
   const h = handles.dmm, conn = conns.dmm, spec = dmmSpec(b.func);
   if (h < 0) return;
@@ -55,12 +66,7 @@ export async function flushDmm(a: Dmm, b: Dmm) {
   if (spec.ranges.length && (a.func !== b.func || a.auto !== b.auto || a.range !== b.range)) {
     await configure(conn, 'LCI_DMM_ConfigureMeasurement', { InstrumentHandle: h, AutoRange: b.auto, ...(b.auto ? {} : { ManualRange: b.range }) });
   }
-  if (b.func === 'DCV' && (a.hiZ !== b.hiZ || a.func !== b.func)) {
-    await configure(conn, 'LCI_DMM_ConfigureDCVoltage', { InstrumentHandle: h, InputResistance: b.hiZ ? 'k10GOhm' : 'k10MOhm' });
-  }
-  if (isCurrent(b.func) && (a.jack !== b.jack || a.func !== b.func)) {
-    await configure(conn, b.func === 'DCI' ? 'LCI_DMM_ConfigureDCCurrent' : 'LCI_DMM_ConfigureACCurrent', { InstrumentHandle: h, AutoRangeTerminal: b.jack === 'A' ? 'High' : 'Low' });
-  }
+  await flushInput(a, b);
   await readDmmCfg().catch((e) => fail(errText(e)));
 }
 

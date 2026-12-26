@@ -4,8 +4,8 @@
 import { assert, passed } from './assert.mts';
 import { until } from './fake-device.mts';
 import { FakeSdm, FakeUsbSdm, serveFakeSdm } from './sdm-fake.mts';
-import { fakeWebUsb, noWebUsb } from './fake-usbtmc.mts';
-import { localBridge, pageSocket } from './fake-net.mts';
+import { fakeWebUsb, noWebUsb, refusedWithoutUsb } from './fake-usbtmc.mts';
+import { bridgedLan } from './fake-net.mts';
 import { heldBy, rangeUnit, SDM_SENSORS, sdmSpec, sensorOf, confFunc, confRange, readingsOf, scpiCut, units } from '../src/sdm/model.ts';
 import { setupCommands } from '../src/sdm/io/index.ts';
 import { splitMessage } from '../src/io/usbtmc.ts';
@@ -89,12 +89,10 @@ const enc = (s: string) => new TextEncoder().encode(s);
 // ---------------------------------------------------------------- end to end: panel → bridge → simulator
 {
   const fake = new FakeSdm();
-  const device = await serveFakeSdm(fake, 0);
-  const { http, bridge } = await localBridge(undefined, { '/sdm': device.port });
-  globalThis.WebSocket = pageSocket(bridge);
+  const lan = await bridgedLan('/sdm', await serveFakeSdm(fake, 0));
   const s = () => useSdm.getState();
 
-  await connect({ via: 'net', host: '127.0.0.1', bridge });
+  await connect(lan.to);
   await until(() => s().link === 'connected', 'connected');
   assert.equal(s().info?.model, 'SDM3055');
   assert.equal(s().info?.serial, 'SDM35GBD4R0953');
@@ -170,7 +168,7 @@ const enc = (s: string) => new TextEncoder().encode(s);
   assert.deepEqual([s().setup.null, s().setup.nullAt], [false, null], 'NULL off after a function change');
   // The meter set to an external trigger: no READ? (it would block the meter), and back by the panel.
   fake.trig.src = 'EXT';
-  await until(() => s().held?.src === 'EXT', 'seen');
+  await until(() => s().held?.src === 'EXT', 'seen', 5000); // asked once a second
   const asked = fake.got.filter((x) => x === 'READ?').length;
   await new Promise((r) => setTimeout(r, 1300));
   assert.deepEqual([fake.got.filter((x) => x === 'READ?').length, fake.stuck, s().link], [asked, false, 'connected'], 'left alone, the link up');
@@ -254,17 +252,13 @@ const enc = (s: string) => new TextEncoder().encode(s);
   await until(() => trend.rec.valid > 0, 'volts recorded');
   assert.deepEqual(fake.errors, []);
   disconnect();
-  await device.close();
-  await new Promise<void>((ok) => http.close(() => ok()));
+  await lan.close();
 }
 
 // ---------------------------------------------------------------- USB: USBTMC through WebUSB (src/io/usbtmc.ts)
 {
   const s = () => useSdm.getState();
-  // No WebUSB (Node has no navigator.usb): refused with a reason.
-  await connect({ via: 'usb' });
-  assert.equal(s().link, 'disconnected');
-  assert.match(s().error ?? '', /no WebUSB/);
+  await refusedWithoutUsb(connect, s);
 
   const fake = new FakeSdm();
   const dev = new FakeUsbSdm(fake);

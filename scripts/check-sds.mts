@@ -4,8 +4,8 @@
 import { assert, near, passed } from './assert.mts';
 import { until } from './fake-device.mts';
 import { FakeSds, FakeUsbSds, serveFakeSds } from './sds-fake.mts';
-import { fakeWebUsb, noWebUsb } from './fake-usbtmc.mts';
-import { localBridge, pageSocket } from './fake-net.mts';
+import { fakeWebUsb, noWebUsb, refusedWithoutUsb } from './fake-usbtmc.mts';
+import { bridgedLan } from './fake-net.mts';
 import { Inbox } from '../src/inbox.ts';
 import { realMessage, sdsCut, TDIVS, vdivs, viewWindow } from '../src/sds/model.ts';
 import { blockOf, codeOf, settingCommands, settingValue, STATUS_QUERY, statusOf, textOf, timeOf, voltOf, type SdsScope } from '../src/sds/model.ts';
@@ -160,12 +160,10 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 // ---------------------------------------------------------------- end to end: panel → bridge → simulator
 {
   const fake = new FakeSds();
-  const device = await serveFakeSds(fake, 0);
-  const { http, bridge } = await localBridge(undefined, { '/sds': device.port });
-  globalThis.WebSocket = pageSocket(bridge);
+  const lan = await bridgedLan('/sds', await serveFakeSds(fake, 0));
   const s = () => useSds.getState();
 
-  await connect({ via: 'net', host: '127.0.0.1', bridge });
+  await connect(lan.to);
   await until(() => s().link === 'connected', 'connected');
   assert.equal(s().info?.model, 'SDS1204X-E');
   assert.equal(s().info?.serial, 'SDSMMFCD4R7254');
@@ -297,16 +295,13 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   await disconnect();
   await until(() => fake.wfsu.sp === 1 && fake.wfsu.np === 0, 'original transfer setup restored');
   assert.deepEqual(fake.errors, []);
-  await device.close();
-  await new Promise<void>((ok) => http.close(() => ok()));
+  await lan.close();
 }
 
 // ---------------------------------------------------------------- USB: USBTMC through WebUSB (src/io/usbtmc.ts)
 {
   const s = () => useSds.getState();
-  await connect({ via: 'usb' });
-  assert.equal(s().link, 'disconnected');
-  assert.match(s().error ?? '', /no WebUSB/);
+  await refusedWithoutUsb(connect, s);
 
   const fake = new FakeSds();
   const dev = new FakeUsbSds(fake);

@@ -57,7 +57,13 @@ const mn = (w: string) => {
   const short = w.replace(/[a-z].*$/, ''), rest = w.slice(short.length).toUpperCase();
   return rest ? `${short}(?:${rest})?` : short;
 };
-const header = (path: string) => new RegExp(`^${path.split(':').map((p) => p.replace(/[A-Za-z_]+/g, (w) => (w === 'CH' ? 'CH' : mn(w)))).join(':')}$`);
+// Each is made once: every query looks through the whole table, and making its patterns afresh took 90 % of a check's time.
+const headers = new Map<string, RegExp>();
+function header(path: string) {
+  let re = headers.get(path);
+  if (!re) headers.set(path, re = new RegExp(`^${path.split(':').map((p) => p.replace(/[A-Za-z_]+/g, (w) => (w === 'CH' ? 'CH' : mn(w)))).join(':')}$`));
+  return re;
+}
 
 // The acquisition modes as a waveform's WFId names them.
 const ACQ_NAME: Record<string, string> = { SAMPLE: 'Sample', PEAKDETECT: 'Pk Detect', HIRES: 'Hi Res', AVERAGE: 'Average', ENVELOPE: 'Envelope' };
@@ -498,14 +504,20 @@ export class FakeTek {
   }
 
   private inactive() { this.event(2244, 'Source waveform is not active', 0x10); return undefined; }
-  // A button pressed on the scope between two passes of the panel's reads: done once a waveform has been answered.
+  // A button pressed on the scope between two passes of the panel's reads: done once a waveform has been answered,
+  // with all that was asked in the same line (its preamble: of a channel turned off in between, it would never come).
   press: (() => void) | null = null;
+  private waveformRead = false;
   private curve() {
-    const out = this.waveform(), press = this.press;
+    const out = this.waveform();
     this.told = this.held;
-    this.press = null;
-    press?.();
+    this.waveformRead = true;
     return out;
+  }
+  lineAnswered() {
+    const press = this.waveformRead ? this.press : null;
+    this.waveformRead = false;
+    if (press) { this.press = null; press(); }
   }
   private waveform() {
     if (this.acq.fast) { this.event(221, 'Settings conflict; CH1-CH4 curve query not allowed in fast acquisition mode', 0x10); return undefined; }
@@ -587,6 +599,7 @@ class Session {
       if (a === undefined) return null;
       if (a !== null) out.push(a);
     }
+    this.fake.lineAnswered();
     return out.length ? out : null;
   }
 }

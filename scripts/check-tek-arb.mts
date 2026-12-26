@@ -1,7 +1,7 @@
 // Self-check for the Tektronix arbitrary waveform (src/wave.ts, src/tek/arb.ts, src/tek/io/arb.ts): the waveforms built from presets,
 // traces, CSVs and strokes, then the edit memory and the slots through the real bridge on both network links.
 // Run: `npm run check`.
-import { assert, near, passed } from './assert.mts';
+import { assert, near, passed, same } from './assert.mts';
 import { until } from './fake-device.mts';
 import { localBridge, pageSocket } from './fake-net.mts';
 import { FakeTek, serveFakeTek } from './tek-fake.mts';
@@ -13,12 +13,6 @@ import { useTek } from '../src/tek/store.ts';
 import { ARB_PRESETS, fullScale, parseWave, presetWave, stroke, traceWave, waveCsv, wavePath } from '../src/wave.ts';
 
 const tek = useTek.getState;
-const same = (a: ArrayLike<number> | null, b: ArrayLike<number>, tol: number, what: string) => {
-  assert.equal(a?.length, b.length, `${what}: length`);
-  let worst = 0;
-  for (let i = 0; i < b.length; i++) worst = Math.max(worst, Math.abs(a![i] - b[i]));
-  assert.ok(worst <= tol, `${what}: off by ${worst}`);
-};
 
 // ---------------------------------------------------------------- building
 assert.deepEqual([...fullScale([2, 3, 4])!], [-1, 0, 1]);

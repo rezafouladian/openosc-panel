@@ -184,6 +184,15 @@ async function acquired(c: ScpiConn) {
 }
 const ACQ_POLL_MS = 20;
 
+// Nothing to read, after a short wait: a stopped record read already, or a running scope without a new one (the first
+// read after connecting, or of a stopped one, needs none).
+async function nothingNew(c: ScpiConn, sent: SdsScope, held: SdsScope | null, changed: () => boolean) {
+  if (held === sent) { await sleep(50); return true; }
+  if (sent.trigMode === 'STOPPED' || !sdsData.traces.length || await acquired(c)) return false;
+  if (!changed()) await sleep(ACQ_POLL_MS);
+  return true;
+}
+
 // Poll front-panel changes even when stopped, but only read a stopped record once per change.
 async function capture(c: ScpiConn, settings: Settings) {
   let sent = get().scope, polled = performance.now(), stride = 0, held: SdsScope | null = null;
@@ -200,12 +209,7 @@ async function capture(c: ScpiConn, settings: Settings) {
       sent = get().scope;
       polled = performance.now();
     }
-    if (held === sent) { await sleep(50); continue; }
-    // Running: wait for a new record (the first read after connecting, or of a stopped one, needs none).
-    if (sent.trigMode !== 'STOPPED' && sdsData.traces.length && !(await acquired(c))) {
-      if (!changed()) await sleep(ACQ_POLL_MS);
-      continue;
-    }
+    if (await nothingNew(c, sent, held, changed)) continue;
     await readPass(c, settings, changed, stride);
     stride = settings.stride;
     held = heldRecord(sent);

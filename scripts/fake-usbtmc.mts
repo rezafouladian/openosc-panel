@@ -6,6 +6,8 @@
 // of at most the size asked and `part` bytes (the MDO3104's limit by default); a read with none to give waits (WebUSB
 // has no timeout) until close(). As on the MDO3104, an answer part asked for and not read (the device closed under
 // it, or the answer made after) stays on bulk IN, and until it is read no control request is answered.
+import { assert } from './assert.mts';
+
 export type TmcSession = { push(line: string): void; clear(): void };
 // A stalled transfer as Chrome reports it: status 'stall' with an empty DataView, not none (an SDS1204X-E's stalled
 // INITIATE_CLEAR read with getUint8(0): "Offset is outside the bounds of the DataView", 2026-12-19).
@@ -132,4 +134,12 @@ export function fakeWebUsb(granted: unknown[], pick: unknown) {
   } });
   return usb;
 }
+
+// A panel's USB connection without WebUSB (Node has no navigator.usb): refused with a reason.
+export async function refusedWithoutUsb(connect: (to: { via: 'usb' }) => Promise<void>, state: () => { link: string; error: string | null }) {
+  await connect({ via: 'usb' });
+  assert.equal(state().link, 'disconnected');
+  assert.match(state().error ?? '', /no WebUSB/);
+}
+
 export const noWebUsb = () => Object.defineProperty(globalThis.navigator, 'usb', { configurable: true, value: undefined });

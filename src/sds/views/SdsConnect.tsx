@@ -1,9 +1,8 @@
 // The SDS1000X-E half of the connect screen: over the network (SCPI on TCP 5025, through the bridge: a browser
 // cannot open a TCP port itself) or over USB (USBTMC through WebUSB).
 import { t } from '../../i18n';
-import { webUsb } from '../../io/usbtmc';
 import { UDEV_INSTALL } from '../../platform';
-import { LinkCard } from '../../views/LinkCard';
+import { LinkCard, lanOrUsb } from '../../views/LinkCard';
 import { connect } from '../io';
 import { useSds } from '../store';
 
@@ -13,9 +12,8 @@ export function SdsConnect() {
     <LinkCard
       storeKey="openosc-panel.sds"
       ours={(j) => j.sds === 5025} // a bridge that relays to the scopes names their port
-      usbOk={!!webUsb() && isSecureContext}
       busy={busy}
-      onConnect={(c) => void connect(c.via === 'usb' ? { via: 'usb' } : { via: 'net', host: c.host, bridge: c.bridge })}
+      {...lanOrUsb(connect)}
       text={{
         title: t('Connect your Siglent SDS oscilloscope'),
         intro: t('SDS1000X-E series: four channels, the oscilloscope over the network or USB.'),

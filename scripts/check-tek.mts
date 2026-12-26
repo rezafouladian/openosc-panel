@@ -671,7 +671,7 @@ globalThis.WebSocket = class extends Plain {
     await until(() => fake.parts > parts1 && Math.abs(scopeData.traces[0].frame.xorig - 7e-4) < 1e-8, 'the new part, while stopped', 10_000);
     f = scopeData.traces[0].frame;
     near(rise(f), 1e-3, 4e-9, 'the next rise, at 1 ms');
-    near(fake.zoom.pos, 75, 1e-9, 'on the scope');
+    await until(() => Math.abs(fake.zoom.pos - 75) < 1e-9, 'on the scope'); // sent 60 ms later: the part may be drawn first
     setRun('RUN');
     await until(() => fake.acq.on, 'running');
     // Off: both off on the scope, and the whole record drawn again.
@@ -832,8 +832,9 @@ globalThis.WebSocket = class extends Plain {
     patchTekChannel(2, { on: true, scale: 1 });
     patchTekChannel(3, { on: true, scale: 0.5 });
     await until(() => scopeData.traces.some((t) => t.ch === 2) && scopeData.traces.some((t) => t.ch === 3) && tek().frameSeq > before + 2, 'CH3 and CH4 read');
-    const v3 = scopeData.traces.find((t) => t.ch === 2)!.frame.volts, v4 = scopeData.traces.find((t) => t.ch === 3)!.frame.volts;
-    near(Math.max(...v3), 3.3, 0.05, 'AUX OUT\'s high');
+    const volts = (ch: number) => scopeData.traces.find((t) => t.ch === ch)?.frame.volts ?? new Float32Array();
+    await until(() => Math.abs(Math.max(...volts(2)) - 3.3) < 0.05 && Math.max(...volts(3)) < 1.05, 'AUX OUT\'s high, once captured at the new V/div'); // the first may be of before, clipped
+    const v4 = volts(3);
     near(Math.max(...v4) - Math.min(...v4), 2, 0.05, 'the AFG\'s 2 Vpp');
     tek().patch('afg', { out: false, aux: 'ATRIGGER' });
     await until(() => !fake.afg.on && fake.aux === 'ATRIGGER', 'output off, AUX OUT the trigger');

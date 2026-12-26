@@ -54,6 +54,14 @@ export function pageSocket(bridge: string) {
 
 // The bridge on 127.0.0.1 and a free port: its address (host:port), and the server to close.
 // `rpcbindPort`: the simulator's portmapper (VXI-11), when it has one. `ports`: a path's device port, when not the real one.
+// A simulator behind a bridge of its own on `path`, for a panel that connects to { via: 'net' }; close() ends both.
+export async function bridgedLan(path: string, device: { port: number; close: () => Promise<void> }) {
+  const { http, bridge } = await localBridge(undefined, { [path]: device.port });
+  globalThis.WebSocket = pageSocket(bridge);
+  const close = async () => { await device.close(); await new Promise<void>((ok) => http.close(() => ok())); };
+  return { bridge, to: { via: 'net', host: '127.0.0.1', bridge } as const, close };
+}
+
 export async function localBridge(rpcbindPort?: number, ports?: Record<string, number>): Promise<{ http: HttpServer; bridge: string }> {
   const http = httpServer((_q, r) => r.end());
   attachBridge(http, { rpcbindPort, ports });

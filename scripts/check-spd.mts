@@ -3,7 +3,7 @@
 // Run: `npm run check`.
 import { assert, passed } from './assert.mts';
 import { until } from './fake-device.mts';
-import { localBridge, pageSocket } from './fake-net.mts';
+import { bridgedLan } from './fake-net.mts';
 import { FakeSpd, serveFakeSpd } from './spd-fake.mts';
 import { hello } from './vb-bridge.mjs';
 import { decimals, setupCommands, statusOf, stepOf, together } from '../src/spd/model.ts';
@@ -41,13 +41,11 @@ import { patchOut, patchStep, patchTimer, SPD_INITIAL, useSpd } from '../src/spd
 {
   const fake = new FakeSpd();
   fake.errors.push('-113,Undefined header,OLD?');
-  const device = await serveFakeSpd(fake, 0);
-  const { http, bridge } = await localBridge(undefined, { '/spd': device.port });
-  globalThis.WebSocket = pageSocket(bridge);
+  const lan = await bridgedLan('/spd', await serveFakeSpd(fake, 0));
   const s = () => useSpd.getState();
   const commands = () => fake.got.filter((u) => !u.endsWith('?') && !u.includes('? '));
 
-  await connect({ host: '127.0.0.1', bridge });
+  await connect({ host: '127.0.0.1', bridge: lan.bridge });
   assert.equal(s().link, 'connected', s().error ?? '');
   assert.deepEqual([s().info?.model, s().info?.serial, s().info?.fw], ['SPD3303X-E', 'SPD3XIDX5R2568', '1.01.01.02.07R2']);
   assert.deepEqual(s().setup.out, [{ v: 12, i: 2.1, on: false }, { v: 7.5, i: 1.5, on: false }], 'its settings read');
@@ -149,12 +147,11 @@ import { patchOut, patchStep, patchTimer, SPD_INITIAL, useSpd } from '../src/spd
 
   // Another instrument at that address.
   fake.idn = 'Siglent Technologies,SDM3055,X,1';
-  await connect({ host: '127.0.0.1', bridge });
+  await connect({ host: '127.0.0.1', bridge: lan.bridge });
   assert.match(s().error ?? '', /not a Siglent SPD3303X/);
   assert.equal(s().link, 'disconnected');
   assert.equal(commands().length, before, 'nothing sent to it');
-  await device.close();
-  await new Promise<void>((ok) => http.close(() => ok()));
+  await lan.close();
 }
 
 passed('SPD3303X');

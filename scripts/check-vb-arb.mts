@@ -1,7 +1,7 @@
 // Self-check for the VirtualBench generator's arbitrary waveforms (src/vb/arb.ts, src/vb/io/gen.ts) and its output filter:
 // through the real bridge to the simulator (scripts/vb-fake-arb.mts), the generator into CH2. The editor's own parts
 // (src/wave.ts) are checked in check-tek-arb.mts. Run: `npm run check`.
-import { assert, near, passed } from './assert.mts';
+import { assert, near, passed, same } from './assert.mts';
 import { until } from './fake-device.mts';
 import { ArbError } from './vb-fake-arb.mts';
 import { linkFakeVb } from './vb-fake-link.mts';
@@ -40,12 +40,7 @@ const step = async (what: string, act: () => void, want: number[]) => {
   await new Promise((r) => setTimeout(r, 30));
   assert.deepEqual(sent().map((x, i) => x - was[i]), want, `${what}: sent`);
 };
-const same = (a: ArrayLike<number> | null, b: ArrayLike<number>, what: string) => {
-  assert.equal(a?.length, b.length, `${what}: length`);
-  let worst = 0;
-  for (let i = 0; i < b.length; i++) worst = Math.max(worst, Math.abs(a![i] - b[i]));
-  assert.ok(worst <= 2e-5, `${what}: off by ${worst}`);
-};
+const isWave = (a: ArrayLike<number> | null, b: ArrayLike<number>, what: string) => same(a, b, 2e-5, what);
 const played = () => Float32Array.from(fake.arb.codes, (c) => c / 32767);
 // The device's levels and frequency are the page's.
 const agree = (what: string) => {
@@ -76,7 +71,7 @@ vb().set({ error: null });
 await step('levels', () => vb().patch('gen', { amp: 1, offset: 0.25, freq: 1000, out: true }), [0, 0, 0, 1]);
 await step('Arbitrary', playArb, [1, 1, 0, 0]);
 agree('chosen');
-same(played(), presetWave('sine', 1000), 'a sine');
+isWave(played(), presetWave('sine', 1000), 'a sine');
 const order = fake.calls.map((c) => c.method);
 assert.ok(order.lastIndexOf(GAIN) < order.lastIndexOf(CONF), 'levels first');
 assert.equal(fake.gen.running, true, 'the output stays on');
@@ -91,7 +86,7 @@ const ecg = presetWave('ecg', 400);
 setArb({ pending: ecg, match: null });
 await step('another waveform', uploadArb, [1, 0, 0, 0]);
 agree('uploaded');
-same(played(), ecg, 'the waveform');
+isWave(played(), ecg, 'the waveform');
 assert.deepEqual([vb().arb.pending, vb().arb.loaded === ecg, calls('LCI_FGEN_QueryArbitraryWaveformBuffer').length], [null, true, 0]);
 
 // The scope sees it: CH2's trace as a waveform is the one sent, with its volts and speed.
@@ -119,7 +114,7 @@ await step('Square', () => vb().patch('gen', { shape: 'Square' }), [0, 0, 0, 1])
 assert.deepEqual([fake.arb.on, fake.arb.codes.length, fake.gen.shape, fake.gen.amp, fake.gen.offset, fake.gen.freq], [false, 0, 1, 0.4, 0.1, vb().gen.freq]);
 await step('Arbitrary again', playArb, [1, 1, 0, 0]);
 agree('again');
-same(played(), tr.points, 'the one before');
+isWave(played(), tr.points, 'the one before');
 
 // More points than the frequency allows: it goes down.
 await step('fast', () => vb().patch('gen', { freq: 200e3 }), [0, 0, 1, 0]);
@@ -128,7 +123,7 @@ setArb({ pending: big, match: null });
 await step('a million points', uploadArb, [1, 0, 0, 0]);
 agree('a million points');
 near(vb().gen.freq, 125e6 / ARB_MAX, 1e-5, '125 MS/s');
-same(played(), big, 'all of them');
+isWave(played(), big, 'all of them');
 
 // Bode over an arbitrary waveform: its sine at the page's levels, then the waveform, the levels and the filter back.
 setArb({ pending: ecg, match: null });
@@ -143,7 +138,7 @@ const first = fake.calls.slice(was).find((c) => c.method === STD)!.args;
 assert.deepEqual([first.Amplitude, first.AmplitudeIsSet, first.DCOffset, first.DCOffsetIsSet], [1, true, 0, true], 'not the device\'s last standard amplitude');
 assert.deepEqual(vb().gen, g0);
 agree('after Bode');
-same(played(), ecg, 'after Bode');
+isWave(played(), ecg, 'after Bode');
 setTab('gen');
 
 // Refused: said so, what plays read back, and the new waveform still there to be sent.
@@ -157,7 +152,7 @@ await until(() => vb().error !== null && !vb().arb.busy, 'refused');
 await until(() => vb().arb.loaded!.length === 400, 'read back');
 console.warn = warn;
 assert.ok(vb().arb.pending === next);
-same(vb().arb.loaded, ecg, 'what plays');
+isWave(vb().arb.loaded, ecg, 'what plays');
 fake.arb.answer = answer;
 vb().set({ error: null });
 
@@ -166,7 +161,7 @@ await disconnect();
 let before = sent();
 await connect(target);
 agree('connected again');
-same(vb().arb.loaded, ecg, 'read');
+isWave(vb().arb.loaded, ecg, 'read');
 await disconnect();
 Object.assign(fake.arb, { max: 2.5, mod: 2.5, gain: 1, offset: 0, rate: 1e6, id: 77 });
 await connect(target);

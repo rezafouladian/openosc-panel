@@ -46,10 +46,14 @@ function Readout() {
       <MeterBigValue value={reading?.v ?? null} over={reading?.over ?? false} unit={readingUnit(setup)} live={live} />
       {held && <HeldNote held={held} />}
       {reading === null && !paused && !held && <MeterSettling text={t('The meter is settling: the first reading after a change can take a few seconds.')} />}
-      {setup.func === 'CONT' && live && reading.v! <= setup.cont && <p className="mb-2 text-center text-sm font-semibold text-success">{t('Continuity: {ohms} Ω or less', { ohms: setup.cont })}</p>}
+      {setup.func === 'CONT' && live && <Continuity v={reading.v!} ohms={setup.cont} />}
       <Facts />
     </Panel>
   );
+}
+
+function Continuity({ v, ohms }: { v: number; ohms: number }) {
+  return v <= ohms && <p className="mb-2 text-center text-sm font-semibold text-success">{t('Continuity: {ohms} Ω or less', { ohms })}</p>;
 }
 
 function Facts() {
