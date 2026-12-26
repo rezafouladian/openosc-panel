@@ -1,0 +1,16 @@
+{
+  "name": "openosc-panel-desktop",
+  "description": "OpenOSC Panel as a desktop app: the panel in a window of its own, with the instrument bridge inside.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "package": "node package.mjs",
+    "smoke": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.2"
+  }
+}

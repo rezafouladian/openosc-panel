@@ -68,6 +68,7 @@
     "check:sdm": "node --import ./scripts/ts-resolve.mjs scripts/check-sdm.mts",
     "check:sds": "node --import ./scripts/ts-resolve.mjs scripts/check-sds.mts",
     "check:spd": "node --import ./scripts/ts-resolve.mjs scripts/check-spd.mts",
+    "desktop": "npm run build && npm --prefix desktop install && npm --prefix desktop run package --",
     "bridge": "node scripts/vb-bridge.mjs",
     "bridge:pages": "node scripts/vb-bridge.mjs --app https://rezafouladian.github.io/openosc-panel/",
     "vb:bridge": "node scripts/vb-bridge.mjs",

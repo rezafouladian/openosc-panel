@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <title>Choose a device</title>
+    <style>
+      :root { color-scheme: light dark; font: 13px system-ui; }
+      body { margin: 0; height: 100vh; box-sizing: border-box; padding: 18px; display: flex; flex-direction: column; gap: 12px; user-select: none; background: light-dark(#f4f4f5, #1c2128); color: light-dark(#18181b, #e6edf3); }
+      h1 { margin: 0; font-size: 14px; font-weight: 600; }
+      #list { flex: 1; overflow-y: auto; border: 1px solid light-dark(#d4d4d8, #30363d); border-radius: 8px; background: light-dark(#fff, #0d1117); }
+      [role=option] { padding: 8px 12px; cursor: default; }
+      [role=option] small { display: block; margin-top: 2px; opacity: .65; }
+      [aria-selected=true] { background: #2563eb; color: #fff; }
+      #empty { padding: 24px 16px; text-align: center; opacity: .7; line-height: 1.5; }
+      #pin { flex: none; font: 24px ui-monospace, monospace; letter-spacing: .3em; text-align: center; padding: 14px; border: 1px solid light-dark(#d4d4d8, #30363d); border-radius: 8px; background: light-dark(#fff, #0d1117); color: inherit; }
+      [hidden] { display: none !important; }
+      footer { display: flex; justify-content: flex-end; gap: 8px; }
+      button { font: inherit; padding: 6px 16px; border-radius: 6px; border: 1px solid light-dark(#d4d4d8, #3d444d); background: light-dark(#fff, #2a313c); color: inherit; }
+      #ok { background: #2563eb; border-color: #2563eb; color: #fff; }
+      button:disabled { opacity: .45; }
+      :focus-visible { outline: 2px solid #60a5fa; outline-offset: 1px; }
+    </style>
+  </head>
+  <body>
+    <h1 id="title"></h1>
+    <div id="list" role="listbox" tabindex="0" aria-labelledby="title"></div>
+    <input id="pin" inputmode="numeric" maxlength="16" aria-labelledby="title" hidden />
+    <footer><button id="cancel">Cancel</button><button id="ok" disabled>Connect</button></footer>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      let view = { title: '', empty: '', devices: [] }, chosen = null;
+      const connect = () => { if (!$('ok').disabled) picker.pick(view.pin ? $('pin').value.trim() : chosen); };
+      function drawPin() {
+        $('title').textContent = view.title;
+        $('list').hidden = true;
+        $('pin').hidden = false;
+        $('ok').textContent = 'Pair';
+        $('pin').focus();
+      }
+      function draw() {
+        $('title').textContent = view.title;
+        if (!view.devices.some((d) => d.id === chosen)) chosen = view.devices.length === 1 ? view.devices[0].id : null;
+        $('ok').disabled = chosen === null;
+        $('list').replaceChildren(...(view.devices.length ? view.devices.map(row) : [Object.assign(document.createElement('div'), { id: 'empty', textContent: view.empty })]));
+        document.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+      }
+      function row(d) {
+        const el = document.createElement('div');
+        el.setAttribute('role', 'option');
+        el.setAttribute('aria-selected', d.id === chosen);
+        el.append(d.name, Object.assign(document.createElement('small'), { textContent: d.detail }));
+        el.onclick = () => { chosen = d.id; draw(); };
+        el.ondblclick = connect;
+        return el;
+      }
+      addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') return picker.pick('');
+        if (e.key === 'Enter' && e.target.id !== 'cancel') { e.preventDefault(); return connect(); }
+        const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+        if (!step || !view.devices?.length) return;
+        e.preventDefault();
+        const at = view.devices.findIndex((d) => d.id === chosen);
+        chosen = view.devices[Math.max(0, Math.min(view.devices.length - 1, at < 0 ? 0 : at + step))].id;
+        draw();
+      });
+      $('pin').oninput = () => { $('ok').disabled = $('pin').value.trim() === ''; };
+      $('cancel').onclick = () => picker.pick('');
+      $('ok').onclick = connect;
+      picker.onShow((v) => { view = v; if (v.pin) drawPin(); else draw(); });
+      $('list').focus();
+    </script>
+  </body>
+</html>

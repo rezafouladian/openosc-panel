@@ -203,7 +203,7 @@ export const HELLO = hello();
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon', '.txt': 'text/plain' };
 
-function serveStatic(root, req, res, helloJson = HELLO) {
+export function serveStatic(root, req, res, helloJson = HELLO) {
   if (req.url === '/vb/hello') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(helloJson); }
   if (!root) { res.writeHead(502, { 'Content-Type': 'text/plain' }); return res.end('the panel\'s site cannot be reached, and no local build was found'); }
   let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);

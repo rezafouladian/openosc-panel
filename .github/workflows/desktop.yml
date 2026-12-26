@@ -1,0 +1,165 @@
+name: Desktop apps
+
+# Builds the Mac, Windows and Linux apps (desktop/README.md), starts each on its own system and connects it to a simulated
+# instrument. The files are at the bottom of the run's page; for a published release they are attached to it.
+# By hand: Actions → Desktop apps → Run workflow.
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths: ['desktop/**', 'scripts/vb-bridge.mjs', '.github/workflows/desktop.yml']
+
+# Read-only by default; only the upload job can write, so nothing that runs during `npm ci` or the
+# build gets a token that can change releases.
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
+
+jobs:
+  build:
+    runs-on: macos-latest # the packaging needs a Mac's tools, and makes all of them there
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22 # engines: >=22.18
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci && npm ci --prefix desktop
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1 # the packager fetches the ones it needs
+
+      - name: Build the panel
+        run: npm run build
+
+      - name: Package the apps
+        run: npm --prefix desktop run package -- mac:arm64 mac:x64 win linux
+
+      # One file each, not zipped again: what is downloaded is what is installed.
+      - name: Keep the Mac app (Apple silicon)
+        uses: actions/upload-artifact@v7
+        with:
+          path: desktop/out/*-mac-arm64.zip
+          archive: false
+          if-no-files-found: error
+
+      - name: Keep the Mac app (Intel)
+        uses: actions/upload-artifact@v7
+        with:
+          path: desktop/out/*-mac-x64.zip
+          archive: false
+          if-no-files-found: error
+
+      - name: Keep the Windows app
+        uses: actions/upload-artifact@v7
+        with:
+          path: desktop/out/*-windows-x64.zip
+          archive: false
+          if-no-files-found: error
+
+      - name: Keep the Linux package
+        uses: actions/upload-artifact@v7
+        with:
+          path: desktop/out/*_amd64.deb
+          archive: false
+          if-no-files-found: error
+
+      - name: Keep the Linux archive
+        uses: actions/upload-artifact@v7
+        with:
+          path: desktop/out/*-linux-x64.tar.gz
+          archive: false
+          if-no-files-found: error
+
+  try:
+    needs: build
+    name: Try on ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Mac (Apple silicon), id: mac-arm64, os: macos-latest, file: '*-mac-arm64.zip' }
+          - { name: Mac (Intel), id: mac-x64, os: macos-26-intel, file: '*-mac-x64.zip' }
+          - { name: Windows, id: windows, os: windows-latest, file: '*-windows-x64.zip' }
+          - { name: Linux, id: linux, os: ubuntu-latest, file: '*_amd64.deb' }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Download the app
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ${{ matrix.file }}
+          path: app
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Try it (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          ditto -x -k app/*.zip app
+          codesign --verify --deep --strict "app/OpenOSC Panel.app"
+          node desktop/smoke.mjs "app/OpenOSC Panel.app/Contents/MacOS/OpenOSC Panel" screen.png
+
+      - name: Try it (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          7z x -y -oapp app/*.zip > /dev/null
+          node desktop/smoke.mjs "app/OpenOSC Panel-win32-x64/OpenOSC Panel.exe" screen.png
+
+      - name: Try it (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb ./app/*.deb
+          xvfb-run -a node desktop/smoke.mjs /usr/bin/openosc-panel screen.png
+
+      - name: Keep a picture of it
+        uses: actions/upload-artifact@v7
+        with:
+          name: screen-${{ matrix.id }}
+          path: screen.png
+          retention-days: 7
+
+  upload:
+    if: github.event_name == 'release'
+    needs: [build, try]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: 'openosc-panel*'
+          path: apps
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Attach to the release
+        run: gh release upload "$TAG" apps/* --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
