@@ -12,7 +12,7 @@ import { scopeDiff, swapGrouped } from '../src/io/scopeSettings.ts';
 import { setWorkspace, useDev } from '../src/store.ts';
 import { FW, openoscCaps } from '../src/caps/openosc.ts';
 import { PERSIST_INFINITE, TIMEBASES } from '../src/device.ts';
-import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakeDecoder, fakePort, grouped, IDN, tableDevice, until, asMeter } from './fake-device.mts';
+import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakeDecoder, fakePort, grouped, IDN, tableDevice, until, within, asMeter } from './fake-device.mts';
 
 // --- record zoom: the window of a stopped record in the screenWindow shape; 1-2-5 steps around the pointer, an
 // unsnapped Fit, clamps at the record's ends, at 10 samples and at the normal screen when that is longer
@@ -323,14 +323,14 @@ async function scopeReads(cfg: Record<string, string>, ready: (count: (q: string
 }
 {
   const open = await scopeReads({ 'SYST:REM?': '0' }, (n) => until(() => n('CHAN1:SCAL?') >= 3, 'keys working: settings read again and again'), (c) => (c['CHAN1:SCAL?'] = '2'));
-  await until(() => useDev.getState().scope.ch[0].vdivMv === 2000, 'a V/div turned on the device keys reaches the app', 1500);
+  await within(1500, () => useDev.getState().scope.ch[0].vdivMv === 2000, 'a V/div turned on the device keys reaches the app');
   await open.stop();
 
   const locked = await scopeReads({ 'SYST:REM?': '1' }, () => sleep(2200), (c) => { c['SYST:REM?'] = '0'; c['CHAN1:SCAL?'] = '0.5'; });
   assert.equal(useDev.getState().remote, true, 'Remote seen in the status poll');
   assert.equal(locked.before.settings, 1, `locked: ${locked.before.settings} settings reads in 2.2 s, want only the first`);
   assert.ok(locked.before.status >= 3, `locked: status still polled (${locked.before.status})`);
-  await until(() => useDev.getState().scope.ch[0].vdivMv === 500 && !useDev.getState().remote, 'Remote ended on the device: settings caught up', 1500);
+  await within(1500, () => useDev.getState().scope.ch[0].vdivMv === 500 && !useDev.getState().remote, 'Remote ended on the device: settings caught up');
   await locked.stop();
 }
 
@@ -672,18 +672,19 @@ await withScope({ fft: true }, async (s) => {
 await withScope({ fft: true }, async (s) => {
   await until(() => !!scopeData.fft, 'first read');
   const good = scopeData.fft;
+  const another = async () => { const n = s.reads.length; await until(() => s.reads.length > n, 'another read'); await sleep(100); };
   s.knob.seqSkew = 1; // another record answered
-  await sleep(600);
+  await another();
   s.knob.seqSkew = 0;
   s.knob.short = 1; // another length
-  await sleep(600);
+  await another();
   assert.equal(scopeData.fft, good, 'a wrong sequence or length is discarded');
   assert.ok(s.reads.length >= 3 && minGap(s.reads) >= MIN_GAP, `discarded reads are not retried early: ${minGap(s.reads)} ms`);
   s.knob.short = 0;
   const n = s.reads.length;
   await until(() => s.reads.length > n, 'the next regular read');
   useDev.setState({ fftSrc: 1 });
-  await until(() => scopeData.fft?.ch === 1, 'a source change reads at once', 300);
+  await within(300, () => scopeData.fft?.ch === 1, 'a source change reads at once');
   assert.equal(s.reads.at(-1)!.src, 'CHAN2');
   useDev.setState({ fft: false });
   await until(() => scopeData.fft === null, 'FFT off drops the data');
@@ -1024,19 +1025,19 @@ await withScope({ fft: true, decoder: true, xy: true, fw: '0.21.19' }, async (s)
   assert.match(useDev.getState().stats, /decoder [\d.]+ checks\/s/, 'status bar: decoder checks, not fps');
 
   s.decoder.rev = 6;
-  await until(() => count('DEC:DATA?') === 2 && dec_()?.table?.revision === 6, 'a new revision is downloaded', 1500);
+  await within(1500, () => count('DEC:DATA?') === 2 && dec_()?.table?.revision === 6, 'a new revision is downloaded');
 
   s.decoder.fail = true;
   s.decoder.rev = 7;
-  await until(() => count('DEC:DATA?') >= 3, 'revision 7 is tried', 1500);
+  await within(1500, () => count('DEC:DATA?') >= 3, 'revision 7 is tried');
   await sleep(100);
   assert.equal(dec_()?.table?.revision, 6, 'a failed download keeps the last table');
   s.decoder.fail = false;
-  await until(() => dec_()?.table?.revision === 7, 'and is retried at the next check', 1500);
+  await within(1500, () => dec_()?.table?.revision === 7, 'and is retried at the next check');
 
   s.decoder.on = false;
   const before = count('DEC:DATA?');
-  await until(() => dec_()?.on === false, 'decoder off at the meter is seen', 1500);
+  await within(1500, () => dec_()?.on === false, 'decoder off at the meter is seen');
   assert.equal(dec_()?.table, null, 'no events with the meter decoder off');
   await sleep(700);
   assert.equal(count('DEC:DATA?'), before, 'nothing downloaded with the meter decoder off');
@@ -1082,7 +1083,7 @@ await withScope({ fft: false, decoder: true, fw: '0.22.15' }, async (s) => {
   useDev.getState().patch('dec', { prot: 'I2C' });
   await until(() => s.decoder.prot === 'I2C', 'a click switches the protocol');
   // The new settings hash brings the readback forward, once past the settle time (not dropped inside it)
-  await until(() => dec().i2cSda === 'CHAN2', 'the protocol\'s own settings are the meter\'s within ~2 s, not the defaults', 2500);
+  await within(2500, () => dec().i2cSda === 'CHAN2', 'the protocol\'s own settings are the meter\'s within ~2 s, not the defaults');
   assert.deepEqual(writes(s, mark), ['DEC:PROT I2C'], 'a click sends DEC:PROT once, no setting');
 
   mark = s.dev.written.length;
@@ -1097,7 +1098,7 @@ await withScope({ fft: false, decoder: true, fw: '0.22.15' }, async (s) => {
   // The meter's menu changes a setting: shown after the next readback; a local edit isn't overwritten by one.
   s.decoder.vals['DEC:THR:CHAN1'] = '2.500';
   s.decoder.hash++;
-  await until(() => dec().thr1 === 2.5, 'a change on the meter shows within ~5 s', 6000);
+  await within(6000, () => dec().thr1 === 2.5, 'a change on the meter shows within ~5 s');
   useDev.getState().patch('dec', { thr1: 1.2 });
   await sleep(300);
   assert.equal(dec().thr1, 1.2, 'a readback right after an edit leaves it');
@@ -1138,7 +1139,7 @@ await withScope({ fft: false, decoder: true, fw: '0.22.15' }, async (s) => {
   // the next 5 s readback (the readbacks after the step above have run by then).
   await sleep(1600);
   s.decoder.prot = 'UART';
-  await until(() => dec().prot === 'UART', 'a protocol changed at the meter shows within ~1 s', 1500);
+  await within(1500, () => dec().prot === 'UART', 'a protocol changed at the meter shows within ~1 s');
 
   // Turned off at the meter while shown: the message, the list, nothing sent.
   mark = s.dev.written.length;
@@ -1163,8 +1164,9 @@ await withScope({ fft: false, decoder: true, fw: '0.22.15' }, async (s) => {
   await sleep(1600);
   mark = s.dev.written.length;
   useDev.setState({ workspace: { scope: 'trace' } });
-  await until(() => !s.decoder.on, 'leaving switches the meter\'s decoder off');
+  await until(() => !s.decoder.on && dec().prot === 'OFF', 'leaving switches the meter\'s decoder off');
   assert.deepEqual([writes(s, mark), dec().prot], [['DEC:PROT OFF'], 'OFF'], 'one DEC:PROT OFF, no protocol kept');
+  for (let k = 0, n = -1; k < 10 && n !== decSent(s, mark).length; k++) { n = decSent(s, mark).length; await sleep(300); } // reads queued before leaving
   mark = s.dev.written.length;
   s.decoder.on = true;
   await sleep(1200);
@@ -1256,13 +1258,15 @@ await withScope({ fft: false, decoder: true, fw: FW.crsfBaud }, async (s) => {
   await link.open(dev.port);
   remote('scope', {}, true); // what the device has: the diff base
   useDev.setState({ link: 'connected' });
+  const from = performance.now();
   for (let k = 1; k <= 30; k++) {
     useDev.getState().patch('scope', { trig: { ...useDev.getState().scope.trig, level: k / 100 } });
     await sleep(20);
   }
   const lev = () => dev.written.filter((c) => c.startsWith('TRIG:EDGE:LEV'));
   await until(() => lev().at(-1) === 'TRIG:EDGE:LEV 0.3', 'the final value is sent');
-  assert.ok(lev().length <= 4, `${lev().length} level batches for a 0.6 s drag`);
+  const took = performance.now() - from; // over 0.6 s on a slow machine: a batch each 300 ms (its reply), not each 60 ms
+  assert.ok(lev().length <= 2 + took / 300, `${lev().length} level batches for a ${Math.round(took)} ms drag`);
 
   const s0 = useDev.getState().scope;
   remote('scope', { ...s0, trig: { ...s0.trig } }, true);

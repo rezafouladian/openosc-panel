@@ -2,7 +2,7 @@
 // panel's I/O end to end through the real bridge (scripts/vb-bridge.mjs) to the simulator (scripts/vb-fake.mts),
 // which listens on 127.0.0.1:9090 (the only port the bridge dials). Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
-import { until } from './fake-device.mts';
+import { until, within } from './fake-device.mts';
 import { DUT_FC, FakeVb, serveFakeVb } from './vb-fake.mts';
 import { PERSIST_INFINITE } from '../src/device.ts';
 import { MEAS_KEYS, measure, measureWithMarks } from '../src/meas.ts';
@@ -737,7 +737,7 @@ assert.equal(vb().frameSeq, waiting, 'no frame without a trigger');
 {
   const t0 = Date.now();
   vb().patch('scope', { trig: { ...vb().scope.trig, level: 9 } });
-  await until(() => fake.trig.level === 9, 'a change while a Read is held reaches the device', 1000);
+  await within(1000, () => fake.trig.level === 9, 'a change while a Read is held reaches the device');
   assert.ok(Date.now() - t0 < 600, `the change took ${Date.now() - t0} ms`);
   assert.equal(fake.calls.filter((x) => x.method === 'LCI_MSO_QueryAcquisitionStatus').length, 0, 'frames come from held Reads, no status polls');
   await until(() => fake.acq.state === 1, 'armed again on the new level');

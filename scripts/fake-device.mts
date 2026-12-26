@@ -160,10 +160,15 @@ export const ACQ_SETT_FIELDS = [
 // One grouped reply from the device's own answers to the single queries.
 export const grouped = (fields: string[], ask: (q: string) => string | undefined) => fields.map((f) => ask(`${f}?`) ?? 'NAN').join('|');
 
-export async function until(cond: () => boolean, what: string, ms = 2000) {
+// Waits for `cond`, `ms` at most: for what must come within a time. Anything else waits with `until`.
+export async function within(ms: number, cond: () => boolean, what: string) {
   for (const end = performance.now() + ms; !cond() && performance.now() < end;) await sleep(10);
   assert.ok(cond(), what);
 }
+// Waits for `cond`, never less than UNTIL_MS: it ends as soon as cond holds, so a long limit costs nothing, and on
+// GitHub's machine a step takes several times as long as here.
+const UNTIL_MS = 30_000;
+export const until = (cond: () => boolean, what: string, ms = UNTIL_MS) => within(Math.max(ms, UNTIL_MS), cond, what);
 
 // Recorded data outlives a loop and a link: each DMM section starts from none.
 export const freshDmm = async () => { stopDmmLog(); await clearDmmData(); };

@@ -216,7 +216,7 @@ await captures(2);
 fake.events.length = 0;
 fake.acq.fast = true;
 fake.horiz.recLen = 1000;
-await until(() => tek().scope.fast, 'FastAcq seen');
+await until(() => tek().scope.fast, 'FastAcq seen'); // 5 s when it came on just before a CURVe?, which is never answered
 const still = tek().frameSeq;
 await sleep(1500);
 assert.equal(tek().link, 'connected');
