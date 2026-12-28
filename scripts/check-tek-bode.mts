@@ -6,6 +6,7 @@ import { until, settled } from './fake-device.mts';
 import { localBridge, pageSocket } from './fake-net.mts';
 import { FakeTek, serveFakeTek } from './tek-fake.mts';
 import { bodeRange } from '../src/bodeSweep.ts';
+import { TekConn } from '../src/tek/io/conn.ts';
 import { bodeKept, connect, disconnect, setTab, tekBodeStop, tekBodeSweep } from '../src/tek/io/index.ts';
 import { bodeTdiv, tekBodeEta, vdivs } from '../src/tek/model.ts';
 import { patchTekChannel, patchTekLevel, useTek } from '../src/tek/store.ts';
@@ -158,6 +159,15 @@ disconnect();
 await until(() => tek().link === 'disconnected', 'closed');
 await sleep(200);
 
+// A command that can't be sent is a lost link at once (as a query), not when the socket's close event comes.
+{
+  let why = '';
+  const c = new TekConn({ via: 'net', name: 'closing', send: () => Promise.reject(new Error('link closed')), recv: () => new Promise(() => {}), close() {}, onClose: null });
+  c.onClose = (w) => { why = w; };
+  await assert.rejects(c.write('ACQuire:STATE ON'), /link closed/);
+  assert.deepEqual([c.closed, why], [true, 'link closed'], 'a failed command: the link is lost');
+}
+
 // The link lost mid-sweep: what was swept is kept, and the page says the output may still be on.
 await open('socket');
 setTab('bode');
@@ -166,7 +176,7 @@ const lost = tekBodeSweep();
 await until(() => tek().bode.points.length >= 3, 'three points');
 await device.close();
 await lost;
-assert.equal(tek().link, 'disconnected');
+await until(() => tek().link === 'disconnected', 'the link lost');
 assert.match(tek().error ?? '', /generator's output may still be on/);
 assert.ok((tek().bodeSaved.last.points?.pts.length ?? 0) >= 3, 'kept');
 tek().set({ bode: { ...tek().bode, points: [] } });

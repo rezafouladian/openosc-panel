@@ -2,6 +2,7 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
 import { readdirSync, readFileSync } from 'node:fs';
+import { mock } from 'node:test';
 import { angleWidth, servoDuty, servoWidth, widthAngle, genHalvesScope, bodeEta, bodePlan, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, bodeMaxHz, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, interleaveBlockers, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocol, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
@@ -16,6 +17,7 @@ import { bodeResults, impedance, normalise, rHint, zResonance, bodeTone, unwrapP
 import { NO_SAVED, parseSaved, refFromCsv, savedJson, type BodeSaved } from '../src/bodeRefs.ts';
 import { bodeKept } from '../src/bodeSaved.ts';
 import { refsFromCsv, scopeCsv } from '../src/scopeCsv.ts';
+import { errorToast } from '../src/io/errors.ts';
 import { loadRefCsv, scopeData } from '../src/io/scopeData.ts';
 import { parseFrame, parseMeas } from '../src/io/scope.ts';
 import { scopeDiff, trigDiff } from '../src/io/scopeSettings.ts';
@@ -2393,6 +2395,24 @@ for (const [type, volts, junction, what] of [
   useDev.setState({ bodeSaved: NO_SAVED });
   useDev.setState({ bodeSaved: parseSaved(stored) });
   assert.deepEqual(st().bodeSaved.last.zPoints?.pts, three, 'a reload reads the kept sweep back');
+}
+
+// --- errorToast: two parts of a panel share its toast. The older message's 8 s, ending, leave the newer one up its own 8 s;
+// another panel's don't matter. (The Tektronix's "output may still be on" was taken down by an earlier Bode message.)
+{
+  mock.timers.enable({ apis: ['setTimeout'] });
+  let shown: string | null = null, other: string | null = null;
+  const show = (m: string | null) => { shown = m; };
+  const link = errorToast('one panel', show), sweep = errorToast('one panel', show), else_ = errorToast('another', (m) => { other = m; });
+  sweep('older');
+  mock.timers.tick(7000);
+  link('newer');
+  else_('elsewhere');
+  mock.timers.tick(7999);
+  assert.deepEqual([shown, other], ['newer', 'elsewhere'], 'up for its own 8 s');
+  mock.timers.tick(1);
+  assert.deepEqual([shown, other], [null, null], 'and then gone');
+  mock.timers.reset();
 }
 
 passed('check-logic');

@@ -11,7 +11,7 @@ import { msgText } from '../src/caps/index.ts';
 // The firmware dialog's title while it shows, else null.
 const asked = () => (useDev.getState().fwWarn ? msgText(useDev.getState().caps.firmwareAsk?.title) ?? null : null);
 import { bodePlan, TIMEBASES } from '../src/device.ts';
-import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, tableDevice, until, asMeter } from './fake-device.mts';
+import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, tableDevice, settled, until, asMeter } from './fake-device.mts';
 import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
 import { curveTrace, readArb, uploadArb } from '../src/io/gen.ts';
 import { arbBlock, codesOf } from '../src/arb.ts';
@@ -411,18 +411,17 @@ for (const kind of ['usb', 'wifi'] as const) {
 {
   // Stop while a point waits for a record that never comes: the wait ends at once, nothing counts as skipped.
   // Stop only asks: the sweep owns the device (panel and mode tabs locked) until it has restored it.
-  const t0 = performance.now();
-  let heldAfterStop: boolean | undefined;
   const mode = useDev.getState().mode;
-  let during: { lease: string | null; mode: string } | undefined;
-  setTimeout(() => {
-    void openFiles();
-    void setMode(mode === 'scope' ? 'dmm' : 'scope');
-    during = { lease: useDev.getState().lease, mode: useDev.getState().mode };
-    bodeStop();
-    heldAfterStop = useDev.getState().bode.running;
-  }, 300);
-  const r = await runBode((st) => (st.stuckAt = 2));
+  let dev: { freqSets: number } | undefined;
+  const swept = runBode((st) => { dev = st; st.stuckAt = 2; }); // SOUR:FREQ #1 is the setup, #2 the first point
+  await until(() => dev?.freqSets === 2 && useDev.getState().bode.at !== null, 'the first point under way');
+  await sleep(100);
+  void openFiles();
+  void setMode(mode === 'scope' ? 'dmm' : 'scope');
+  const during = { lease: useDev.getState().lease, mode: useDev.getState().mode }, t0 = performance.now();
+  bodeStop();
+  const heldAfterStop = useDev.getState().bode.running;
+  const r = await swept;
   assert.ok(performance.now() - t0 < 1500, `stop took ${Math.round(performance.now() - t0)} ms`);
   assert.equal(heldAfterStop, true, 'still running right after Stop');
   assert.deepEqual(during, { lease: 'bode', mode }, 'a sweep refuses Files and a mode switch');
@@ -946,8 +945,8 @@ for (const fw of ['0.21.19', '0.22.15']) {
   fakeSerial(dev.port);
   useDev.setState({ link: 'disconnected', mode: 'gen', fwWarn: false, error: null });
   await connect();
-  await until(() => dev.written.includes('SOUR:FUNC?') && dev.written.at(-1) !== 'SOUR:FUNC?', 'generator read after connect');
-  await sleep(100);
+  await until(() => dev.written.includes('SOUR:FUNC?'), 'generator read after connect');
+  await settled(() => dev.written.length, 'the generator read');
   await disconnect();
   const want = fw === '0.21.19' ? CONNECT_0_21_19 : [...CONNECT_0_21_19, 'SOUR:ARB:SRAT?'].sort();
   assert.deepEqual(distinct(dev.written), want, `connect commands on ${fw}`);

@@ -94,11 +94,18 @@ export class TekConn {
     return this.link.send(lines);
   }
 
-  // Commands (no answer), each its own line. Their errors go to the scope's event queue (`errors`).
+  // Commands (no answer), each its own line. Their errors go to the scope's event queue (`errors`). A link they fail on
+  // is lost, as for a query: a sweep cut off there would else have ended before its socket says so, and no one told that
+  // the generator may still be on.
   write(cmds: string | readonly string[]) {
     const list = typeof cmds === 'string' ? [cmds] : cmds;
     if (!list.length) return Promise.resolve();
-    return this.inTurn(() => this.send(list));
+    return this.inTurn(async () => {
+      try { await this.send(list); } catch (e) {
+        if (!(e instanceof NoAnswer)) this.lost(e instanceof Error ? e.message : String(e));
+        throw e;
+      }
+    });
   }
 
   // One message of queries (joined with ';', each absolute with a leading ':' after the first); its answers.

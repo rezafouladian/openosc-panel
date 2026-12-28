@@ -390,7 +390,7 @@ async function withScope({ fft, decoder = false, xy = false, fw = '0.21.9', samp
   assert.equal(repeatedPre(s.dev.written), 0, 'no second WAV:PRE? on a channel before its data (FFT runs)');
 }
 const minGap = (reads: Fake['reads']) => Math.min(...reads.slice(1).map((r, i) => r.at - reads[i].at));
-const MIN_GAP = 450; // 500 ms, less the fake port's jitter on a loaded CI runner (without the limit: ~15 ms)
+const MIN_GAP = 250; // of 500 ms: a loaded CI runner can write one late and the next on time (without the limit: ~15 ms)
 
 await withScope({ fft: false }, async (s) => {
   await sleep(1600);

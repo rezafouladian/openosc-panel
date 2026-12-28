@@ -40,6 +40,7 @@ const fail = errorToast('tektronix', (error) => set({ error }));
 // The scope's settings (and the AFG's, DVM's and spectrum's) as last sent or read: edits are diffed against them, and a reading
 // is dropped while the panel's own edit is on its way (that edit's flush reads back after it).
 let conn: TekConn | null = null;
+const failed = (e: unknown) => { if (conn) fail(errText(e)); }; // a button's; a lost link has said so itself (lost)
 let session = 0;
 let lastSent: TekScope | null = null;
 const optSent: { afg: TekAfg | null; dvm: TekDvm | null; rf: TekRf | null } = { afg: null, dvm: null, rf: null };
@@ -190,7 +191,7 @@ export async function dvmReset() {
     await conn?.write('DVM RESET');
     clearDvm();
   } catch (e) {
-    fail(errText(e));
+    failed(e);
   }
 }
 export { clearHistory, clearPersist, clearRef, freezeRef, historyOn, loadRefCsv, resetStats, scopeData, showHistory } from './captures';
@@ -225,7 +226,7 @@ export async function force() {
     await conn?.write('TRIGger FORCe');
     wake = true;
   } catch (e) {
-    fail(errText(e));
+    failed(e);
   }
 }
 export async function autoset() {
@@ -238,7 +239,7 @@ export async function autoset() {
     invalidate();
     remote(await readSettings(c));
   } catch (e) {
-    fail(errText(e));
+    failed(e);
   } finally {
     autosetting = false;
   }
@@ -331,7 +332,7 @@ export const setTab = (tab: TekState['tab']) => { if (!get().bode.running) set({
 // hold traces started over. What the scope sets is read back within a second.
 export const rfAutoLevel = () => rfButton('RF:REFLevel AUTO');
 export const rfReset = () => rfButton('RF:SPECTRUMTrace RESET');
-const rfButton = (cmd: string) => void conn?.write(cmd).catch((e: unknown) => fail(errText(e)));
+const rfButton = (cmd: string) => void conn?.write(cmd).catch(failed);
 
 // Whether channel k's waveform may be asked for now. The scope never answers CURVe? of a channel that is off (event
 // 2244; VXI-11: a timeout and a device clear), and a pass reads the channels the status gave in turn: one turned off

@@ -105,9 +105,9 @@ const LOOP_CFG: Record<string, string> = {
 // under HOLD (the meter answers -221 at once)
 {
   let seq = 200, hold = '0';
-  const cfg = dmmCfg({ 'SYST:DMM:RANG:LIST?': '3,2.5,25,250' });
+  const cfg = dmmCfg({ 'SYST:DMM:RANG:LIST?': '3,2.5,25,250' }), readAt: number[] = [];
   const dev = fakePort((c) => {
-    if (c === 'READ?') return { after: 30, reply: '1.5' };
+    if (c === 'READ?') { readAt.push(performance.now()); return { after: 30, reply: '1.5' }; }
     return c === 'SYST:DMM:RES?' ? `0,1.5,0,NAN,0,1,1,${hold},0,${++seq},0` : cfg[c] ?? null;
   });
   const page = { hidden: true };
@@ -121,7 +121,9 @@ const LOOP_CFG: Record<string, string> = {
   await link.open(dev.port);
   runLoop('dmm', dmmLoop);
   await until(() => dev.written.includes('SYST:DMM:RES?'), 'the config read is done, polling');
-  const hidden = await passes(900);
+  const from = dev.written.length;
+  await until(() => readAt.length >= 12, 'hidden: READ?');
+  const res = dev.written.slice(from).filter((c) => c === 'SYST:DMM:RES?').length, gap = Math.min(...readAt.slice(1).map((t, i) => t - readAt[i]));
   page.hidden = false;
   await sleep(150);
   const visible = await passes(500);
@@ -132,7 +134,7 @@ const LOOP_CFG: Record<string, string> = {
   await stopLoop();
   await link.close();
   Reflect.deleteProperty(globalThis, 'document');
-  assert.ok(hidden.read >= 10 && hidden.res >= hidden.read, `hidden: READ? paces the loop (${hidden.read} READ?, ${hidden.res} RES? in 0.9 s; the timer gives ~9)`);
+  assert.ok(gap < 100 && res >= 10, `hidden: READ? paces the loop, not the 100 ms timer (closest ${gap.toFixed(0)} ms apart, ${res} RES?)`);
   assert.equal(visible.read, 0, 'visible: no READ?');
   assert.ok(visible.res >= 2, 'visible: the timed poll goes on');
   assert.equal(held.read, 0, 'under HOLD: no READ?');

@@ -235,9 +235,10 @@ const MENU_Q: Record<Menu, string[]> = { warn: WARN_Q, loop: LOOP_Q, none: [] };
 const inLoop = () => dmmCaps().loop && get().dmm.func === 'LOOP';
 
 // On entering the loop its rows are read once (after our CONF:LOOP the poll's code-14 config read finds them
-// read); on leaving they are dropped, so a return reads them again instead of showing the last visit's.
+// read, or waits for that read); on leaving they are dropped, so a return reads them again instead of showing the last visit's.
+let entering: Promise<void> | null = null;
 async function loopShown(f: DmmFunc | null) {
-  if (f === 'LOOP' && inLoop() && !get().loopSet) await readLoop();
+  if (f === 'LOOP' && inLoop() && !get().loopSet) await (entering ??= readLoop().finally(() => { entering = null; }));
   else if (f && f !== 'LOOP' && get().loopSet) set({ loopSet: null });
 }
 
