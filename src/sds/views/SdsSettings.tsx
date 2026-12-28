@@ -5,12 +5,14 @@ import { ChanMathFold, type chanMathApi } from '../../views/ChanMath';
 import { fmtRate } from '../../views/channelText';
 import { InterpPick } from '../../views/Pickers';
 import { Fold } from '../../views/ScopeCapture';
-import { FIELD, LevelField, StepField, typed } from '../../views/ScopeFields';
+import { FIELD, StepField, typed } from '../../views/ScopeFields';
 import { useFolds } from '../../views/ScopeRun';
-import { ATTENS, COUPLINGS, depthNames, DIVS_X, TDIVS, vdivs, type SdsScope } from '../model';
-import { patchSdsChannel, patchSdsTrig, useSds } from '../store';
+import { ACQ_MODES, ATTENS, COUPLINGS, depthNames, DIVS_X, NAVGS, TDIVS, vdivs, type SdsAcqMode } from '../model';
+import { patchSdsChannel, useSds } from '../store';
 import { sdsDecode } from './SdsDecode';
-import { levelRange, trigAt } from './sdsHandles';
+import { trigAt } from './sdsHandles';
+import { ACQ_LABEL, acqText } from './sdsText';
+import { SdsTriggerFold } from './SdsTrigger';
 
 const get = useSds.getState;
 type FoldProps = { open: boolean; onToggle: () => void };
@@ -29,7 +31,8 @@ export function Sidebar({ api, missing }: { api: ReturnType<typeof chanMathApi>;
       <ChanMathFold m={s.math} r={s.mathR} n={s.scope.ch.length} missing={missing} api={api} {...fold('math')} />
       <sdsDecode.Fold {...fold('dec')} />
       <Horizontal {...fold('hor')} />
-      <Trigger {...fold('trig')} />
+      <SdsTriggerFold {...fold('trig')} />
+      {s.scope.acq && <Acquisition {...fold('acq')} />}
     </aside>
   );
 }
@@ -77,26 +80,20 @@ function Horizontal(props: FoldProps) {
   );
 }
 
-const SLOPE_MARK = { POS: '↑', NEG: '↓', WINDOW: '↕' } as const;
-export const triggerText = (tr: SdsScope['trig']) => tr.src < 0 ? t('other source') : `CH${tr.src + 1} ${SLOPE_MARK[tr.slope]} ${fmtVolt(tr.level)} ${tr.coupling}`;
-
-function Trigger(props: FoldProps) {
-  const scope = useSds((s) => s.scope), tr = scope.trig;
-  const range = tr.src >= 0 ? levelRange(scope) : null;
-  // A source the panel does not set (chosen on the scope: EXT, AC line) shows as Other, as on the Tektronix panel.
-  const sources = [...scope.ch.map((_, id) => ({ id, label: `CH${id + 1}` })),
-    ...(tr.src < 0 ? [{ id: -1, label: t('Other'), title: t('Set on the scope'), disabled: true }] : [])];
+const ACQ_HINT: Record<SdsAcqMode, string> = {
+  SAMPLING: 'One sample a point.',
+  PEAK_DETECT: 'The lowest and highest sample of each point\'s time: narrow spikes show at slow timebases.',
+  AVERAGE: 'The average of several captures: less noise on a repeating, triggered signal.',
+  HIGH_RES: 'Each point the average of the samples around it: less noise, less bandwidth.',
+};
+function Acquisition(props: FoldProps) {
+  const { scope, patch } = useSds(), mode = scope.acq ?? 'SAMPLING';
   return (
-    <Fold title={t('Trigger')} summary={triggerText(tr)} {...props}>
+    <Fold title={t('Acquisition')} summary={acqText(scope)} {...props}>
       <div className="space-y-3">
-        <Row label={t('Source')}>
-          <Seg size="xs" value={tr.src} options={sources} onChange={(src) => patchSdsTrig({ src })} />
-        </Row>
-        {range ? <>
-          <Row label={t('Slope')}><Seg size="xs" value={tr.slope} options={[{ id: 'POS', title: t('Rising'), label: '↑' }, { id: 'NEG', title: t('Falling'), label: '↓' }, { id: 'WINDOW', title: t('Either'), label: '↕' }]} onChange={(slope) => patchSdsTrig({ slope })} /></Row>
-          <Row label={t('Coupling')}><Seg size="xs" value={tr.coupling} options={['DC', 'AC', 'HFREJ', 'LFREJ'].map((id) => ({ id, label: id }))} onChange={(coupling) => patchSdsTrig({ coupling })} /></Row>
-          <LevelField {...range} step={range.step / 2} value={tr.level} color={CH_COLOR[tr.src]} onChange={(v) => patchSdsTrig({ level: clamp(v, range.min, range.max) })} />
-        </> : <p className="text-xs text-muted">{t('Set on the scope')}</p>}
+        <Row label={t('Mode')}><Select label={t('Acquisition mode')} value={mode} options={ACQ_MODES.map((id) => ({ id, label: t(ACQ_LABEL[id]) }))} onChange={(acq) => patch({ acq })} /></Row>
+        <p className="text-xs text-muted">{t(ACQ_HINT[mode])}</p>
+        {mode === 'AVERAGE' && <Row label={t('Captures')}><Select label={t('Captures averaged')} value={scope.navg} options={NAVGS.map((n) => ({ id: n, label: String(n) }))} onChange={(navg) => patch({ navg })} /></Row>}
       </div>
     </Fold>
   );

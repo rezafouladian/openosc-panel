@@ -9,6 +9,7 @@ import { ANALYSIS_VIEW, keepView, PLOT_VIEW } from '../viewPrefs';
 import { NO_SERIAL, serialSources, type SerialBus, type SerialBuses } from '../serialBus';
 import { savedBuses } from './bus';
 import type { SdsScope } from './model';
+import { TRIG_DEFAULT } from './trig';
 
 type SdsLinkState = 'disconnected' | 'connecting' | 'connected';
 export type SdsInfo = { maker: string; model: string; serial: string; fw: string; channels: number; link: string };
@@ -41,8 +42,9 @@ export const SDS_INITIAL = {
   scope: {
     ch: [channel(true), channel(false), channel(false), channel(false)],
     tdiv: 500e-6, trdl: 0,
-    trig: { src: 0, level: 0, slope: 'POS' as const, coupling: 'DC' },
+    trig: TRIG_DEFAULT,
     trigMode: 'AUTO' as const,
+    acq: null, navg: 16,
     depth: -1,
   } satisfies SdsScope as SdsScope,
   frameSeq: 0,

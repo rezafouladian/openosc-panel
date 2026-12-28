@@ -70,6 +70,7 @@
     "check:sdm": "node --import ./scripts/ts-resolve.mjs scripts/check-sdm.mts",
     "check:sds-bus": "node --import ./scripts/ts-resolve.mjs scripts/check-sds-bus.mts",
     "check:sds": "node --import ./scripts/ts-resolve.mjs scripts/check-sds.mts",
+    "check:sds-trig": "node --import ./scripts/ts-resolve.mjs scripts/check-sds-trig.mts",
     "check:spd": "node --import ./scripts/ts-resolve.mjs scripts/check-spd.mts",
     "desktop": "npm run build && npm --prefix desktop install && npm --prefix desktop run package --",
     "bridge": "node scripts/vb-bridge.mjs",

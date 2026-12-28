@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { playedAt, VOLTS, type Played } from './bus-signals.mts';
 import { serveLines, serveOn } from './fake-net.mts';
 import { FakeUsbTmc, type TmcSession } from './fake-usbtmc.mts';
+import { FakeSdsTrig, sci } from './sds-fake-trig.mts';
 
 const SIGNALS: ((t: number) => number)[] = [
   (t) => (((t * 1e3) % 1) + 1) % 1 < 0.5 ? 3 : 0,
@@ -17,7 +18,6 @@ const SIGNALS: ((t: number) => number)[] = [
   () => 0,
 ];
 type Ch = { on: boolean; vdiv: number; ofst: number; cpl: string; attn: number; bwl: boolean };
-const sci = (v: number) => v.toExponential(2).toUpperCase().replace(/E([-+])(\d)$/, (_m, s: string, d: string) => `E${s}0${d}`); // 5.00E-04
 const V = (v: number) => `${sci(v)}V`;
 
 const ACQ_MS = 15;
@@ -35,10 +35,7 @@ export class FakeSds {
     return Math.min(this.paired ? 5e8 : 1e9, points / (14 * this.tdiv));
   }
   trmd = 'AUTO';
-  src = 0;
-  levels = [0.88, 0.88, 0.88, 0.88];
-  slopes = ['NEG', 'NEG', 'NEG', 'NEG'];
-  couplings = ['DC', 'DC', 'DC', 'DC'];
+  trig = new FakeSdsTrig();
   ch: Ch[] = [
     { on: true, vdiv: 2, ofst: 0, cpl: 'D1M', attn: 10, bwl: false },
     { on: false, vdiv: 1, ofst: 0, cpl: 'D1M', attn: 1, bwl: false },
@@ -54,11 +51,6 @@ export class FakeSds {
   errors: string[] = [];
   got: string[] = [];
   forced = 0;
-
-  private trigWrite<T>(k: number, all: T[], v: T) {
-    this.src = k;
-    all.fill(v);
-  }
 
   // Acquisitions, as INR? tells of them (bit 0 when one came since the last ask, cleared by asking; bit 13 always, as
   // the live scope's 8192): one every ACQ_MS while running, but none in Normal or Single with `untriggered`, and only
@@ -119,8 +111,10 @@ export class FakeSds {
     if (u === 'SAST?') return 'SAST ' + (this.trmd === 'STOP' ? 'Stop' : "Trig'd");
     if (u === 'INR?') return `INR ${this.inr()}`;
     if ((m = /^TRMD (\S+)/.exec(u))) { this.trmd = m[1] === 'NORM' ? 'NORMAL' : m[1]; this.singleDone = false; return ''; }
-    if (u === 'TRSE?') return `TRSE EDGE,SR,C${this.src + 1},HT,OFF`;
-    if ((m = /^TRSE EDGE,SR,C(\d)/.exec(u))) { this.src = +m[1] - 1; return ''; }
+    if (/^(TRSE|ACQW)\b/.test(u)) {
+      const a = this.trig.line(u);
+      if (a !== null) return a;
+    }
     if ((m = /^C(\d):(\w+)(\?)?(?: (.*))?$/.exec(cmd.trim()))) {
       const k = +m[1] - 1, key = m[2].toUpperCase(), q = !!m[3], arg = (m[4] ?? '').trim();
       const ch = this.ch[k];
@@ -133,18 +127,14 @@ export class FakeSds {
             case 'CPL': return q ? `C${k + 1}:CPL ${ch.cpl}` : (ch.cpl = arg, null);
             case 'ATTN': return q ? `C${k + 1}:ATTN ${ch.attn}` : (ch.attn = +arg, null);
             case 'BWL': return q ? `C${k + 1}:BWL ${ch.bwl ? 'ON' : 'OFF'}` : (ch.bwl = arg === 'ON', null);
-            // One edge trigger level, slope and coupling for every channel (the live SDS1204X-E): any channel's query
-            // reads it, and a write through C<n> sets it and makes CH<n> the source.
-            // Written at the input (× the channel's probe ratio), read at the tip, as the live scope does.
-            case 'TRLV': return q ? `C${k + 1}:TRLV ${V(this.levels[k])}` : (this.trigWrite(k, this.levels, +arg.replace('V', '') * ch.attn), null);
-            case 'TRSL': return q ? `C${k + 1}:TRSL ${this.slopes[k]}` : (this.trigWrite(k, this.slopes, arg), null);
-            case 'TRCP': return q ? `C${k + 1}:TRCP ${this.couplings[k]}` : (this.trigWrite(k, this.couplings, arg), null);
           }
           return null;
         };
         const out = v();
         if (out !== null) return out;
-        if (['TRA', 'VDIV', 'OFST', 'CPL', 'ATTN', 'BWL', 'TRLV', 'TRSL', 'TRCP'].includes(key)) return '';
+        if (['TRA', 'VDIV', 'OFST', 'CPL', 'ATTN', 'BWL'].includes(key)) return '';
+        const trig = this.trig.channel(k, key, q ? null : arg, ch.attn);
+        if (trig !== null) return trig;
       }
       if (key === 'WF' && q) {
         const what = (m[4] ?? '').toUpperCase();

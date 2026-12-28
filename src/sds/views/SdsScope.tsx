@@ -33,10 +33,11 @@ import { useWheelSteps } from '../../views/wheelSteps';
 import { autoset, clearPersist, exportCsv, exportDecoded, force, resetStats, sdsData, setRun } from '../io';
 import { DIVS_X, DIVS_Y, viewWindow, type SdsChannel, type SdsScope } from '../model';
 import { useSds, type SdsState } from '../store';
-import { markerLeft, sdsDragPatch, sdsHandles, sdsWheel, trigAt, type SdsHandleId } from './sdsHandles';
+import { markerLeft, plotLevels, sdsDragPatch, sdsHandles, sdsWheel, trigAt, type SdsHandleId } from './sdsHandles';
 import { sdsDecode } from './SdsDecode';
 import { HistoryMenu, HistoryButtons, otherKey, persistCount } from './SdsHistory';
-import { Sidebar, triggerText, ZOOMS, setZoom } from './SdsSettings';
+import { Sidebar, ZOOMS, setZoom } from './SdsSettings';
+import { acqText, triggerText } from './sdsText';
 
 const get = useSds.getState;
 const mathApi = chanMathApi(get, (s) => s.scope);
@@ -50,7 +51,7 @@ const fft = chanSpectrum({
 const runStop = () => setRun(get().scope.trigMode === 'STOPPED' ? get().sweep : 'STOPPED');
 const single = () => setRun('SINGLE');
 const vertical = (c: SdsChannel) => ({ on: c.on, scale: c.vdiv, offset: -c.offset, pos: 0 });
-const plotSetup = (s: SdsScope) => ({ ch: s.ch.map(vertical), trig: s.trig });
+const plotSetup = (s: SdsScope) => ({ ch: s.ch.map(vertical), trig: plotLevels(s.trig) });
 // X-Y has no time axis: the cursors, the spectrum, the references and persistence wait in Y-T.
 const cursorsOf = (s: SdsState) => (s.xy ? 'OFF' : s.cursors);
 // The axes a source is on in X-Y ("X "), else "".
@@ -189,7 +190,7 @@ function step(over: string | null, dir: 1 | -1) {
 function timeText({ scope, zoom }: SdsState) {
   const f = sdsData.traces[0]?.frame;
   return [`${fmtTime(scope.tdiv / zoom.factor)}/div`, zoom.factor > 1 && `×${zoom.factor}`,
-    f && fmtRate(1 / f.xinc), f && t('{n} pts', { n: f.volts.length }), scope.trdl && t('delay {t}', { t: fmtTime(scope.trdl) })].filter(Boolean).join(' · ');
+    f && fmtRate(1 / f.xinc), f && t('{n} pts', { n: f.volts.length }), scope.acq && scope.acq !== 'SAMPLING' && acqText(scope), scope.trdl && t('delay {t}', { t: fmtTime(scope.trdl) })].filter(Boolean).join(' · ');
 }
 function channelText({ scope }: SdsState, i: number) {
   const c = scope.ch[i];

@@ -5,8 +5,10 @@
 import { clamp } from '../../format';
 import { along, GRAB, mathGrab, type Grab } from '../../views/grab';
 import { DIVS_X, DIVS_Y, stepIn, TDIVS, vdivs, type SdsChannel, type SdsScope } from '../model';
+import { hasLevel, hasLower, type SdsTrig } from '../trig';
 
-export type SdsHandleId = 'trig' | 'ch0' | 'ch1' | 'ch2' | 'ch3' | 'level';
+type SdsLevelId = 'level' | 'lower';
+export type SdsHandleId = 'trig' | 'ch0' | 'ch1' | 'ch2' | 'ch3' | SdsLevelId;
 
 const snap = (v: number, step: number) => +(Math.round(v / step) * step).toPrecision(6);
 // A voltage's height on a channel, a fraction of the plot from the top (the screen: 25 codes a division).
@@ -18,6 +20,18 @@ export const trigAt = (s: SdsScope) => 0.5 - s.trdl / (DIVS_X * s.tdiv);
 export function levelRange(s: SdsScope) {
   const c = s.ch[s.trig.src];
   return { min: -c.offset - 4.5 * c.vdiv, max: -c.offset + 4.5 * c.vdiv, step: c.vdiv / 25 };
+}
+
+// A level set to `v`, kept on the source's screen and the lower one of two under the upper.
+export function levelPatch(s: SdsScope, id: SdsLevelId, v: number): Partial<SdsTrig> {
+  const { min, max } = levelRange(s), { type, level, lower } = s.trig, two = hasLower(type);
+  return { [id]: id === 'lower' ? clamp(v, min, Math.min(max, level)) : clamp(v, two ? Math.max(min, lower) : min, max) };
+}
+// The levels drawn on the source's trace, as the shared canvas takes them (the lower tagged T, an upper H); none for a
+// type or source without.
+export function plotLevels(tr: SdsTrig): { src: number; level: number; upper?: number } {
+  if (!hasLevel(tr)) return { src: -1, level: 0 };
+  return hasLower(tr.type) ? { src: tr.src, level: tr.lower, upper: tr.level } : { src: tr.src, level: tr.level };
 }
 
 // Keep coincident channel and MATH tags independently draggable. Reserve a finger width for each
@@ -41,8 +55,8 @@ export function sdsHandles(s: SdsScope, math?: number): Grab<SdsHandleId | 'math
   const left = markerLeft(s, math);
   const chans = s.ch.flatMap((c, i): Grab<SdsHandleId>[] =>
     (c.on ? [{ id: `ch${i}` as SdsHandleId, value: c.offset, axis: 'y', style: { top: along(yAt(c, 0)), left: left[i] } }] : []));
-  const src = s.ch[s.trig.src];
-  const level: Grab<SdsHandleId>[] = src?.on ? [{ id: 'level', value: s.trig.level, axis: 'y', style: { top: along(yAt(src, s.trig.level)), right: 0 } }] : [];
+  const src = s.ch[s.trig.src], ids: SdsLevelId[] = !src?.on || !hasLevel(s.trig) ? [] : hasLower(s.trig.type) ? ['level', 'lower'] : ['level'];
+  const level = ids.map((id): Grab<SdsHandleId> => ({ id, value: s.trig[id], axis: 'y', style: { top: along(yAt(src, s.trig[id])), right: 0 } }));
   const at = trigAt(s), trig: Grab<SdsHandleId> = { id: 'trig', value: s.trdl, axis: 'x', style: { left: along(clamp(at, 0, 1)), top: 0 } };
   const tags: Grab<SdsHandleId | 'math'>[] = [...chans, ...level];
   if (math !== undefined) {
@@ -56,10 +70,9 @@ export function sdsHandles(s: SdsScope, math?: number): Grab<SdsHandleId | 'math
 // `s` is the slice now, so a change made elsewhere during the drag stays. (dx, dy): plot widths and heights.
 export function sdsDragPatch(s: SdsScope, id: SdsHandleId, from: number, dx: number, dy: number): Partial<SdsScope> {
   if (id === 'trig') return { trdl: snap(from - dx * DIVS_X * s.tdiv, s.tdiv / 25) };
-  if (id === 'level') {
-    const range = levelRange(s);
+  if (id === 'level' || id === 'lower') {
     const v = from - dy * DIVS_Y * s.ch[s.trig.src].vdiv;
-    return { trig: { ...s.trig, level: clamp(snap(v, range.step), range.min, range.max) } };
+    return { trig: { ...s.trig, ...levelPatch(s, id, snap(v, levelRange(s).step)) } };
   }
   const i = Number(id.slice(2)), c = s.ch[i];
   const offset = clamp(snap(from - dy * DIVS_Y * c.vdiv, c.vdiv / 25), -4.5 * c.vdiv, 4.5 * c.vdiv);

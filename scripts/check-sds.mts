@@ -84,7 +84,7 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   assert.equal(statusOf([...a, "SAST Trig'd"]).triggered, true);
   assert.equal(statusOf([...a, 'SAST Arm']).triggered, true, 'rearmed between triggers (Normal sweep)');
   assert.equal(statusOf([...a, 'SAST Ready']).triggered, false, 'waiting, untriggered');
-  assert.equal(st.src, 1, 'the trigger source');
+  assert.equal(st.trig.src, 1, 'the trigger source');
   assert.deepEqual([st.ch[0].on, st.ch[0].vdiv, st.ch[0].offset, st.ch[0].coupling, st.ch[0].attn, st.ch[1].on], [true, 2, -0.1, 'AC', 10, false]);
   assert.deepEqual([st.levels[0], st.slopes[0], st.couplings[0]], [0.88, 'NEG', 'DC']);
   assert.equal(st.couplings[1], 'AC', 'the trigger source CH2\'s coupling, not CH1\'s');
@@ -186,7 +186,7 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 
   // A level on CH1's ×10 probe: written at the input, read back at the tip (a drag snapped back to the top before).
   patchSdsTrig({ level: 2 });
-  await until(() => fake.levels[0] === 2, 'the level sent at the input');
+  await until(() => fake.trig.levels[0] === 2, 'the level sent at the input');
   await new Promise((r) => setTimeout(r, 1200));
   assert.equal(s().scope.trig.level, 2, 'and read back where it was put');
 
@@ -203,12 +203,12 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   patchSdsChannel(0, { vdiv: 1, coupling: 'AC' });
   await until(() => fake.ch[0].vdiv === 1 && fake.ch[0].cpl === 'A1M' && s().scope.ch[0].vdiv === 1 && s().scope.ch[0].coupling === 'AC', 'V/div and coupling, read back');
   patchSdsTrig({ src: 1, level: 0.5, slope: 'POS' });
-  await until(() => fake.src === 1 && fake.levels[1] === 0.5 && fake.slopes[1] === 'POS', 'trigger sent');
+  await until(() => fake.trig.src === 1 && fake.trig.levels[1] === 0.5 && fake.trig.slopes[1] === 'POS', 'trigger sent');
   await until(() => s().scope.trig.src === 1 && s().scope.trig.level === 0.5 && s().scope.trig.slope === 'POS', 'trigger read back');
 
   patchSdsTrig({ coupling: 'HFREJ' });
-  await until(() => fake.couplings[1] === 'HFREJ', 'coupling sent to trigger source');
-  assert.equal(fake.src, 1, 'the coupling, written through the source, leaves the source as it was');
+  await until(() => fake.trig.couplings[1] === 'HFREJ', 'coupling sent to trigger source');
+  assert.equal(fake.trig.src, 1, 'the coupling, written through the source, leaves the source as it was');
   await until(() => s().scope.trig.coupling === 'HFREJ', 'coupling read back');
 
   patchSdsChannel(0, { offset: 4 });
@@ -287,7 +287,7 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   assert.equal(csvParts(), null);
   // Put the scope back as it was.
   useSds.getState().set({ scope: snap });
-  await until(() => fake.tdiv === snap.tdiv && fake.ch[0].vdiv === snap.ch[0].vdiv && fake.ch[0].cpl === 'D1M' && fake.src === snap.trig.src && !fake.ch[1].on, 'the scope back');
+  await until(() => fake.tdiv === snap.tdiv && fake.ch[0].vdiv === snap.ch[0].vdiv && fake.ch[0].cpl === 'D1M' && fake.trig.src === snap.trig.src && !fake.ch[1].on, 'the scope back');
 
   useSds.getState().set({ cursors: 'T', interp: 'linear' });
   await disconnect();
@@ -325,7 +325,7 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 
   patchSdsChannel(0, { vdiv: 1 });
   patchSdsTrig({ slope: 'WINDOW', level: 0.5 });
-  await until(() => fake.ch[0].vdiv === 1 && fake.slopes[0] === 'WINDOW' && s().scope.trig.slope === 'WINDOW', 'settings over USB, read back');
+  await until(() => fake.ch[0].vdiv === 1 && fake.trig.slopes[0] === 'WINDOW' && s().scope.trig.slope === 'WINDOW', 'settings over USB, read back');
   setRun('STOPPED');
   await until(() => fake.trmd === 'STOP' && s().scope.trigMode === 'STOPPED', 'stopped over USB');
   setRun('AUTO');

@@ -6,6 +6,7 @@
 // trigger delay − (time/div × 14 ÷ 2), 14 divisions across. The answer's ending flag (0A 0A, one 0A for DESC) is not
 // part of the block: the link drops it as blank messages.
 import { scpiCut } from '../scpi';
+import { triggerCommands, triggerOf, type SdsTrig } from './trig';
 
 // ---------------------------------------------------------------- message framing
 // An answer is text, a quoted string, or a block after a text head ("C1:WF DAT2,#9…"), possibly several joined by
@@ -36,17 +37,26 @@ export const timeOf = (k: number, trdl: number, tdiv: number, dt: number) => trd
 // ---------------------------------------------------------------- settings
 export const DIVS_X = 14, DIVS_Y = 8;
 export type SdsChannel = { on: boolean; vdiv: number; offset: number; coupling: 'DC' | 'AC' | 'GND'; attn: number; bwLimit: boolean };
-// WINDOW: either edge (the manual's TRSL value for Rising & Falling; not yet tried on the bench scope).
-type SdsSlope = 'POS' | 'NEG' | 'WINDOW';
 type SdsTrigMode = 'AUTO' | 'NORMAL' | 'SINGLE' | 'STOPPED';
 export type SdsScope = {
   ch: SdsChannel[];
   tdiv: number;
   trdl: number; // trigger delay: the trigger's time at the screen centre (s)
-  trig: { src: number; level: number; slope: SdsSlope; coupling: string };
+  trig: SdsTrig;
   trigMode: SdsTrigMode;
+  acq: SdsAcqMode | null; // null when the scope's answer is not known
+  navg: number; // captures averaged
   depth: number; // memory depth: a step of DEPTHS (0–3), -1 when the scope's answer is not known
 };
+
+// How the scope makes each point (`ACQW`, from the programming guide; the counts from the user manual: 4 to 1024).
+export const ACQ_MODES = ['SAMPLING', 'PEAK_DETECT', 'AVERAGE', 'HIGH_RES'] as const;
+export type SdsAcqMode = typeof ACQ_MODES[number];
+export const NAVGS = [4, 16, 32, 64, 128, 256, 512, 1024];
+function acqOf(a: string) {
+  const [mode = '', n = ''] = (a.split(/\s+/)[1] ?? '').toUpperCase().split(',');
+  return { acq: ACQ_MODES.find((m) => m === mode) ?? null, navg: +n || null };
+}
 
 // Memory depth (`MSIZ`), the record's longest, in four steps (live SDS1204X-E, 2026-12-19): 14K–14M with one channel
 // of each pair (CH1/CH2, CH3/CH4) on, half that (7K–7M) once both of a pair are on; the other family's values are
@@ -82,17 +92,17 @@ export { stepIn } from '../format';
 export const STATUS_QUERY = [
   'TDIV?', 'TRDL?', 'SARA?', 'TRMD?', 'TRSE?',
   ...Array.from({ length: 4 }, (_, k) => `C${k + 1}:TRA?;:C${k + 1}:VDIV?;:C${k + 1}:OFST?;:C${k + 1}:CPL?;:C${k + 1}:ATTN?;:C${k + 1}:BWL?;:C${k + 1}:TRLV?;:C${k + 1}:TRSL?;:C${k + 1}:TRCP?`),
-  'SAST?', 'MSIZ?',
+  'SAST?', 'MSIZ?', 'ACQW?',
 ].join(';:');
 
 type SdsStatus = {
-  tdiv: number; trdl: number; sara: number; trigMode: SdsTrigMode; triggered: boolean; src: number; depth: number;
-  ch: SdsChannel[]; levels: number[]; slopes: SdsSlope[]; couplings: string[]; // per channel, as levels / slopes
+  tdiv: number; trdl: number; sara: number; trigMode: SdsTrigMode; triggered: boolean; trig: ReturnType<typeof triggerOf>; depth: number;
+  acq: SdsAcqMode | null; navg: number | null;
+  ch: SdsChannel[]; levels: number[]; slopes: SdsTrig['slope'][]; couplings: string[]; // per channel, as levels / slopes
 };
 
 export function statusOf(a: readonly string[]): SdsStatus {
   const s = (k: number) => a[k] ?? '';
-  const src = /SR,\s*(C[1-4])/.exec(s(4))?.[1];
   const ch = Array.from({ length: 4 }, (_, k) => {
     const at = 5 + 9 * k;
     return {
@@ -108,8 +118,8 @@ export function statusOf(a: readonly string[]): SdsStatus {
     // A finished single shot can retain its trigger mode. SAST reports the actual acquisition state.
     trigMode: /STOP/i.test(s(41) + s(3)) ? 'STOPPED' : /SING/.test(s(3)) ? 'SINGLE' : /NORM/.test(s(3)) ? 'NORMAL' : 'AUTO',
     triggered: /\b(trig|arm)/i.test(s(41)), // Normal sweep while triggering: Trig'd, now and then Arm (rearmed); never Arm untriggered
-    src: src ? +src.slice(1) - 1 : -1,
-    depth: depthOf(s(42)),
+    trig: triggerOf(s(4)),
+    depth: depthOf(s(42)), ...acqOf(s(43)),
     ch,
     levels: Array.from({ length: 4 }, (_, k) => settingValue(s(5 + 9 * k + 6))),
     slopes: Array.from({ length: 4 }, (_, k) => slopeOf(s(5 + 9 * k + 7))),
@@ -117,13 +127,17 @@ export function statusOf(a: readonly string[]): SdsStatus {
   };
 }
 
-const slopeOf = (a: string): SdsSlope => (/WINDOW$/.test(a) ? 'WINDOW' : a.endsWith('NEG') ? 'NEG' : 'POS');
+const slopeOf = (a: string): SdsTrig['slope'] => (/WINDOW$/.test(a) ? 'WINDOW' : a.endsWith('NEG') ? 'NEG' : 'POS');
 
 // The commands an edit makes, from the settings last sent.
 export function settingCommands(prev: SdsScope, cur: SdsScope): string[] {
   // The depth after the channels: its name follows the channels on.
   const depth = cur.depth !== prev.depth && cur.depth >= 0 ? [`MSIZ ${depthNames(cur.ch)[cur.depth]}`] : [];
-  return [...cur.ch.flatMap((c, k) => channelCommands(prev.ch[k], c, k)), ...depth, ...timeCommands(prev, cur), ...triggerCommands(prev, cur)];
+  const attn = cur.ch[cur.trig.src]?.attn || 1;
+  return [
+    ...cur.ch.flatMap((c, k) => channelCommands(prev.ch[k], c, k)), ...depth, ...acqCommands(prev, cur), ...timeCommands(prev, cur),
+    ...triggerCommands(prev.trig, cur.trig, attn), ...(cur.trigMode !== prev.trigMode ? [`TRMD ${TRIG_MODES[cur.trigMode]}`] : []),
+  ];
 }
 
 function channelCommands(p: SdsScope['ch'][number], c: SdsScope['ch'][number], k: number): string[] {
@@ -141,17 +155,9 @@ function timeCommands(prev: SdsScope, cur: SdsScope): string[] {
   return [...(cur.tdiv !== prev.tdiv ? [`TDIV ${cur.tdiv}`] : []), ...(cur.trdl !== prev.trdl ? [`TRDL ${cur.trdl}`] : [])];
 }
 
-function triggerCommands(prev: SdsScope, cur: SdsScope): string[] {
-  const n = cur.trig.src + 1, out: string[] = [];
-  if (cur.trig.src !== prev.trig.src) out.push(`TRSE EDGE,SR,C${n},HT,OFF`);
-  // The level is written at the scope's input, not the probe's tip, though read back at the tip (live, 2026-12-19:
-  // `C1:TRLV 0.2` on a ×10 probe read back 2.00 V; a 2 V drag sent as 2 went to the top of the range).
-  const attn = cur.ch[cur.trig.src]?.attn || 1;
-  if (cur.trig.level !== prev.trig.level) out.push(`C${n}:TRLV ${+(cur.trig.level / attn).toPrecision(6)}`);
-  if (cur.trig.slope !== prev.trig.slope) out.push(`C${n}:TRSL ${cur.trig.slope}`);
-  if (cur.trig.coupling !== prev.trig.coupling) out.push(`C${n}:TRCP ${cur.trig.coupling}`);
-  if (cur.trigMode !== prev.trigMode) out.push(`TRMD ${TRIG_MODES[cur.trigMode]}`);
-  return out;
+function acqCommands(prev: SdsScope, cur: SdsScope): string[] {
+  if (!cur.acq || (cur.acq === prev.acq && (cur.acq !== 'AVERAGE' || cur.navg === prev.navg))) return [];
+  return [`ACQW ${cur.acq}${cur.acq === 'AVERAGE' ? `,${cur.navg}` : ''}`];
 }
 const TRIG_MODES: Record<SdsTrigMode, string> = { AUTO: 'AUTO', NORMAL: 'NORM', SINGLE: 'SINGLE', STOPPED: 'STOP' };
 
