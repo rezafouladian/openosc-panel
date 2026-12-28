@@ -9,12 +9,14 @@ import { savePng, type PngRow } from './png';
 // add: `parts` joined by `sep`, wrapped to the image's width, in `color`.
 export type PngText = (parts: string[], sep: string, color: string) => void;
 
-// canvases: top to bottom, each at its own size (device pixels), left-aligned; write: the text under them.
-export function savePlotPng(canvases: HTMLCanvasElement[], write: (add: PngText) => void, name: string) {
+// What a page shows as a picture: plots, top to bottom, each at its own size (device pixels), left-aligned; rows: the text under them.
+export type PlotShot = { plots: HTMLCanvasElement[]; rows: PngRow[] };
+export function plotShot(plots: HTMLCanvasElement[], write: (add: PngText) => void): PlotShot {
   const rows: PngRow[] = [];
   write((parts, sep, color) => { rows.push({ parts, sep, color }); });
-  savePng(canvases, rows, colors().plot, name);
+  return { plots, rows };
 }
+export const savePlotPng = ({ plots, rows }: PlotShot, name: string) => { if (plots.length) savePng(plots, rows, colors().plot, name); };
 
 // Channel i's line, its settings (`label`) with its frequency and Vpp; returns its notes (clipped).
 export function pngChannel(add: PngText, i: number, label: string, m: Meas | undefined): string[] {

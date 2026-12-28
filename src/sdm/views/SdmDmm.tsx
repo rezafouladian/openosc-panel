@@ -3,12 +3,13 @@
 import { useState } from 'react';
 import { MeterRecording, SavedOffer } from '../../views/SavedRec';
 import { dbViews } from '../../views/DbLevel';
-import { MeterLogging } from '../../views/MeterLogging';
+import { MeterBadges, MeterLogging, meterTags } from '../../views/MeterLogging';
 import { NumField } from '../../views/NumField';
 import { fmtCharge, fmtStable, parseR } from '../../format';
 import { t } from '../../i18n';
 import { Btn, Panel, Refusal, Row, Seg, Select, SIDE, SiField, SPLIT, Stat, Toggle } from '../../ui';
-import { MeterEmptyNote, FunctionButtons, manualYOf, METER_COLUMN, MeterBadges, MeterBigValue, MeterMeta, MeterSettling, MeterStats, MeterRate, MeterTrendViews, type YRange } from '../../views/meterTrend';
+import { MeterEmptyNote, FunctionButtons, manualYOf, METER_COLUMN, MeterBigValue, MeterMeta, MeterSettling, MeterStats, MeterRate, MeterTrendViews, pipFacts, type MeterPip, type YRange } from '../../views/meterTrend';
+import { colors } from '../../theme';
 import * as sdm from '../io';
 import { CONT_OHMS, rangeUnit, readingUnit, voltageInput, sdmSpec, SDM_FUNCS, SDM_NPLCS, SDM_SENSORS, type SdmFunc, type SdmTrig } from '../model';
 import { useSdm, type SdmSetup, type SdmState } from '../store';
@@ -40,16 +41,24 @@ function Readout() {
   const paused = useSdm((s) => s.paused);
   const spec = sdmSpec(setup.func);
   const phase = useSdm((s) => s.log.phase), held = useSdm((s) => s.held);
-  const live = reading !== null && reading.v !== null && !paused && !held;
+  const live = reading !== null && reading.v !== null && !paused && !held, state = { auto: setup.auto && spec.ranges.length > 0, rel: setup.null, phase, paused, live };
   return (
-    <Panel title={t(spec.label)} right={<MeterBadges auto={setup.auto && spec.ranges.length > 0} rel={setup.null} phase={phase} paused={paused} live={live} />}>
-      <MeterBigValue value={reading?.v ?? null} over={reading?.over ?? false} unit={readingUnit(setup)} live={live} />
+    <Panel title={t(spec.label)} right={<MeterBadges {...state} />}>
+      <MeterBigValue value={reading?.v ?? null} over={reading?.over ?? false} unit={readingUnit(setup)} live={live}
+        pip={pipOf(useSdm.getState(), meterTags(state))} />
       {held && <HeldNote held={held} />}
       {reading === null && !paused && !held && <MeterSettling text={t('The meter is settling: the first reading after a change can take a few seconds.')} />}
       {setup.func === 'CONT' && live && <Continuity v={reading.v!} ohms={setup.cont} />}
       <Facts />
     </Panel>
   );
+}
+
+// The picture-in-picture window around the reading: what holds the meter, its range, the recording's extremes.
+function pipOf({ setup, held, reading, paused }: SdmState, tags: MeterPip['tags']): MeterPip {
+  const spec = sdmSpec(setup.func), range = spec.ranges.length > 0 && !voltageInput(setup.func) ? [`${t('Range')}: ${rangeText(setup.func, setup.auto, setup.range)}`] : [];
+  const facts = pipFacts(range, sdm.trend.stats, (x) => si(x, readingUnit(setup)));
+  return { title: t(spec.label), tags, data: reading, frozen: paused || held !== null, rows: held ? [{ parts: heldText(held).split(' '), sep: ' ', color: colors().amber }, facts] : [facts] };
 }
 
 function Continuity({ v, ohms }: { v: number; ohms: number }) {
@@ -74,13 +83,13 @@ function Facts() {
 }
 
 // The meter's trigger keeps the panel from reading it: why, and the way out.
+const heldText = (held: SdmTrig) => (held.src === 'EXT' ? t('The meter is waiting for a signal at its Ext Trig input, so the panel leaves it alone.')
+  : held.src !== 'IMM' ? t('The meter is waiting for a trigger command, so the panel leaves it alone.')
+    : t('The meter is set to {n} delayed or grouped readings per trigger: too slow for the panel to follow.', { n: held.n }));
 function HeldNote({ held }: { held: SdmTrig }) {
-  const why = held.src === 'EXT' ? t('The meter is waiting for a signal at its Ext Trig input, so the panel leaves it alone.')
-    : held.src !== 'IMM' ? t('The meter is waiting for a trigger command, so the panel leaves it alone.')
-      : t('The meter is set to {n} delayed or grouped readings per trigger: too slow for the panel to follow.', { n: held.n });
   return (
     <div className="mb-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-sm text-amber">
-      <span>{why}</span>
+      <span>{heldText(held)}</span>
       <Btn onClick={() => void sdm.freeRun()} title={t('Sets the meter to trigger by itself, one reading at a time')}>{t('Read continuously')}</Btn>
     </div>
   );

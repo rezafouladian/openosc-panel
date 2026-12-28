@@ -100,7 +100,7 @@ function VbMore() {
   const info = useVb((s) => s.info), via = useVb((s) => s.via);
   return (
     <>
-      <MoreMenu id="vb-more-menu" onDisconnect={() => void vb.disconnect()} rows={[
+      <MoreMenu id="vb-more-menu" onDisconnect={() => void vb.disconnect()} onError={(error) => useVb.getState().set({ error })} rows={[
         [t('Model'), info?.model], [t('Name'), info?.name], [t('Serial'), info?.serial], [t('Firmware'), info?.fw],
         [t('Link'), via === 'usb' ? t('USB (HID)') : t('Network, through the bridge')], [t('Scope channels'), info?.channels],
         [t('Address'), info?.addrs.join(' ')], [t('MAC address'), info?.mac],

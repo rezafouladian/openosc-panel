@@ -11,14 +11,14 @@ const frames = () => useSds.getState().frameSeq;
 
 export default function SdsRoot({ onFamily }: { onFamily: (f: Family) => void }) {
   const link = useSds((s) => s.link), info = useSds((s) => s.info), error = useSds((s) => s.error);
-  const dismiss = () => useSds.getState().set({ error: null });
+  const setError = (text: string | null) => useSds.getState().set({ error: text });
   if (link === 'connected') {
-    return <InstrumentApp frames={frames} info={info} error={error} onDismissError={dismiss} onDisconnect={disconnect}><SdsScopeView /></InstrumentApp>;
+    return <InstrumentApp frames={frames} info={info} error={error} setError={setError} onDisconnect={disconnect}><SdsScopeView /></InstrumentApp>;
   }
   return (
     <>
       <ConnectFrame family="sds" onFamily={onFamily} busy={link === 'connecting'}><SdsConnect /></ConnectFrame>
-      {error && <ErrorNote text={error} onDismiss={dismiss} />}
+      {error && <ErrorNote text={error} onDismiss={() => setError(null)} />}
     </>
   );
 }

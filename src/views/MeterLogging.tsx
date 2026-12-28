@@ -12,6 +12,7 @@ import type { Cond, Trig } from '../store';
 import { unlockTone } from '../tone';
 import { Btn, Refusal, Row, Seg, SiField, Toggle, useNow } from '../ui';
 import { startLabel } from './logTrend';
+import type { Tag } from './pip';
 
 // The session (Start/Arm to Stop/Disarm): Elapsed, and with a start condition (`arms`) its laps. The caller re-renders
 // with the recording; `now` ticks the running clocks. lapNote: what the lap times resolve to.
@@ -67,13 +68,26 @@ function CondRow({ label, c, at, field, disabled, onChange }: { label: string; c
 
 // ---------------------------------------------------------------- the meters that record from connection
 
-const PHASE_TONE: Record<LogPhase, string> = { free: '', armed: 'border-amber/50 text-amber', logging: 'border-danger/50 text-danger', stopped: 'border-border text-muted' };
-
-// Nothing while the free recording runs: that is how these meters always are.
-export function PhaseBadge({ phase }: { phase: LogPhase }) {
-  if (phase === 'free') return null;
-  const text = phase === 'armed' ? t('ARM') : phase === 'logging' ? t('REC') : t('STOPPED');
-  return <span className={clsx('rounded border px-1.5 py-0.5', PHASE_TONE[phase])}>{text}</span>;
+// A badge's words and tone: the readout's, and the picture-in-picture window's.
+export const TAG_CLASS: Record<Tag['tone'], string> = {
+  muted: 'border-border text-muted', accent: 'border-accent/50 text-accent', amber: 'border-amber/50 text-amber', danger: 'border-danger/50 text-danger', success: 'border-success/50 text-success',
+};
+type MeterState = { auto?: boolean; rel?: boolean; phase: LogPhase; ranging?: boolean; paused?: boolean; live?: boolean };
+// No phase while the free recording runs: that is how these meters always are.
+export function meterTags({ auto, rel, phase, ranging, paused, live }: MeterState): Tag[] {
+  const phases: Record<LogPhase, Tag | null> = { free: null, armed: { text: t('ARM'), tone: 'amber' }, logging: { text: t('REC'), tone: 'danger' }, stopped: { text: t('STOPPED'), tone: 'muted' } };
+  return [
+    auto && { text: t('AUTO'), tone: 'muted' as const }, rel && { text: 'REL Δ', tone: 'accent' as const }, phases[phase], ranging && { text: t('RANGING'), tone: 'amber' as const },
+    paused && { text: t('PAUSED'), tone: 'amber' as const }, live && { text: t('LIVE'), tone: 'success' as const },
+  ].filter((x) => !!x);
+}
+export function MeterBadges({ children, ...state }: MeterState & { children?: ReactNode }) {
+  return (
+    <div className="flex gap-1.5 text-xs font-semibold">
+      {children}
+      {meterTags(state).map(({ text, tone }) => <span key={text} className={clsx('rounded border px-1.5 py-0.5', TAG_CLASS[tone])}>{text}</span>)}
+    </div>
+  );
 }
 
 // A condition's value, typed with a prefix ("200m", "1.5 kΩ"): unlike the trend's Min / Max, its unit does not follow

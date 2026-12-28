@@ -6,9 +6,10 @@ import { fmtStable } from '../../format';
 import { downloadCsv } from '../../io/core';
 import { N_, t } from '../../i18n';
 import { dbViews } from '../../views/DbLevel';
-import { METER_COLUMN, MeterBigValue, MeterEmptyNote, MeterStats, MeterTrendViews } from '../../views/meterTrend';
+import { METER_COLUMN, MeterBigValue, MeterEmptyNote, MeterStats, MeterTrendViews, pipFacts, PipOf, type MeterPip } from '../../views/meterTrend';
+import { colors } from '../../theme';
 import { CH_COLOR, Panel, Seg, Select, SIDE, SPLIT, Stat, Toggle } from '../../ui';
-import { MeterLogging, PhaseBadge } from '../../views/MeterLogging';
+import { MeterBadges, MeterLogging, meterTags } from '../../views/MeterLogging';
 import { MeterFold, SmallExtremes, SmallMeterHead } from '../../views/MeterFold';
 import { MeterRecording, SavedOffer } from '../../views/SavedRec';
 import { dvmCsv, dvmFull, dvmLog, dvmReset, dvmSaving, dvmTrend, pauseDvm, setTab } from '../io';
@@ -52,12 +53,12 @@ function SavedNotice() {
 function Readout() {
   const d = useTek((s) => s.dvm), r = useTek((s) => s.dvmReading), note = useTek((s) => s.dvmNote), ranging = useTek((s) => s.dvmRanging), paused = useTek((s) => s.dvmPaused);
   useTek((s) => s.dvmCount);
-  const unit = dvmUnit(d.mode), live = d.mode !== 'OFF' && r?.v != null && !ranging && !paused;
+  const unit = dvmUnit(d.mode), live = d.mode !== 'OFF' && r?.v != null && !ranging && !paused, pip = pipOf(useTek.getState(), live);
   return (
     <Panel title={d.mode === 'OFF' ? t('Multimeter') : t(MODE_LABEL[d.mode])} right={<Badges live={live} />}>
       {d.mode === 'OFF'
-        ? <p className="py-10 text-center text-sm text-muted">{t('The DVM is off: pick a mode to measure.')}</p>
-        : <BigValue r={r} unit={unit} live={live} />}
+        ? <p className="py-10 text-center text-sm text-muted">{t('The DVM is off: pick a mode to measure.')}<PipOf picture={{ ...pip, reading: { text: t('Off'), unit: '', tone: 'muted' } }} /></p>
+        : <BigValue r={r} unit={unit} live={live} pip={pip} />}
       {d.mode !== 'OFF' && r?.freq != null && <p className="-mt-3 mb-2 text-center font-mono text-lg text-muted">{si(r.freq, 'Hz', 5)}</p>}
       {d.mode !== 'OFF' && <ReadoutNote note={note} ranging={ranging} waiting={!paused && (r === null || r.v === null)} />}
       <div className="flex justify-around border-t border-border pt-3 text-xs empty:hidden"><Db.Level /></div>
@@ -65,19 +66,22 @@ function Readout() {
   );
 }
 
+// The picture-in-picture window around the reading.
+function pipOf({ dvm: d, dvmReading: r, dvmNote: note, dvmRanging: ranging, dvmPaused: paused, dvmLog: { phase } }: TekState, live: boolean): MeterPip {
+  const off = d.mode === 'OFF', facts = pipFacts(r?.freq != null ? [si(r.freq, 'Hz', 5)] : [], dvmTrend.stats, (x) => si(x, dvmUnit(d.mode)));
+  return {
+    title: off ? t('Multimeter') : dvmName(d), tags: meterTags({ auto: d.auto, phase, ranging, paused, live }), data: r, frozen: paused || off,
+    rows: off ? [] : note ? [{ parts: t('The scope says: {note}', { note }).split(' '), sep: ' ', color: colors().amber }, facts] : [facts],
+  };
+}
+
 // The source channel in its colour, then the DVM's state.
 function Badges({ live }: { live: boolean }) {
   const d = useTek((s) => s.dvm), ranging = useTek((s) => s.dvmRanging), paused = useTek((s) => s.dvmPaused);
-  const badge = 'rounded border px-1.5 py-0.5';
   return (
-    <div className="flex gap-1.5 text-xs font-semibold">
-      <span className={`${badge} border-border`} style={{ color: CH_COLOR[d.src] }}>CH{d.src + 1}</span>
-      {d.auto && <span className={`${badge} border-border text-muted`}>{t('AUTO')}</span>}
-      <PhaseBadge phase={useTek((s) => s.dvmLog.phase)} />
-      {ranging && <span className={`${badge} border-amber/50 text-amber`}>{t('RANGING')}</span>}
-      {paused && <span className={`${badge} border-amber/50 text-amber`}>{t('PAUSED')}</span>}
-      {live && <span className={`${badge} border-success/50 text-success`}>{t('LIVE')}</span>}
-    </div>
+    <MeterBadges auto={d.auto} phase={useTek((s) => s.dvmLog.phase)} {...{ ranging, paused, live }}>
+      <span className="rounded border border-border px-1.5 py-0.5" style={{ color: CH_COLOR[d.src] }}>CH{d.src + 1}</span>
+    </MeterBadges>
   );
 }
 
@@ -86,8 +90,8 @@ const readingNow = (s: TekState) => (s.dvmRanging ? null : (s.dvmReading?.v ?? n
 // AC RMS: the reading's dB level and its settings (views/DbLevel.tsx).
 const Db = dbViews(() => useTek((s) => s.dvm.mode === 'ACRMS'), () => useTek(readingNow), () => useTek((s) => s.dbRef), (dbRef) => useTek.getState().set({ dbRef }));
 
-function BigValue({ r, unit, live, small }: { r: TekDvmReading | null; unit: string; live: boolean; small?: boolean }) {
-  return <MeterBigValue small={small} value={r?.v ?? null} over={false} unit={unit} live={live} digits={unit === 'Hz' ? 5 : DIGITS} />;
+function BigValue({ r, unit, live, small, pip }: { r: TekDvmReading | null; unit: string; live: boolean; small?: boolean; pip?: MeterPip }) {
+  return <MeterBigValue small={small} pip={pip} value={r?.v ?? null} over={false} unit={unit} live={live} digits={unit === 'Hz' ? 5 : DIGITS} />;
 }
 
 // Why the reading is missing or doubtful: auto range still moving the V/div, the scope's qualifier, or no value yet.

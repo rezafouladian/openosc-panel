@@ -17,10 +17,10 @@ export const instrumentText = (i: InstrumentInfo | null) =>
 
 const linkText = (i: InstrumentInfo | null) => (i?.link?.startsWith('USB') ? i.link : `${t('Network')} (${i?.link ?? 'bridge'})`);
 
-export function InstrumentApp({ info, error, onDismissError, onDisconnect, frames, meter, children }: {
+export function InstrumentApp({ info, error, setError, onDisconnect, frames, meter, children }: {
   info: InstrumentInfo | null;
   error: string | null;
-  onDismissError: () => void;
+  setError: (text: string | null) => void;
   onDisconnect: () => void;
   frames?: () => number;
   meter?: boolean; // a multimeter: the theme menu has its readout's font
@@ -32,14 +32,14 @@ export function InstrumentApp({ info, error, onDismissError, onDisconnect, frame
         <LinkUp details={info?.model} serial={info?.serial} />
         <LanguagePicker />
         <ThemePicker>{meter && <ReadoutFonts />}</ThemePicker>
-        <MoreMenu id="instrument-more-menu" onDisconnect={onDisconnect} rows={[[t('Manufacturer'), info?.maker], [t('Model'), info?.model], [t('Serial'), info?.serial],
+        <MoreMenu id="instrument-more-menu" onDisconnect={onDisconnect} onError={setError} rows={[[t('Manufacturer'), info?.maker], [t('Model'), info?.model], [t('Serial'), info?.serial],
           [t('Firmware'), info?.fw], [t('Link'), linkText(info)], [t('Scope channels'), info?.channels]]} />
       </>} />
       <main className="relative min-h-0 flex-1 overflow-auto p-4 [container:main/size]">
         <ViewCatch only>{children}</ViewCatch>
       </main>
       <StatusLine left={<>{linkText(info)}{frames && <> · <FrameRate count={frames} /></>}</>} details={instrumentText(info)} />
-      {error && <ErrorNote text={error} onDismiss={onDismissError} />}
+      {error && <ErrorNote text={error} onDismiss={() => setError(null)} />}
     </div>
   );
 }

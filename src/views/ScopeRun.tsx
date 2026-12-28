@@ -7,6 +7,9 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'rea
 import { N_, t } from '../i18n';
 import { Btn, Menu, Seg, typingIn, useToast } from '../ui';
 import { remember, remembered } from '../viewPrefs';
+import { TAG_CLASS } from './MeterLogging';
+import type { Picture } from './pip';
+import type { PlotShot } from './plotPng';
 
 // The toolbar: `run` on the left, the view's tools on the right. Where it is narrow (a phone, a small tablet) its
 // buttons keep only their icons (ToolLabel). keys: what the keyboard does, on an icon's title.
@@ -48,13 +51,17 @@ export function RunButtons({ running, single, runStop, onSingle, force, canForce
 
 // The run state, the same four words on both scopes: TRIG triggered, ARM waiting for a trigger, AUTO running
 // untriggered (Auto sweep), STOP stopped.
-const STATE_CLASS = { STOP: 'border-danger/50 text-danger', ARM: 'border-amber/50 text-amber', TRIG: 'border-success/50 text-success', AUTO: 'border-accent/50 text-accent' } as const;
-export type RunState = keyof typeof STATE_CLASS;
+const STATE_TONE = { STOP: 'danger', ARM: 'amber', TRIG: 'success', AUTO: 'accent' } as const;
+export type RunState = keyof typeof STATE_TONE;
 const STATE_TITLE: Record<RunState, string> = { STOP: 'Stopped', ARM: 'Waiting for a trigger', TRIG: 'Triggered', AUTO: 'Running without a trigger (Auto sweep)' };
 
 export function StateBadge({ state }: { state: RunState }) {
-  return <span className={clsx('rounded border px-2 py-0.5 font-mono text-xs font-semibold', STATE_CLASS[state])} title={t(STATE_TITLE[state])}>{state}</span>;
+  return <span className={clsx('rounded border px-2 py-0.5 font-mono text-xs font-semibold', TAG_CLASS[STATE_TONE[state]])} title={t(STATE_TITLE[state])}>{state}</span>;
 }
+
+// The scope in the picture-in-picture window: the plots and lines of its PNG. seq: moves with each capture; every: a screen's seconds.
+export const scopePicture = (state: RunState | null, seq: number, every: number, shot: PlotShot): Picture =>
+  ({ title: t('Oscilloscope'), tags: state ? [{ text: state, tone: STATE_TONE[state] }] : [], data: seq, frozen: state === 'STOP', every, ...shot });
 
 // What the arrow keys step: ← / → the time/div, ↑ / ↓ a channel's volts/div (dir 1: larger), as the sidebar's ‹ ›.
 export type StepKeys = { channels: () => readonly { on: boolean }[]; tdiv: (dir: 1 | -1) => void; vdiv: (ch: number, dir: 1 | -1) => void };

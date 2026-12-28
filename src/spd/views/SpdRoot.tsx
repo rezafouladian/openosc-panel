@@ -10,12 +10,12 @@ import { SpdSupply } from './SpdSupply';
 
 export default function SpdRoot({ onFamily }: { onFamily: (f: Family) => void }) {
   const link = useSpd((s) => s.link), info = useSpd((s) => s.info), error = useSpd((s) => s.error);
-  const dismiss = () => useSpd.getState().set({ error: null });
-  if (link === 'connected') return <InstrumentApp info={info} error={error} onDismissError={dismiss} onDisconnect={disconnect}><SpdSupply /></InstrumentApp>;
+  const setError = (text: string | null) => useSpd.getState().set({ error: text });
+  if (link === 'connected') return <InstrumentApp info={info} error={error} setError={setError} onDisconnect={disconnect}><SpdSupply /></InstrumentApp>;
   return (
     <>
       <ConnectFrame family="spd" onFamily={onFamily} busy={link === 'connecting'}><SpdConnect /></ConnectFrame>
-      {error && <ErrorNote text={error} onDismiss={dismiss} />}
+      {error && <ErrorNote text={error} onDismiss={() => setError(null)} />}
     </>
   );
 }

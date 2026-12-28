@@ -1,3 +1,5 @@
+// The picture-in-picture window: a page's picture (its plots, or its readings) drawn ten times a second onto a canvas that a
+// floating video shows. A page gives its picture with usePicture; one that gives none gets a message there.
 import { useLayoutEffect } from 'react';
 import { errText, fail } from '../io/core';
 import { t } from '../i18n';
@@ -12,9 +14,12 @@ const REPAINT_MS = 100, STALE_MS = 3000, STALE_ALPHA = 0.4;
 type Pen = CanvasRenderingContext2D;
 type Area = { y: number; h: number };
 export type Tag = { text: string; tone: 'muted' | 'accent' | 'amber' | 'danger' | 'success' };
-type Picture = {
-  title: string; tags: Tag[]; data: unknown; frozen: boolean;
-  plots?: HTMLCanvasElement[]; reading?: { text: string; unit: string; tone: Tag['tone'] }; alerts?: Tag[];
+// name (in `color`) and under: beside and below it, where there are several.
+export type PipReading = { text: string; unit: string; tone: Tag['tone']; name?: string; color?: string; under?: string };
+// data: another value with each new capture or reading; frozen: none expected; every: seconds one can take by itself.
+export type Picture = {
+  title: string; tags: Tag[]; data: unknown; frozen: boolean; every?: number;
+  plots?: HTMLCanvasElement[]; reading?: PipReading | PipReading[]; alerts?: Tag[];
   rows: PngRow[];
 };
 
@@ -26,6 +31,13 @@ export function showPicture(picture: () => Picture) {
   return () => { if (shown === picture) shown = null; };
 }
 export const usePicture = (picture: () => Picture) => useLayoutEffect(() => showPicture(picture));
+
+// The other panels are mounted only while their instrument is connected; the ZOYI's link is in its own store.
+let others = 0;
+export function otherPanel() {
+  others++;
+  return () => { others--; };
+}
 
 const font = (size: number, weight = 500) => `${weight} ${size}px "Geist Mono Variable", ui-monospace, monospace`;
 
@@ -74,15 +86,29 @@ function drawPlots(g: Pen, plots: HTMLCanvasElement[], { y, h }: Area) {
   }
 }
 
-function drawReading(g: Pen, { text, unit }: { text: string; unit: string }, color: string, { y, h }: Area) {
-  const middle = y + h / 2 + 70;
-  g.font = font(72, 600);
+// scale: 1 for a reading that has the window to itself.
+function drawReading(g: Pen, { text, unit, name, color: own, under }: PipReading, color: string, { y, h }: Area, scale: number) {
+  const middle = y + h / 2 + 70 * scale, side = name ? 150 : 0, room = WIDTH - 2 * PAD - side;
+  if (name) {
+    g.font = font(36, 700);
+    write(g, name, PAD, middle, own ?? colors().fg, 'left', side - 20);
+  }
+  g.font = font(72 * scale, 600);
   const unitWidth = unit ? g.measureText(unit).width + 28 : 0;
-  fitBold(g, text, 220, WIDTH - 2 * PAD - unitWidth);
-  const left = (WIDTH - g.measureText(text).width - unitWidth) / 2, end = left + g.measureText(text).width;
+  fitBold(g, text, 220 * scale, room - unitWidth);
+  const width = g.measureText(text).width, left = PAD + side + (room - width - unitWidth) / 2;
   write(g, text, left, middle, color);
-  g.font = font(72, 600);
-  write(g, unit, end + 28, middle, colors().muted);
+  g.font = font(72 * scale, 600);
+  write(g, unit, left + width + 28, middle, colors().muted);
+  if (!under) return;
+  g.font = font(32);
+  write(g, under, PAD + side + room / 2, middle + 46, colors().muted, 'center', room);
+}
+
+// Several: a band each, top to bottom.
+function drawReadings(g: Pen, readings: PipReading[], stale: boolean, { y, h }: Area) {
+  const band = h / readings.length, scale = readings.length > 1 ? Math.min(1, band / 340) : 1;
+  readings.forEach((r, i) => drawReading(g, r, colors()[stale ? 'muted' : r.tone], { y: y + i * band, h: band }, scale));
 }
 
 function drawAlerts(g: Pen, alerts: Tag[], bottom: number): number {
@@ -115,14 +141,14 @@ function dimmed<T>(g: Pen, dim: boolean, draw: () => T): T {
 function staleTag(p: Picture): Tag | null {
   if (p.frozen || p.data !== seen.data) seen = { data: p.data, at: performance.now() };
   const age = performance.now() - seen.at;
-  return !p.frozen && age > STALE_MS ? { text: t('No new data for {n} s', { n: Math.floor(age / 1000) }), tone: 'amber' } : null;
+  return !p.frozen && age > STALE_MS + 2000 * (p.every ?? 0) ? { text: t('No new data for {n} s', { n: Math.floor(age / 1000) }), tone: 'amber' } : null;
 }
 
 export function paint(g: Pen) {
   const s = useDev.getState();
   g.fillStyle = colors().plot;
   g.fillRect(0, 0, WIDTH, HEIGHT);
-  if (s.link !== 'connected') return drawMessage(g, linkBusy(s) ?? t('Not connected'));
+  if (!others && s.link !== 'connected') return drawMessage(g, linkBusy(s) ?? t('Not connected'));
   if (!shown) return drawMessage(g, t('No picture-in-picture for this view yet'));
   const p = shown(), stale = staleTag(p);
   drawHead(g, p.title, stale ? [...p.tags.filter(({ tone }) => tone !== 'success'), stale] : p.tags);
@@ -130,12 +156,12 @@ export function paint(g: Pen) {
   const bottom = drawAlerts(g, p.alerts ?? [], top), area = { y: HEAD, h: bottom - HEAD - PAD / 2 };
   const plots = p.plots?.filter((c) => c.width > 0 && c.height > 0) ?? [];
   if (plots.length) dimmed(g, stale !== null, () => drawPlots(g, plots, area));
-  if (p.reading) drawReading(g, p.reading, colors()[stale ? 'muted' : p.reading.tone], area);
+  if (p.reading) drawReadings(g, [p.reading].flat(), stale !== null, area);
 }
 
 export const pipOffered = () => typeof document !== 'undefined' && document.pictureInPictureEnabled === true && /Chrom(e|ium)\//.test(navigator.userAgent);
 
-async function open() {
+async function open(onError: (text: string) => void) {
   const canvas = document.createElement('canvas'), video = document.createElement('video');
   canvas.width = WIDTH;
   canvas.height = HEIGHT;
@@ -158,8 +184,9 @@ async function open() {
     set({ pip: true });
   } catch (e) {
     close();
-    fail(errText(e));
+    onError(errText(e));
   }
 }
 
-export const togglePip = () => (document.pictureInPictureElement ? document.exitPictureInPicture() : open());
+// onError: where the panel shows its messages.
+export const togglePip = (onError: (text: string) => void = fail) => (document.pictureInPictureElement ? document.exitPictureInPicture() : open(onError));

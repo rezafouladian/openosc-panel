@@ -12,7 +12,8 @@ import { useDev } from '../../store';
 import { Btn, MenuItem, Panel, Row, Seg, Select, SIDE, SiField, SPLIT, Slider, Stepper, Toggle, useChangedDraw } from '../../ui';
 import { CURSOR_CLASS } from '../../views/cursors';
 import { ItemText } from '../../views/exports';
-import { savePlotPng } from '../../views/plotPng';
+import { usePicture } from '../../views/pip';
+import { plotShot, savePlotPng } from '../../views/plotPng';
 import { FIELD, typed } from '../../views/ScopeFields';
 import { KeyNote, RunButtons, ScopeExportMenu, ScopeToolbar, useRunKeys } from '../../views/ScopeRun';
 import { useWheelSteps } from '../../views/wheelSteps';
@@ -56,6 +57,10 @@ export function TekSpectrumView() {
     const s = get(), c = canvas.current, stopped = s.scope.run === 'STOP';
     return c && { key: [s.rfSeq, s.rf, s.rfMarks, stopped, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => drawRf(c, s.rf, s.rfMarks, stopped) };
   }, [canvas]);
+  usePicture(() => {
+    const { rf, rfSeq, scope } = get(), stopped = scope.run === 'STOP';
+    return { title: t('Spectrum'), tags: [stopped ? { text: 'STOP', tone: 'danger' } : { text: t('LIVE'), tone: 'success' }], data: rfSeq, frozen: stopped, every: captureSeconds(rf.rbw), ...spectrumShot(canvas.current!) };
+  });
   return (
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_340px]`}>
       <div className="min-w-0 space-y-3">
@@ -106,7 +111,7 @@ function Toolbar({ canvas }: { canvas: React.RefObject<HTMLCanvasElement | null>
       <Btn active={markers} onClick={toggleMarks} title={t('Two markers: drag them on the plot')}><Crosshair size={13} /> {t('Markers')}</Btn>
       <ScopeExportMenu id="tek-rf-export">
         <MenuItem onClick={exportCsv}><ItemText Icon={FileSpreadsheet} label="CSV" hint={t('The traces shown, as CSV')} /></MenuItem>
-        <MenuItem onClick={() => canvas.current && exportPng(canvas.current)}><ItemText Icon={ImageDown} label="PNG" hint={t('Plot image, as shown, with the settings and readouts')} /></MenuItem>
+        <MenuItem onClick={() => canvas.current && savePlotPng(spectrumShot(canvas.current), `tektronix-spectrum-${Date.now()}.png`)}><ItemText Icon={ImageDown} label="PNG" hint={t('Plot image, as shown, with the settings and readouts')} /></MenuItem>
       </ScopeExportMenu>
     </ScopeToolbar>
   );
@@ -116,16 +121,16 @@ function exportCsv() {
   const csv = rfCsv(rfData.traces, get().rf.units);
   if (csv) download(`tektronix-spectrum-${Date.now()}.csv`, new Blob([csv], { type: 'text/csv' }));
 }
-function exportPng(canvas: HTMLCanvasElement) {
+function spectrumShot(canvas: HTMLCanvasElement) {
   const { rf, rfMarks, info } = get(), c = colors();
-  savePlotPng([canvas], (add) => {
+  return plotShot([canvas], (add) => {
     add([info?.model ?? '', ...settingsText(rf)], ' · ', c.muted);
     for (const { id } of RF_TRACES) if (rfData.traces[id]) add([t(TRACE_LABEL[id])], ' ', traceColor(id));
     if (rfMarks.on) add(markCells(rf, rfMarks).map((x) => `${x.l} ${x.hz} ${x.level}`), '   ', c.accent);
     const peaks = peakRows(rf);
     if (peaks.length) add([t('Peaks'), ...peaks.map((p) => `${fmtRfHz(p.hz)} ${p.level}`)], '   ', c.fg);
     if (rfData.clipping) add(t(CLIP).split(' '), ' ', c.amber);
-  }, `tektronix-spectrum-${Date.now()}.png`);
+  });
 }
 
 const levelText = (v: number | null, r: Pick<TekRf, 'units'>) => (v === null || !Number.isFinite(v) ? '—' : `${v.toFixed(1)} ${RF_UNITS[r.units].label}`);

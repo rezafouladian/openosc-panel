@@ -5,7 +5,7 @@ import { fmtVolt } from '../../format';
 import { t } from '../../i18n';
 import { xyTag } from '../../scopeAnalysis';
 import { colors } from '../../theme';
-import { pngChannel, savePlotPng, type PngText } from '../../views/plotPng';
+import { plotShot, pngChannel, savePlotPng, type PngText } from '../../views/plotPng';
 import { fftPngParts } from '../../views/ScopeFft';
 import { persistLine } from '../../views/ScopePersist';
 import * as vb from '../io';
@@ -20,12 +20,14 @@ import { vbCursorCells, fmtSps, tdivText, trigText } from './vbText';
 // The canvases the views mark (data-vb-png), in this order.
 const MARKS = ['plot', 'lanes'] as const;
 
-export function saveVbPng() {
+// words: with the spectrum's readouts; the picture-in-picture window has room for the plot's only.
+export function vbShot(words: boolean) {
   const s = useVb.getState(), fft = s.fft && !s.xy ? vbFftCanvas.current : null;
   const canvases = MARKS.flatMap((k) => [...document.querySelectorAll<HTMLCanvasElement>(`canvas[data-vb-png="${k}"]`)]);
   if (fft) canvases.push(fft);
-  if (canvases.length) savePlotPng(canvases, (add) => pngLines(add, s, fft !== null), `virtualbench-scope-${Date.now()}.png`);
+  return plotShot(canvases, (add) => pngLines(add, s, words && fft !== null));
 }
+export const saveVbPng = () => savePlotPng(vbShot(true), `virtualbench-scope-${Date.now()}.png`);
 
 function pngLines(add: PngText, s: VbState, withFft: boolean) {
   const c = colors(), notes: string[] = [], { meas, math, refs, persist, history } = vb.scopeData;

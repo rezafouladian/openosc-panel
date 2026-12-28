@@ -16,7 +16,7 @@ import * as vb from '../io';
 import { DIG_GROUPS, DIG_SRC, digLabel, DIVS_X, EXT_SRC, isDigSrc, isLineSrc, logicPeriod, PATTERN_ANY, SLOPES, TDIVS, THRESHOLD, VDIVS, WIDTH } from '../model';
 import { patchVbChannel, useVb, type VbScope as Scope, type VbTrig } from '../store';
 import { NumField } from '../../views/NumField';
-import { saveVbPng } from './vbPng';
+import { saveVbPng, vbShot } from './vbPng';
 import { ARROW, chText, vbCursorCells, fmtSps, tdivText, trigText } from './vbText';
 import { DragHandles } from '../../views/DragHandles';
 import { useWheelSteps } from '../../views/wheelSteps';
@@ -26,7 +26,8 @@ import { VbFftCells, VbSpectrum } from './VbFft';
 import { historyKey, HistorySteps } from '../../views/HistorySteps';
 import { CursorPick, InterpPick, interpLabel } from '../../views/Pickers';
 import { LevelField, StepField } from '../../views/ScopeFields';
-import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, StateBadge, SweepPick, useFolds, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
+import { usePicture } from '../../views/pip';
+import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, scopePicture, StateBadge, SweepPick, useFolds, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
 import { mathMissing, VbMathFold, VbMathPick, vbMathLabel } from './VbMath';
 import { drawVbXy, VbXyControls } from './VbXy';
 import { LogicRate, rateText, VbLineRows } from './VbLines';
@@ -59,6 +60,7 @@ export function VbScope() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const xy = useVb((s) => s.xy), xyp = useXyPointer(xy);
   useDrawLoop(canvas, xyp.at, xyp.line);
+  usePicture(() => scopePicture(get().stat, vb.scopeData.captures, 10 * get().scope.tdiv, vbShot(false)));
   const note = useRunKeys(vb.scopeRunStop, vb.scopeSingle, stepKeys, otherKey);
   const analog = useVb((s) => s.scope.ch.some((c) => c.on));
   const cursors = useVb((s) => (s.xy ? 'OFF' : s.cursors)); // X-Y has no time axis: the cursors wait in Y-T

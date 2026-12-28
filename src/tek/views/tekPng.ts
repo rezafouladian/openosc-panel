@@ -5,7 +5,7 @@ import { fmtVolt } from '../../format';
 import { t } from '../../i18n';
 import { MATH_KEY, xyTag } from '../../scopeAnalysis';
 import { colors } from '../../theme';
-import { pngChannel, savePlotPng, type PngText } from '../../views/plotPng';
+import { plotShot, pngChannel, savePlotPng, type PngText } from '../../views/plotPng';
 import { fftPngParts } from '../../views/ScopeFft';
 import { persistLine } from '../../views/ScopePersist';
 import { scopeData } from '../io';
@@ -19,15 +19,17 @@ import { chLabel, cursorCells, timeText, trigText } from './tekText';
 // The canvases the views mark (data-tek-png), in this order.
 const MARKS = ['plot', 'lanes', 'buses'] as const;
 
-export function saveTekPng() {
+// words: with the spectrum's readouts; the picture-in-picture window has room for the plot's only.
+export function tekShot(words: boolean) {
   const s = useTek.getState(), fft = s.fft && !s.xy ? tekFft.canvas.current : null;
   const canvases = MARKS.flatMap((k) => [...document.querySelectorAll<HTMLCanvasElement>(`canvas[data-tek-png="${k}"]`)]);
   if (fft) canvases.push(fft);
-  if (canvases.length) savePlotPng(canvases, (add) => {
-    const notes = [...sources(add, s), ...view(add, s), ...(fft ? spectrum(add) : [])];
+  return plotShot(canvases, (add) => {
+    const notes = [...sources(add, s), ...view(add, s), ...(words && fft ? spectrum(add) : [])];
     for (const note of notes) add(note.split(' '), ' ', colors().amber);
-  }, `tektronix-scope-${Date.now()}.png`);
+  });
 }
+export const saveTekPng = () => savePlotPng(tekShot(true), `tektronix-scope-${Date.now()}.png`);
 
 // Each part writes its lines and returns its notes.
 function sources(add: PngText, s: TekState) {

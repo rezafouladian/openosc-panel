@@ -16,7 +16,8 @@ import { colors } from '../theme';
 import { Btn, Panel, Seg, Stat, Toggle, useNow } from '../ui';
 import type { LogPhase, MeterLog, MeterLogState } from '../meterLog';
 import { drawLevels, levelsOf, pressStart, waitingFor, withPreview, type Levels } from './logTrend';
-import { PhaseBadge } from './MeterLogging';
+import { usePicture, type Picture } from './pip';
+import type { PngRow } from './png';
 
 // A multimeter view's main column. Two columns: at least one screen high (100cqh: main inside its padding), the trend
 // growing into what the other panels leave. A fixed height would end the grid there and cut the sticky sidebar when the
@@ -78,7 +79,9 @@ function readingRate(r: Recording) {
 
 // The live reading as a meter's screen shows it: `digits` digits, the prefix held while it hovers at a decade
 // (fmtStable); OL on an overload.
-export function MeterBigValue({ value, over, unit, live, digits = 6, small }: { value: number | null; over: boolean; unit: string; live: boolean; digits?: number; small?: boolean }) {
+// pip: the meter's page gives the rest of its picture-in-picture (the small readout on a scope's page none).
+export type MeterPip = Omit<Picture, 'reading' | 'plots'>;
+export function MeterBigValue({ value, over, unit, live, digits = 6, small, pip }: { value: number | null; over: boolean; unit: string; live: boolean; digits?: number; small?: boolean; pip?: MeterPip }) {
   const prev = useRef<number | undefined>(undefined);
   const font = useDev((s) => s.dmmFont);
   let text = '—', shown = unit;
@@ -97,8 +100,16 @@ export function MeterBigValue({ value, over, unit, live, digits = 6, small }: { 
         {text}
       </span>
       <span className={clsx(small ? 'text-lg' : 'mb-2 text-3xl', 'text-muted', UNIT_FONT[font])}>{shown}</span>
+      {pip && <PipOf picture={{ ...pip, reading: { text, unit: shown, tone: over ? 'danger' : pip.frozen ? 'amber' : live ? 'accent' : 'muted' } }} />}
     </div>
   );
+}
+// The window's line under a reading: the settings, then the recording's extremes.
+export const pipFacts = (parts: string[], { n, min, max }: Pick<DmmStats, 'n' | 'min' | 'max'>, fmt: (v: number) => string): PngRow =>
+  ({ parts: [...parts, ...(n ? [`min ${fmt(min)}`, `max ${fmt(max)}`] : [])], sep: '   ', color: colors().muted });
+export function PipOf({ picture }: { picture: Picture }) {
+  usePicture(() => picture);
+  return null;
 }
 
 // No reading yet after a change (the meter settles first: `text`): shown once the wait is noticeable, so a quick change
@@ -197,20 +208,6 @@ function meterYScale([lo, hi]: [number, number], unit: string, digits: number, l
   const { text, exp } = fmtStable(Math.max(Math.abs(lo), Math.abs(hi)), unit, digits), div = 10 ** exp;
   const i = text.lastIndexOf(' ');
   return { div, unit: text.slice(i + 1), dp: Math.min(6, Math.max(0, Math.round(-Math.log10(lsd / div)))) };
-}
-
-// The readout's state badges, each panel's own state: AUTO, REL Δ, the logging's, PAUSED, LIVE.
-export function MeterBadges({ auto, rel, phase, paused, live }: { auto?: boolean; rel?: boolean; phase: LogPhase; paused?: boolean; live?: boolean }) {
-  const badge = 'rounded border px-1.5 py-0.5';
-  return (
-    <div className="flex gap-1.5 text-xs font-semibold">
-      {auto && <span className={`${badge} border-border text-muted`}>{t('AUTO')}</span>}
-      {rel && <span className={`${badge} border-accent/50 text-accent`}>REL Δ</span>}
-      <PhaseBadge phase={phase} />
-      {paused && <span className={`${badge} border-amber/50 text-amber`}>{t('PAUSED')}</span>}
-      {live && <span className={`${badge} border-success/50 text-success`}>{t('LIVE')}</span>}
-    </div>
-  );
 }
 
 // The function buttons: each function's label, the active one marked.

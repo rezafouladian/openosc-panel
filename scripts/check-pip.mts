@@ -42,7 +42,8 @@ define('document', Object.assign(doc, {
 const CHROME = 'Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
 browser(CHROME);
 
-const { paint, pipOffered, showPicture, togglePip } = await import('../src/views/pip.ts');
+const { otherPanel, paint, pipOffered, showPicture, togglePip } = await import('../src/views/pip.ts');
+const { supplyPicture } = await import('../src/views/supplyPicture.ts');
 const { useDev } = await import('../src/store.ts');
 
 for (const [agent, offered] of [[CHROME, true], [`${CHROME} Edg/159.0.0.0`, true], ['Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/19.0 Safari/605.1.15', false], ['Mozilla/5.0 (X11; Linux) Gecko/20100101 Firefox/150.0', false]] as const) {
@@ -133,5 +134,54 @@ await togglePip();
 paints = 0;
 mock.timers.tick(1000);
 assert.deepEqual([useDev.getState().pip, useDev.getState().error, paints, tracks.live], [false, 'refused', 0, 0], 'a refusal is said and leaves nothing running');
+
+doc.refuse = '';
+
+// ---------------------------------------------------------------- the other panels
+// Their link is their own: while one is connected its picture shows, whatever the ZOYI's link says.
+useDev.setState({ link: 'disconnected', error: null });
+Object.assign(reading, { tags: [LIVE], frozen: false, data: {}, reading: { text: '1.2345', unit: 'V', tone: 'accent' }, alerts: [] });
+let away = showPicture(() => reading);
+assert.deepEqual([has(drawn(), '1.2345'), has(drawn(), 'Not connected')], [false, true], 'no panel connected');
+const gone = otherPanel();
+assert.equal(has(drawn(), '1.2345'), true, 'connected');
+away();
+assert.deepEqual([drawn().length, has(drawn(), 'No picture-in-picture for this view yet')], [1, true], 'its page without a picture');
+gone();
+assert.equal(has(drawn(), 'Not connected'), true, 'disconnected');
+
+const back = otherPanel(), said: string[] = [];
+doc.refuse = 'refused';
+await togglePip((text) => said.push(text));
+assert.deepEqual([said, useDev.getState().error, useDev.getState().pip], [['refused'], null, false], 'a refusal goes to the panel that asked');
+doc.refuse = '';
+
+// Data that takes long by itself (a slow time/div, a narrow resolution bandwidth) is not a stall until twice that has passed.
+const slow = { ...reading, data: {}, every: 10 };
+away = showPicture(() => slow);
+drawn();
+clock += 22_000;
+assert.equal(has(drawn(), 'No new data'), false, 'a slow capture');
+clock += 2000;
+assert.equal(has(drawn(), 'No new data for 24 s'), true, 'one that does not come');
+away();
+
+// A supply: each output's name, voltage, current, power and regulation; off, not read yet.
+const fmt = { volt: (v: number) => `${v.toFixed(3)} V`, amp: (i: number) => `${i.toFixed(3)} A` };
+const set = { v: 5, i: 0.1 }, read = { v: 4.999, i: 0.1, cc: true };
+const supply = (...o: Parameters<typeof supplyPicture>[0]) => supplyPicture(o, o, [], fmt);
+let outs = supply({ name: 'CH1', on: true, read, set }, { name: 'CH2', on: true, read, badge: false, set }, { name: 'CH3', on: false, read: null, set });
+away = showPicture(() => outs);
+texts = drawn();
+for (const part of ['CH1', '4.999', '0.100 A  ·  499.9 mW  ·  CC', 'CH3', 'OFF', 'ON', 'CH2: set 5.000 V, limit 0.100 A']) assert.equal(has(texts, part), true, part);
+assert.deepEqual([outs.reading].flat().map((x) => [x!.text, x!.unit, x!.tone, x!.under?.includes('CC') ?? null]), [['4.999', 'V', 'amber', true], ['4.999', 'V', 'success', false], ['OFF', '', 'muted', null]]);
+outs = supply({ name: 'CH1', on: false, read: null, set });
+clock += 60_000;
+texts = drawn();
+assert.deepEqual([outs.frozen, has(texts, 'No new data'), has(texts, 'OFF')], [true, false, true], 'all off: nothing is awaited');
+outs = supply({ name: 'CH1', on: true, read: null, set });
+assert.deepEqual([outs.frozen, has(drawn(), '…')], [false, true], 'on, not read yet');
+away();
+back();
 
 passed('check-pip');

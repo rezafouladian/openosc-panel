@@ -4,9 +4,9 @@ import { fmtCharge, fmtStable } from '../../format';
 import { t } from '../../i18n';
 import { dbViews } from '../../views/DbLevel';
 import { SavedOffer, MeterRecording } from '../../views/SavedRec';
-import { MeterEmptyNote, FunctionButtons, manualYOf, METER_COLUMN, MeterBadges, MeterBigValue, MeterMeta, MeterSettling, MeterStats, MeterRate, MeterTrendViews, type YRange } from '../../views/meterTrend';
+import { MeterEmptyNote, FunctionButtons, manualYOf, METER_COLUMN, MeterBigValue, MeterMeta, MeterSettling, MeterStats, MeterRate, MeterTrendViews, pipFacts, type MeterPip, type YRange } from '../../views/meterTrend';
 import { MeterFold, SmallExtremes, SmallMeterHead } from '../../views/MeterFold';
-import { MeterLogging } from '../../views/MeterLogging';
+import { MeterBadges, MeterLogging, meterTags } from '../../views/MeterLogging';
 import { Btn, Panel, Row, Seg, Select, SIDE, SPLIT, Stat, Toggle } from '../../ui';
 import * as vb from '../io';
 import { CONT_OHMS, DMM_FUNCS, dmmLsd, isCurrent, jackOf, leastRange, dmmReads, dmmSpec, dmmText, type VbDmmFunc } from '../model';
@@ -41,10 +41,11 @@ function Readout() {
   const count = useVb((s) => s.dmmCount);
   const spec = dmmSpec(dmm.func);
   const phase = useVb((s) => s.dmmLog.phase);
-  const live = reading !== null && !reading.over && !paused;
+  const live = reading !== null && !reading.over && !paused, state = { auto, phase, paused, live };
+  const pip = { title: t(spec.label), tags: meterTags(state), data: reading, frozen: paused, rows: [pipFacts([`${t('Range')}: ${rangeText(dmm)}`], vb.trend.stats, (x) => si(x, spec.unit))] };
   return (
-    <Panel title={t(spec.label)} right={<MeterBadges auto={auto} phase={phase} paused={paused} live={live} />}>
-      <Value live={live} />
+    <Panel title={t(spec.label)} right={<MeterBadges {...state} />}>
+      <Value live={live} pip={pip} />
       <div className="flex flex-wrap justify-around gap-x-4 gap-y-1 border-t border-border pt-3 text-xs">
         <MeterMeta label={t('Range')} value={rangeText(dmm)} />
         {dmm.func === 'DCV' && <MeterMeta label={t('Input')} value={dmm.hiZ ? '> 10 GΩ' : '10 MΩ'} />}
@@ -57,11 +58,11 @@ function Readout() {
 }
 
 // The reading, and under it: still settling, or continuity found.
-function Value({ live, small }: { live: boolean; small?: boolean }) {
+function Value({ live, small, pip }: { live: boolean; small?: boolean; pip?: MeterPip }) {
   const reading = useVb((s) => s.reading), func = useVb((s) => s.dmm.func), paused = useVb((s) => s.dmmPaused);
   const beep = func === 'CONT' && live && reading !== null && reading.v < CONT_OHMS;
   return <>
-    <MeterBigValue small={small} value={reading && !reading.over ? reading.v : null} over={reading?.over ?? false} unit={dmmSpec(func).unit} live={live} />
+    <MeterBigValue small={small} pip={pip} value={reading && !reading.over ? reading.v : null} over={reading?.over ?? false} unit={dmmSpec(func).unit} live={live} />
     {reading === null && !paused && <MeterSettling text={t('The meter is settling: the first AC reading on auto range takes about 5 s.')} />}
     {beep && <p className="mb-2 text-center text-sm font-semibold text-success">{t('Continuity: below {ohms} Ω', { ohms: CONT_OHMS })}</p>}
   </>;

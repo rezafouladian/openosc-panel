@@ -6,7 +6,10 @@ import { useState } from 'react';
 import { fmtStable } from '../../format';
 import { t } from '../../i18n';
 import { Btn, CH_COLOR, Panel, Refusal, Row, Seg } from '../../ui';
+import { colors } from '../../theme';
 import { NumField } from '../../views/NumField';
+import { usePicture } from '../../views/pip';
+import { supplyPicture } from '../../views/supplyPicture';
 import * as spd from '../io';
 import { SPD_MAX, together, type SpdMode, type SpdRead } from '../model';
 import { patchOut, useSpd } from '../store';
@@ -15,7 +18,8 @@ import { SpdTimer } from './SpdTimer';
 import { SpdTrend } from './SpdTrend';
 
 export function SpdSupply() {
-  const mode = useSpd((s) => s.setup.mode);
+  const mode = useSpd((s) => s.setup.mode), fmt = useFormat();
+  usePicture(() => spdPicture(fmt));
   return (
     <div className="mx-auto max-w-6xl space-y-4">
       <Together />
@@ -28,6 +32,13 @@ export function SpdSupply() {
       {mode === 'ind' ? <SpdTimer /> : <Panel title={t('Timer')}><p className="text-xs text-muted">{t('The timer works only while the channels are independent.')}</p></Panel>}
     </div>
   );
+}
+
+// CH3 is left out: the supply tells nothing of it.
+function spdPicture(fmt: Pick<ReturnType<typeof useFormat>, 'volt' | 'amp'>) {
+  const { setup: { mode, out }, read } = useSpd.getState();
+  const outs = out.map((o, k) => ({ name: `CH${k + 1}`, color: colors().ch[k], on: o.on, read: read[k], badge: !(mode === 'par' && k === 1), set: o }));
+  return supplyPicture(outs, read, mode === 'ind' ? [] : [{ text: mode === 'ser' ? t('Series') : t('Parallel'), tone: 'accent' }], fmt);
 }
 
 // How CH1 and CH2 work together, and everything off.

@@ -22,12 +22,13 @@ import { DragHandles } from '../../views/DragHandles';
 import { offsetDrag, type OnDrag } from '../../views/grab';
 import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
 import { CursorPick } from '../../views/Pickers';
-import { savePlotPng } from '../../views/plotPng';
+import { usePicture } from '../../views/pip';
+import { plotShot, savePlotPng } from '../../views/plotPng';
 import { barWindow, drawTrace } from '../../views/scopeCanvas';
 import { fftPngParts } from '../../views/ScopeFft';
 import { MATH_COLOR } from '../../views/ScopeMath';
 import { PersistBadge } from '../../views/ScopePersist';
-import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, StateBadge, SweepPick, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
+import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, scopePicture, StateBadge, SweepPick, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type RunState, type StepKeys } from '../../views/ScopeRun';
 import { useWheelSteps } from '../../views/wheelSteps';
 import { autoset, clearPersist, exportCsv, force, resetStats, sdsData, setRun } from '../io';
 import { DIVS_X, DIVS_Y, viewWindow, type SdsChannel, type SdsScope } from '../model';
@@ -62,12 +63,13 @@ export function SdsScopeView() {
   const note = useRunKeys(runStop, single, stepKeys, otherKey);
   useWheelSteps(box, wheel);
   usePlotDraw(canvas, xyp);
+  usePicture(() => scopePicture(runStateOf(get()), get().frameSeq, DIVS_X * get().scope.tdiv, sdsShot(canvas.current!, false)));
   const grabs = sdsHandles(s.scope, sdsData.math ? s.math.offsetDiv : undefined).filter((g) => s.zoom.factor === 1 || g.id !== 'trig');
   const missing = chanMathMissing(s.math, (i) => s.scope.ch[i].on);
   return (
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_340px]`}>
       <div className="min-w-0 space-y-3">
-        <Toolbar save={() => canvas.current && saveImage(canvas.current)} />
+        <Toolbar save={() => canvas.current && savePlotPng(sdsShot(canvas.current, true), `siglent-sds-${Date.now()}.png`)} />
         {s.zoom.factor > 1 && <Overview />}
         <div ref={box} className="relative overflow-hidden rounded-lg border border-border bg-plot"
           title={t("Wheel: time/div (zoomed: the zoom's); over a channel's marker, its V/div. Drag a marker: position, trigger level, trigger point")}>
@@ -132,6 +134,8 @@ function PlotLabels({ missing }: { missing: string | null }) {
   );
 }
 
+const runStateOf = ({ scope: { trigMode }, triggered }: SdsState): RunState => (trigMode === 'STOPPED' ? 'STOP' : triggered ? 'TRIG' : trigMode === 'AUTO' ? 'AUTO' : 'ARM');
+
 function Toolbar({ save }: { save: () => void }) {
   const s = useSds(), mode = s.scope.trigMode, running = mode !== 'STOPPED', zoom = s.zoom.factor > 1;
   const ready = sdsData.traces.some(({ ch }) => s.scope.ch[ch].on);
@@ -139,7 +143,7 @@ function Toolbar({ save }: { save: () => void }) {
     <ScopeToolbar keys={t(VIEW_KEYS_HELP)} run={<>
       <RunButtons running={running} single={mode === 'SINGLE'} runStop={runStop} onSingle={single} force={force} canForce={running && !s.triggered}
         auto={autoset} autoTitle={t("The scope's Autoset: it changes the vertical, timebase and trigger settings")} />
-      <StateBadge state={!running ? 'STOP' : s.triggered ? 'TRIG' : mode === 'AUTO' ? 'AUTO' : 'ARM'} />
+      <StateBadge state={runStateOf(s)} />
     </>}>
       <ChanMathPick m={s.math} r={s.mathR} api={mathApi} apart />
       <ZoomToggle on={zoom} onChange={(on) => setZoom(on ? 2 : 1, 0.5)} title={t('Magnify the downloaded samples. Drag the window above the plot to pan.')} />
@@ -199,26 +203,27 @@ function EdgeMark({ mark }: { mark: string }) {
   return mark && <b className="ml-1.5 text-amber" title={t('Off screen: raise volts/div or move the trace.')}>{mark}</b>;
 }
 
-function saveImage(canvas: HTMLCanvasElement) {
+// words: with the spectrum's readouts; the picture-in-picture window has room for the plot's only.
+function sdsShot(canvas: HTMLCanvasElement, words: boolean) {
   const s = get(), c = colors(), spectrum = fftOn(s) && fft.canvas.current;
-  savePlotPng(spectrum ? [canvas, spectrum] : [canvas], (add) => {
+  return plotShot(spectrum ? [canvas, spectrum] : [canvas], (add) => {
     add([s.info?.model ?? 'SDS', timeText(s), triggerText(s.scope.trig)], ' · ', c.muted);
     s.scope.ch.forEach((ch, i) => {
       if (!ch.on) return;
       const m = sdsData.meas.get(i), mark = markOf(s, i);
-      add([tagOf(s, i) + channelText(s, i), ...(mark ? [mark === 'clip' ? 'CLIP' : mark] : []), ...(m ? [fmtHz(m.freq), `Vpp ${fmtVolt(m.vpp)}`] : [])], '   ', c.ch[i]);
+      add([tagOf(s, i) + channelText(s, i), ...(mark ? [mark === 'clip' ? 'CLIP' : mark] : []), ...(m ? [...(Number.isFinite(m.freq) ? [fmtHz(m.freq)] : []), `Vpp ${fmtVolt(m.vpp)}`] : [])], '   ', c.ch[i]);
     });
     sdsData.refs.forEach((f, i) => { if (f && !s.xy) add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], '', c.ch[i]); });
     if (s.back) add([t('history −{n}', { n: s.back })], '', c.accent);
     if (sdsData.math) add([tagOf(s, MATH_KEY) + chanMathLabel(s.math, s.mathR)], ' ', c.math);
     add(cells(s).map(({ l, v }) => `${l} ${v}`), '   ', c.accent);
-    if (spectrum) {
+    if (words && spectrum) {
       const model = fft.model(), parts = fftPngParts(model, fft.notes(model));
       add(parts.caption, ' · ', c.fft);
       add(parts.cells, '   ', c.fft);
       add(parts.notes, ' ', c.amber);
     }
-  }, `siglent-sds-${Date.now()}.png`);
+  });
 }
 
 function Overview() {

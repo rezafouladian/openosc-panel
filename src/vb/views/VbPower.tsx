@@ -6,6 +6,8 @@ import { useState } from 'react';
 import { clamp, fmtStable, fmtVolt, parseSI } from '../../format';
 import { t } from '../../i18n';
 import { Btn, Panel, Refusal, Row, SiField, Toggle } from '../../ui';
+import { usePicture } from '../../views/pip';
+import { supplyPicture } from '../../views/supplyPicture';
 import { PS_LABELS, psLimits } from '../model';
 import { patchPsOut, useVb } from '../store';
 
@@ -16,6 +18,10 @@ export function VbPower() {
   const on = useVb((s) => s.ps.on);
   const tracking = useVb((s) => s.ps.tracking);
   const patch = useVb((s) => s.patch);
+  usePicture(() => {
+    const { ps, psRead } = useVb.getState();
+    return supplyPicture(ps.out.map((set, i) => ({ name: PS_LABELS[i], on: ps.on, read: psRead?.[i] ?? null, set })), psRead, [], { volt: fmtVolt, amp: fmtAmp });
+  });
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <Panel

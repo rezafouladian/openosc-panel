@@ -46,7 +46,7 @@ export function TekApp() {
         <LinkUp details={info?.model} serial={info?.serial} />
         <LanguagePicker />
         <ThemePicker>{info?.dvm && <ReadoutFonts />}</ThemePicker>
-        <MoreMenu id="tek-more-menu" onDisconnect={disconnect} rows={infoRows(info)} />
+        <MoreMenu id="tek-more-menu" onDisconnect={disconnect} onError={(error) => useTek.getState().set({ error })} rows={infoRows(info)} />
       </>}>
         {(info?.afg || info?.dvm || !!info?.rf) && <Tabs />}
         <AfgBadge />

@@ -14,7 +14,8 @@ import { ItemText } from '../../views/exports';
 import { CURSOR_CLASS, hasT, useCursorPointer } from '../../views/cursors';
 import { CursorPick, InterpPick } from '../../views/Pickers';
 import { FIELD, StepField, typed } from '../../views/ScopeFields';
-import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, StateBadge, SweepPick, useFolds, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
+import { usePicture } from '../../views/pip';
+import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, scopePicture, StateBadge, SweepPick, useFolds, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
 import { Fold } from '../../views/ScopeCapture';
 import { autoset, exportCsv, exportDecoded, force, resetStats, scopeData, setRun } from '../io';
 import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
@@ -23,7 +24,7 @@ import { TekLineRows } from './TekLines';
 import { TekMeasPicker, TekMeasRows, TekMeasureButton } from './TekMeas';
 import { tekFft } from './TekFft';
 import { otherKey, TekHistoryMenu, TekHistorySteps, TekViewLabels } from './TekHistory';
-import { saveTekPng } from './tekPng';
+import { saveTekPng, tekShot } from './tekPng';
 import { TekMathFold, tekMathLabel, tekMathMissing, TekMathPick } from './TekMath';
 import { MATH_COLOR } from '../../views/ScopeMath';
 import { offsetDrag } from '../../views/grab';
@@ -59,6 +60,7 @@ export function TekScopeView() {
   const note = useRunKeys(runStop, single, stepKeys, otherKey);
   const xy = useTek((s) => s.xy), xyp = useXyPointer(xy);
   usePlotDraw(canvas, xyp);
+  usePicture(() => { const { scope, trigState, frameSeq } = useTek.getState(); return scopePicture(runState(trigState, scope.run), frameSeq, 10 * scope.tdiv, tekShot(false)); });
   const cursors = useTek(cursorsOf), pointer = useCursorPointer(cursors, useTek.getState);
   return (
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_340px]`}>
