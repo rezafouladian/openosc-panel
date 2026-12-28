@@ -19,6 +19,8 @@ import { SessionRows, TriggerRows } from './MeterLogging';
 import { SavedOffer, SaveStatus } from './SavedRec';
 import { LoopPanel, tagTone, useLoopReadout, type LoopReadout } from './DmmLoop';
 import { mappedText, percentShown, percentText, type LoopTag } from '../loop';
+import { usePicture, type Tag } from './pip';
+import { colors } from '../theme';
 import { Btn, Panel, Refusal, Row, Seg, SIDE, SPLIT, Stat, Toggle } from '../ui';
 
 // In the meter's key order: F1 V, F2 Ω → •)) → →| → ⊣⊢, F3 A, F4 mV → Type K (mA with the probe in
@@ -77,6 +79,15 @@ function Readout({ sc }: { sc: Scale }) {
   const live = reading !== null && !reading.blank && !reading.over;
   const acv = useDev(acVolts);
   const font = useDev((s) => s.dmmFont);
+  const warnings = useWarnings();
+  usePicture(() => {
+    const second = secondaryText(reading?.sec ?? null, dmm.func, tc), { muted } = colors();
+    return {
+      title: loop.title, tags: [...settingTags(dmm, ranges.length > 0, loop.tag), ...stateTag(dmm.hold, live)],
+      data: reading, frozen: dmm.hold, reading: { ...shown, tone: reading?.over ? 'danger' : dmm.hold ? 'amber' : live ? 'accent' : 'muted' }, alerts: warnings,
+      rows: [{ parts: [`${t('Range')}: ${rangeText(dmm, ranges)}`, ...(second === '—' ? [] : [`${t('Secondary')}: ${second}`])], sep: '   ', color: muted }],
+    };
+  });
   return (
     <Panel title={loop.title} right={<ReadoutBadges live={live} tag={loop.tag} />}>
       <div className="@container flex items-end justify-center gap-4 py-6">
@@ -92,7 +103,7 @@ function Readout({ sc }: { sc: Scale }) {
         </span>
         <span className={clsx('mb-2 text-3xl text-muted', UNIT_FONT[font])}>{shown.unit}</span>
       </div>
-      <Warnings />
+      <WarningList warnings={warnings} />
       <div className="flex flex-wrap justify-around gap-x-4 gap-y-1 border-t border-border pt-3 text-xs">
         <Meta label={t('Range')} value={rangeText(dmm, ranges)} />
         <Meta label={t('Secondary')} value={secondaryText(reading?.sec ?? null, dmm.func, tc)} />
@@ -124,14 +135,20 @@ function LoopMetas({ loop, digits }: { loop: LoopReadout; digits: { text: string
   );
 }
 
+const settingTags = (dmm: State['dmm'], ranged: boolean, loopTag: LoopTag | null): Tag[] => [
+  ...(loopTag ? [{ text: loopTag, tone: tagTone(loopTag) }] : []),
+  ...(dmm.auto && ranged ? [{ text: t('AUTO'), tone: 'muted' as const }] : []),
+  ...(dmm.rel ? [{ text: 'REL Δ', tone: 'accent' as const }] : []),
+];
+
+const stateTag = (hold: boolean, live: boolean): Tag[] => (hold ? [{ text: t('HOLD'), tone: 'amber' }] : live ? [{ text: t('LIVE'), tone: 'success' }] : []);
+
 function ReadoutBadges({ live, tag }: { live: boolean; tag: LoopTag | null }) {
   const dmm = useDev((s) => s.dmm);
   const ranged = useDev((s) => s.ranges.length > 0);
   return (
     <div className="flex gap-1.5 text-xs font-semibold">
-      {tag && <Badge tone={tagTone(tag)}>{tag}</Badge>}
-      {dmm.auto && ranged && <Badge tone="muted">{t('AUTO')}</Badge>}
-      {dmm.rel && <Badge tone="accent">REL Δ</Badge>}
+      {settingTags(dmm, ranged, tag).map(({ text, tone }) => <Badge key={text} tone={tone}>{text}</Badge>)}
       {dmm.hold && <Badge tone="amber">{t('HOLD')}</Badge>}
       <LogBadge />
       {!dmm.hold && live && <Badge tone="success">{t('LIVE')}</Badge>}
@@ -179,33 +196,21 @@ function HoldPanel() {
   );
 }
 
-// K is the meter's own conversion (its manual junction is a meter setting). The other types: on the 0.22
-// level the meter's too, with its junction; below it DC mV converted here with a junction that stays in the panel.
+// The meter converts, with its own junction (the manual one is a meter setting); below the 0.22 level type K only.
 function ThermocouplePanel() {
   const shown = useDev((s) => shownFunc(s).func === 'TEMP' || s.junctionNeeded);
   const tc = useDev((s) => shownFunc(s).tc);
   const native = useDev((s) => dmmNativeTc(deviceOf(s)));
   const noTemp = useDev((s) => native && shownFunc(s).func === 'TEMP' && !!liveReading(s)?.blank);
   const cj = useDev((s) => s.dmm.cj);
-  const tcCj = useDev((s) => s.tcCj);
   const patch = useDev((s) => s.patch);
-  const setView = useDev((s) => s.set);
   if (!shown) return null;
   return (
     <Panel title={t('Thermocouple')}>
       <div className="space-y-2">
-        <Seg size="xs" className="w-full" value={tc ?? 'K'} options={TC_TYPES.map((id) => ({ id, label: id }))} onChange={setThermocouple} />
-        {tc && !native ? (
-          <>
-            <JunctionField label={t('Junction °C')} value={tcCj} onCommit={(v) => setView({ tcCj: v })} />
-            <p className="text-[11px] text-muted">{t('The meter measures DC mV; the panel converts it (NIST ITS-90) with this junction temperature, which stays in the panel.')}</p>
-          </>
-        ) : (
-          <>
-            <JunctionField label={t('Manual junction °C')} value={cj} onCommit={(v) => patch('dmm', { cj: v })} />
-            <p className="text-[11px] text-muted">{t('Entering a value switches the meter to this manual junction. Back to the built-in sensor: MENU → Measurement → Junction source on the meter.')}</p>
-          </>
-        )}
+        <Seg size="xs" className="w-full" value={tc ?? 'K'} options={(native ? TC_TYPES : TC_TYPES.slice(0, 1)).map((id) => ({ id, label: id }))} onChange={setThermocouple} />
+        <JunctionField label={t('Manual junction °C')} value={cj} onCommit={(v) => patch('dmm', { cj: v })} />
+        <p className="text-[11px] text-muted">{t('Entering a value switches the meter to this manual junction. Back to the built-in sensor: MENU → Measurement → Junction source on the meter.')}</p>
         {noTemp && <p role="alert" className="text-[11px] text-amber">{noTempHint(tc ?? 'K')}</p>}
       </div>
     </Panel>
@@ -220,9 +225,8 @@ function noTempHint(type: 'K' | TcType): string {
   return t("No temperature: for type {type} the meter's cold junction, manual or its own sensor, must be from {from} to {to} °C.", { type, from: w[0], to: w[1] });
 }
 
-// The firmware's junction range and step, −50.0 … 100.0 °C in 0.1 °C (TemperatureSettings, else -222);
-// the app's junction keeps the same. Empty input keeps the value; junk or a value out of range keeps it
-// and says so. The field then shows what is used.
+// The firmware's junction range and step, −50.0 … 100.0 °C in 0.1 °C (TemperatureSettings, else -222).
+// Empty input keeps the value; junk or a value out of range keeps it and says so. The field then shows what is used.
 function JunctionField({ label, value, onCommit }: { label: string; value: number | null; onCommit: (v: number) => void }) {
   const [note, setNote] = useState<string | null>(null);
   return (
@@ -259,7 +263,7 @@ const CURRENT: DmmFunc[] = ['ADC', 'AAC', 'MADC', 'MAAC', 'LOOP'];
 const PROBE_WARN_MS = 2000;
 
 // Hazardous voltage while it lasts; the probe reminder for 2 s after leaving A / mA (panel or meter keys).
-export function Warnings() {
+function useWarnings(): Tag[] {
   const func = useDev((s) => s.dmm.func);
   const showing = useRef(false); // the meter's 95 % hold needs the last outcome
   const danger = useDev((s) => {
@@ -268,15 +272,19 @@ export function Warnings() {
   });
   showing.current = !!danger;
   const probes = useProbeWarning(func);
-  if (!danger && !probes) return null;
-  const banner = 'mb-3 flex items-center justify-center gap-2 rounded-md border px-3 py-1.5 text-sm font-semibold';
-  return (
-    <>
-      {danger && <p role="alert" className={clsx(banner, 'border-danger/50 text-danger')}><TriangleAlert size={16} /> {danger}</p>}
-      {probes && <p role="status" className={clsx(banner, 'border-amber/50 text-amber')}><TriangleAlert size={16} /> {t('Check the probes: move the red lead out of the A / mA jack.')}</p>}
-    </>
-  );
+  return [
+    ...(danger ? [{ text: danger, tone: 'danger' as const }] : []),
+    ...(probes ? [{ text: t('Check the probes: move the red lead out of the A / mA jack.'), tone: 'amber' as const }] : []),
+  ];
 }
+
+const WarningList = ({ warnings }: { warnings: Tag[] }) => warnings.map(({ text, tone }) => (
+  <p key={tone} role={tone === 'danger' ? 'alert' : 'status'} className={clsx('mb-3 flex items-center justify-center gap-2 rounded-md border px-3 py-1.5 text-sm font-semibold', tone === 'danger' ? 'border-danger/50 text-danger' : 'border-amber/50 text-amber')}>
+    <TriangleAlert size={16} /> {text}
+  </p>
+));
+
+export const Warnings = () => <WarningList warnings={useWarnings()} />;
 
 // The timer lives in a ref: a second change within the 2 s (A → V → Ω) must not cancel the hide.
 function useProbeWarning(func: DmmFunc) {
@@ -497,7 +505,7 @@ function SavedNotice() {
 const funcName = (func: DmmFunc, fahrenheit: boolean, tc?: TcType) =>
   func === 'TEMP' ? t('{name} in {unit}', { name: dmmLabel(func, tc), unit: dmmBase(func, fahrenheit) }) : dmmLabel(func, tc);
 
-function Badge({ tone, pulse, children }: { tone: 'muted' | 'accent' | 'amber' | 'danger' | 'success'; pulse?: boolean; children: React.ReactNode }) {
+function Badge({ tone, pulse, children }: { tone: Tag['tone']; pulse?: boolean; children: React.ReactNode }) {
   const c = { muted: 'border-border text-muted', accent: 'border-accent/50 text-accent', amber: 'border-amber/50 text-amber', danger: 'border-danger/50 text-danger', success: 'border-success/40 text-success' }[tone];
   return (
     <span className={clsx('flex items-center gap-1.5 rounded border px-2 py-0.5', c)}>

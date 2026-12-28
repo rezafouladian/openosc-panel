@@ -13,10 +13,10 @@ import { N_, t } from '../i18n';
 
 const setScope = (p: Partial<ReturnType<typeof useDev.getState>['scope']>) => useDev.getState().patch('scope', p);
 
-const STAT_CLASS: Record<string, string> = {
-  TD: 'border-success/40 text-success', RUN: 'border-success/40 text-success', AUTO: 'border-amber/40 text-amber', WAIT: 'border-amber/40 text-amber', STOP: 'border-danger/40 text-danger',
-};
-const statClass = (stat: string) => STAT_CLASS[stat] ?? 'border-border text-muted';
+const STAT_TONE: Record<string, 'success' | 'amber' | 'danger'> = { TD: 'success', RUN: 'success', AUTO: 'amber', WAIT: 'amber', STOP: 'danger' };
+export const statTone = (stat: string) => STAT_TONE[stat] ?? 'muted';
+const TONE_CLASS = { success: 'border-success/40 text-success', amber: 'border-amber/40 text-amber', danger: 'border-danger/40 text-danger', muted: 'border-border text-muted' };
+const statClass = (stat: string) => TONE_CLASS[statTone(stat)];
 
 export function CaptureButtons({ children }: { children?: React.ReactNode }) {
   const stat = useDev((st) => st.scopeStatus.stat);

@@ -10,6 +10,7 @@ import { addRecord, clearPersistence } from '../persist';
 import { sigrokSession } from '../srzip';
 import { mathShown, type State } from '../store';
 import { enterDecoder, readDecoder } from './decoder';
+import { decLogTick } from './declog';
 import { alive, ctl, download, downloadCsv, errText, fail, get, link, now, num, slowLink, on, remote, set } from './core';
 import { clamp } from '../format';
 import { LIVE_PTS, heldZoom, nap, resetZoom, screenWindow } from './scopeZoom';
@@ -402,6 +403,7 @@ export type Live = {
   ready: boolean; lastSeq: number; seen: number; missed: number; winN: number; winT: number; viewN: number;
   geo: Geo | null; measDue: number; how: string; preview: boolean; fftCh: number; fftDue: number;
   decoder: boolean; // the last pass was the Decoder workspace's
+  logStatusAt: number; // a decoder log: the next scope status read (each holds a record, which pauses capture)
 };
 
 // Does this pass read anything from the record after the trace (readouts, status/settings, FFT window)?
@@ -426,7 +428,7 @@ export async function scopeLoop(id: number) {
   clearHistory();
   set({ decoder: null });
   forgetWav();
-  const st: Live = { ready: false, lastSeq: NaN, seen: 0, missed: 0, winN: 0, winT: now(), viewN: 0, geo: null, measDue: 0, how: '', preview: false, fftCh: -1, fftDue: 0, decoder: false };
+  const st: Live = { ready: false, lastSeq: NaN, seen: 0, missed: 0, winN: 0, winT: now(), viewN: 0, geo: null, measDue: 0, how: '', preview: false, fftCh: -1, fftDue: 0, decoder: false, logStatusAt: 0 };
   try {
     while (alive(id)) {
       if (paused) { await sleep(50); continue; }
@@ -487,7 +489,7 @@ async function livePass(st: Live) {
 
 // A hidden tab draws nothing: over Wi-Fi / BLE the loop lets the record go and leaves the module's link alone between
 // passes. Readouts and statistics keep coming, slower (Chrome runs this timer about once a second when hidden). USB: full rate.
-const HIDDEN_PASS_MS = 250;
+const HIDDEN_PASS_MS = 250, LOG_STATUS_MS = 10_000;
 const hiddenOverAir = () => wireless() && typeof document !== 'undefined' && document.hidden === true;
 
 // The Decoder workspace reads no trace (no WAV:FRAM?, WAV:VIEW?, WAV:MEAS?): the scope's status and settings
@@ -503,13 +505,15 @@ async function decoderPass(st: Live) {
     due.status = 0; // the read below releases the record the Trace held: capture goes on at once, not 10 s later
     enterDecoder();
   }
-  const t = now();
-  if (t > due.status || t > due.settings) {
+  const t = now(), logging = get().decLog !== null;
+  if ((t > due.status || t > due.settings) && (!logging || t > st.logStatusAt)) {
+    st.logStatusAt = t + LOG_STATUS_MS;
     await readDue(false, true); // WAV:SEQ? first: ~1 ms a query on a held record, not ~42 (below 0.22: ~36 queries)
     await link.run(['WAV:SNAP']); // then let it go: a held record pauses capture, and the decoder needs new ones
   }
+  await decLogTick();
   if (await readDecoder()) st.winN++;
-  await sleep(100);
+  await sleep(logging ? 50 : 100); // a log: 30–200 ms kept the bench's coverage ceiling, back to back cost 3 points
 }
 
 // Still inside the held-frame window: device measurements and settings reads are cheap here, and they

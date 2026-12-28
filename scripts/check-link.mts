@@ -1002,6 +1002,11 @@ for (const fw of ['0.21.19', '0.22.15']) {
   assert.match((await uploadArb(Uint16Array.from([1, 2, 3]))) ?? '', /^-221/);
   assert.deepEqual([...useDev.getState().arb.loaded!], [...codes], 'a refused table leaves the old one shown');
   assert.match(useDev.getState().error ?? '', /-221/, 'and says so');
+  m.refuse = false;
+  const nec = dev.written.length;
+  assert.equal(await uploadArb(codes, 1778), null); // a pattern's own rate (gen.arbRate is 1 024 000)
+  assert.equal(dev.written.slice(nec).find((c) => c.startsWith('SOUR:ARB:SRAT ')), 'SOUR:ARB:SRAT 1778', "the pattern's rate goes with the table");
+  assert.equal(useDev.getState().gen.arbRate, 1778, 'and is read back');
   await disconnect();
 }
 

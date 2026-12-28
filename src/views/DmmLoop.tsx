@@ -48,7 +48,7 @@ export function useLoopReadout(reading: State['reading'], digits: Shown, label: 
   return { loop, scaled, shown: scaled ? loopMain(reading, loop) : digits, title, tag: loop.value.tag };
 }
 
-export const tagTone = (tag: LoopTag) => (tag === 'LOW' || tag === 'HIGH' ? 'amber' : 'danger');
+export const tagTone = (tag: LoopTag): 'amber' | 'danger' => (tag === 'LOW' || tag === 'HIGH' ? 'amber' : 'danger');
 
 export function LoopPanel() {
   const ls = useDev(loopSetShown);

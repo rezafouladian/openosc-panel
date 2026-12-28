@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import {
-  Activity, AudioWaveform, Binary, Camera, ChartSpline, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
-  Bluetooth, FolderOpen, Heart, MoreVertical, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
+  Activity, AudioWaveform, Binary, Camera, ChartSpline, Check, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
+  Bluetooth, FolderOpen, Heart, MoreVertical, PictureInPicture2, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
 } from 'lucide-react';
 import { Fragment, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -10,8 +10,8 @@ import { connectTexts, MODULE_BUILD, msgText } from './caps';
 import * as io from './io';
 import { choicesAt, here, linksAt, onModule, wsAddress } from './transports';
 import { N_, t } from './i18n';
-import { set, setWorkspace, unsavedData, useDev, type State } from './store';
-import { boardLabel, cmdOff, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
+import { set, setWorkspace, unsavedData, useDev } from './store';
+import { boardLabel, cmdOff, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, linkBusy, useDevice, workspaceOff } from './views/screens';
 import { Btn, ErrorNote, Menu, MenuItem, Modal, Seg, Toggle } from './ui';
 import { ConnectFrame, saveFamily, savedFamily, VB_BUILT_IN, type Family } from './views/ConnectFrame';
 import { HeaderTabs, OutputBadge, PanelHeader, panelVersion, RecBadge, StatusLine } from './views/PanelHeader';
@@ -35,6 +35,7 @@ import { ScopeDecoder } from './views/ScopeDecode';
 import { Arbitrary } from './views/Arbitrary';
 import { Generator } from './views/Generator';
 import { Bode } from './views/Bode';
+import { pipOffered, togglePip } from './views/pip';
 import { Impedance } from './views/BodeImpedance';
 
 // A translated text with <b>…</b> and {name} markers, drawn with the bold and the given nodes in place.
@@ -151,9 +152,6 @@ function Header() {
   );
 }
 
-// While the link is switching or reconnecting setMode ignores a click: say why instead.
-const linkBusy = (s: State) => (s.link === 'reconnecting' ? t('Device link lost, reconnecting…') : s.link === 'switching' ? t('Switching instrument profile…') : null);
-
 function ModeTabs() {
   const { mode, lease } = useDev(useShallow((s) => ({ mode: s.mode, lease: s.lease })));
   const busy = useDev(linkBusy);
@@ -189,10 +187,11 @@ function LinkStatus() {
 
 function MoreMenu() {
   const dev = useDevice(), lease = useDev((s) => s.lease), mode = useDev((s) => s.mode);
-  const files = filesOff(dev), cal = calOff(dev);
+  const files = filesOff(dev), cal = calOff(dev), pip = useDev((s) => s.pip);
   return (
     <Menu id="more-menu" trigger={<MoreVertical size={14} />} title={t('More')} className="w-60 text-sm">
       <MenuItem onClick={() => void io.deviceInfo()}><Info size={14} /> {t('Device info & diagnostics')}</MenuItem>
+      {pipOffered() && <MenuItem pressed={pip} onClick={() => void togglePip()}><PictureInPicture2 size={14} /> <span className="flex-1">{t('Picture-in-picture')}</span>{pip && <Check size={14} className="text-accent" />}</MenuItem>}
       {!files
         ? <MenuItem disabled={lease !== null} onClick={() => void io.openFiles()}><FolderOpen size={14} /> {t('Files (screenshots, logs…)')}</MenuItem>
         : <MenuItem disabled><FolderOpen size={14} /> {files}</MenuItem>}

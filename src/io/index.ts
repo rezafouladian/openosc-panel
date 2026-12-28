@@ -14,6 +14,7 @@ import { allowedBle, blePipe, heardBle, pickBle, wifiUrl, wsPipe } from '../tran
 import { useDev, type State } from '../store';
 import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, looping, now, on, onOff, runLoop, serves, set, stopLoop } from './core';
 import { flushDec, leaveDecoder } from './decoder';
+import { stopDecLog } from './declog';
 import { dmmLoop, flushDmm } from './dmm';
 import { filesIdle } from './files';
 import { calBegin, calEnd } from './cal';
@@ -23,6 +24,7 @@ import { flushScope, forgetWav, scopeLoop } from './scope';
 export { alert, download } from './core';
 export { clearDmmData, exportDmmLog, exportTestCsv, setLoop } from './dmm';
 export { exportDecCsv } from './decoder';
+export { canLog, FDL_PROTOCOLS, startDecLog, stopDecLog } from './declog';
 export { discardSaved, restoreSaved } from './saved';
 export { clearHistory, clearRef, freezeRef, historyOn, onHistory, loadRefCsv, scopeData, showHistory, shownMarks, shownMeas, stepHistory } from './scopeData';
 export { clearPersist, exportScope, FFT_MAX, resetMeasStats, WIRELESS_FFT_MAX, scopeAuto, scopeForce, scopeRun, scopeSingle, scopeStop, setOverviewWidth } from './scope';
@@ -95,6 +97,7 @@ useDev.subscribe((s, prev) => {
   if (s.lease === 'files' && s.link !== 'connected') set({ lease: null });
   if (prev.link === 'connected' && s.link !== 'connected') {
     stopDmmLog();
+    void stopDecLog(t('the link was lost'));
     leaveOwed = false; // a meter met later never saw this Decoder
     if (s.lease) set({ lease: null });
   }

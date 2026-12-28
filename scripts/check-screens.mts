@@ -67,6 +67,7 @@ function linesFor(model: Model, fw: string): string[] {
   for (const s of SHAPES) add(`shape ${s.id}`, sc.shapeOff(d, s.id as Shape));
   add('fixed level', [sc.fixedLevelLabel(d), sc.fixedLevelNote(d)]);
   add('arbitrary', [sc.arbLimits(d), sc.arbNote(d)]);
+  add('decoder test', sc.irFormats(d));
   for (const [name, g] of GENS) add(`halved ${name}`, sc.genHalved(d, { ...useDev.getState().gen, ...g }));
   for (const amp of [1, 3.5, 5]) add(`bode sine ${amp} V`, [sc.bodeSineMax(d, amp), sc.bodeSineText(d, amp)]);
   for (const via of ['usb', 'wifi', 'ble'] as const) add(`bode time ${via}`, sc.bodeTime(d, [10, 1000, 100_000], via).toFixed(2));

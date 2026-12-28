@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { SIGNAL_NONE, WORKSPACES, type Persist, type ServoSpan, type Coupling, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Profile, type GenFunc, type Signal, type Slope, type TrigType, type VoltWarn, type TrigWhen, type Workspace, type Reduction } from './device';
 import { DEC_DEFAULTS, type Decoder, type DecSetup } from './decoder';
+import type { DecLogStatus } from './declog';
 import { emptyStats, type DmmStats } from './stats';
 import { IMP_R, type BodePt } from './bodeMath';
 import { NO_SAVED, type BodeKept } from './bodeRefs';
@@ -10,6 +11,7 @@ import { isPairOp, perROp, type Interp, type MathOp, type MathSet, type XySrc } 
 import { N_, t } from './i18n';
 import type { TcType } from './thermocouple';
 import { CAL_NONE, type CalView } from './cal';
+import { PATTERN_DEFAULT, type Pattern } from './arbPatterns';
 import type { Caps } from './caps';
 import { msgText, noDevice } from './caps';
 import { derivedOff } from './caps/derive';
@@ -124,12 +126,14 @@ export type State = BodeKept & {
   // switches: from/preset/trace are the choices it was built from.
   arb: {
     source: 'NONE' | 'FILE' | 'REM'; points: number; loaded: Uint16Array | null; pending: Uint16Array | null;
-    low: number; high: number; count: number; from: 'csv' | 'preset' | 'trace'; preset: string; trace: string;
+    low: number; high: number; count: number; from: 'csv' | 'preset' | 'trace' | 'pattern'; preset: string; trace: string;
+    pattern: Pattern; pendingRate: number | null; // a pattern's own rate, sent with its upload in place of gen.arbRate
   };
   trendWin: number;
   // DMM readout's dB level in AC V/mV (panel-computed, kept) and dB rel's reference in volts (session only).
   dmmDb: DbType;
   dmmFont: DmmFont;
+  pip: boolean;
   // Connect card: offer every serial port, not only OpenOSC's USB ID (other firmware has none of its own); a typed
   // WebSocket address (a firmware's simulator), '' for the Wireless Module's own. Not saved: a reload is OpenOSC's again.
   allPorts: boolean;
@@ -144,6 +148,8 @@ export type State = BodeKept & {
   fftMarkers: boolean;
   fftHarm: boolean; // the harmonics table under the spectrum
   decoder: Decoder | null; // null: not read yet on the Decoder workspace
+  decLog: DecLogStatus | null; // a running decoder log (io/declog.ts), null when none
+  decLogLast: { folder: string; names: string[] } | null; // where the last log went, until the next Start or reload
   xy: boolean; // the scope plots CH2 against CH1 (the meter itself stays Y-T); off on every load
   xyStyle: XyStyle;
   xyAxes: { x: XySrc; y: XySrc }; // what each X-Y axis plots (view-only, CH1/CH2 on every load)
@@ -173,11 +179,8 @@ export type State = BodeKept & {
   dmm: { func: DmmFunc; auto: boolean; range: number; hold: boolean; holdMode: HoldMode; rel: boolean; cj: number | null; tcType: TcType | null };
   ranges: number[]; // SI maxima from SYST:DMM:RANG:LIST?
   fahrenheit: boolean; // SYST:DMM:TEMP:UNIT?
-  // App-only: the thermocouple type the app converts DC mV as (null = none; type K is the meter's TEMP),
-  // and its cold junction in °C (never sent: the meter's CJUN is for its own type K).
-  tc: TcType | null;
-  tcCj: number;
-  // `func`/`tc`: what the meter measured it as (`RES?` field 0, the app type), which lags a click by the CONF.
+  tc: TcType | null; // the thermocouple type shown: the one picked until the meter confirms it (null: K)
+  // `func`/`tc`: what the meter measured it as (`RES?` field 0, the type), which lags a click by the CONF.
   reading: { v: number | null; over: boolean; blank: boolean; sec: number | null; seq: number; func?: DmmFunc; tc?: TcType | null } | null;
   previewRev: number; // moves on every change of the armed preview (dmmlog.ts `dmmPreview`)
   recRev: number; // moves on every change of the recording (dmmlog.ts `dmmRec`, kept out of the store)
@@ -229,8 +232,9 @@ export type State = BodeKept & {
 export type BodeRan = { start: number; stop: number; n: number; ppd: number | null; chans?: [inp: number, out: number] };
 
 // Finished Bode results are kept (bodeSaved.ts): only a running sweep would be lost, or any result once storing failed.
+// A decoder log's open file lands on disk only when it is closed.
 export const unsavedData = (s: State) =>
-  s.dstats.n > 0 || s.bode.running || (s.bodeUnstored && (s.bode.points.length > 0 || s.bode.zPoints.length > 0));
+  s.dstats.n > 0 || s.decLog !== null || s.bode.running || (s.bodeUnstored && (s.bode.points.length > 0 || s.bode.zPoints.length > 0));
 
 // Why MATH can't be shown now, null when it can. MATH pairs both channels of one WAV:FRAM? acquisition (as X-Y):
 // slower records come per channel, two acquisitions while running.
@@ -293,10 +297,11 @@ export const useDev = create<State>((set) => ({
   scopeMark: null,
   workspace: {},
   test: { refs: {}, rows: [], captured: 0, dropped: 0, sound: false, phase: 'none' },
-  arb: { source: 'NONE', points: 0, loaded: null, pending: null, low: 0, high: 4095, count: 200, from: 'preset', preset: 'sine', trace: 'r0' },
+  arb: { source: 'NONE', points: 0, loaded: null, pending: null, low: 0, high: 4095, count: 200, from: 'preset', preset: 'sine', trace: 'r0', pattern: PATTERN_DEFAULT, pendingRate: null },
   trendWin: 60,
   dmmDb: 'dBm50',
   dmmFont: 'MONO',
+  pip: false,
   allPorts: false,
   wsAddr: '',
   dmmDbRef: null,
@@ -309,6 +314,8 @@ export const useDev = create<State>((set) => ({
   fftMarkers: false,
   fftHarm: false,
   decoder: null,
+  decLog: null,
+  decLogLast: null,
   xy: false,
   xyStyle: 'dots',
   xyAxes: { x: 'CH1', y: 'CH2' },
@@ -328,7 +335,6 @@ export const useDev = create<State>((set) => ({
   ranges: [],
   fahrenheit: false,
   tc: null,
-  tcCj: 25,
   reading: null,
   previewRev: 0,
   recRev: 0,

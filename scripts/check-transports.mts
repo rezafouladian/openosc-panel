@@ -18,6 +18,7 @@ class FakeWS extends EventTarget {
   static last: FakeWS;
   static opened = 0;
   static accept = true;
+  static closeMs = 0; // how long the closing handshake takes
   static asleep = false; // no answer at all: the open times out
   static meter: ((cmd: string) => string | null) | null = null; // answers each line, as the module relays
   readyState = 0;
@@ -51,9 +52,11 @@ class FakeWS extends EventTarget {
     }
   }
   close() {
-    if (this.readyState === 3) return;
-    this.readyState = 3;
-    this.dispatchEvent(new Event('close'));
+    if (this.readyState >= 2) return;
+    const done = () => { this.readyState = 3; this.dispatchEvent(new Event('close')); };
+    if (!FakeWS.closeMs) return done();
+    this.readyState = 2;
+    setTimeout(done, FakeWS.closeMs);
   }
 }
 Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FakeWS });
@@ -82,6 +85,19 @@ Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: Fake
   ws.close();
   await sleep(5);
   assert.deepEqual([l.closed, closed], [true, 1], 'the socket closing ends the link');
+
+  // The module frees its one slot only when the closing handshake is through.
+  const slow = new Link();
+  slow.openTransport(await wsPipe('ws://openosc.local:5026/scpi'));
+  FakeWS.closeMs = 60;
+  await slow.close();
+  assert.equal(FakeWS.last.readyState, 3, 'close() waits until the socket is closed');
+  slow.openTransport(await wsPipe('ws://openosc.local:5026/scpi'));
+  FakeWS.closeMs = 60_000;
+  const t1 = performance.now();
+  await slow.close();
+  assert.ok(performance.now() - t1 < 3000, 'but not on a dead link');
+  FakeWS.closeMs = 0;
 
   FakeWS.accept = false;
   const t0 = performance.now();

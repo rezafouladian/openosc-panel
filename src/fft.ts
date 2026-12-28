@@ -132,25 +132,26 @@ export type Thd = {
   why: 'periods' | 'limit' | 'clipped' | 'small' | 'aperiodic' | null; // why `pct` can't be trusted
 };
 
-// cos/sin of harmonics 1…(m − 1)/2 at angle (c0, s0) into row[1…m − 1]; row[0] stays 1 (DC).
-function harmonicRow(row: Float64Array, c0: number, s0: number) {
-  let c = c0, s = s0;
-  for (let k = 1; k < row.length; k += 2) { row[k] = c; row[k + 1] = s; const nc = c * c0 - s * s0; s = s * c0 + c * s0; c = nc; }
-}
+// Σcos(hθi) (or Σsin, by `f`) over n samples, θ = 2π·cyc: the geometric series in closed form.
+const trigSum = (f: (x: number) => number, n: number, cyc: number, h: number) =>
+  (h ? Math.sin(Math.PI * n * h * cyc) / Math.sin(Math.PI * h * cyc) : n) * f(Math.PI * (n - 1) * h * cyc);
 
-// Normal equations of the fit (upper triangle of A) and the samples' sum of squares.
+// Normal equations of the fit: row 0 is DC, 2h − 1 cos(hθ), 2h sin(hθ). A holds sums of their products, so of cos and
+// sin of q ± p: exact without the samples, which only b (and their sum of squares) needs.
 function normalEquations(v: Float32Array, cyc: number, m: number) {
-  const A = Array.from({ length: m }, () => new Float64Array(m)), b = new Float64Array(m), row = new Float64Array(m);
-  const c1 = Math.cos(2 * Math.PI * cyc), s1 = Math.sin(2 * Math.PI * cyc);
-  let c0 = 1, s0 = 0, tot = 0;
-  row[0] = 1;
-  for (let i = 0; i < v.length; i++) {
-    harmonicRow(row, c0, s0);
-    const x = v[i];
-    for (let r = 0; r < m; r++) { const rr = row[r], Ar = A[r]; b[r] += rr * x; for (let k = r; k < m; k++) Ar[k] += rr * row[k]; }
-    tot += x * x;
-    const n0 = c0 * c1 - s0 * s1; s0 = s0 * c1 + c0 * s1; c0 = n0;
-    if ((i & 1023) === 1023) { const r = Math.hypot(c0, s0); c0 /= r; s0 /= r; } // keep the rotation on the unit circle
+  const n = v.length, b = new Float64Array(m);
+  const A = Array.from({ length: m }, (_, r) => Float64Array.from({ length: m }, (_, k) => {
+    const p = (r + 1) >> 1, q = (k + 1) >> 1, rSin = r > 0 && r % 2 === 0, kSin = k > 0 && k % 2 === 0;
+    const f = rSin === kSin ? Math.cos : Math.sin, diff = trigSum(f, n, cyc, q - p), both = trigSum(f, n, cyc, q + p);
+    return (rSin ? diff * (kSin ? 1 : -1) + both * (kSin ? -1 : 1) : both + diff) / 2;
+  }));
+  let tot = 0;
+  for (let i = 0; i < n; i++) { b[0] += v[i]; tot += v[i] * v[i]; }
+  for (let k = 1; k < m; k += 2) { // one harmonic at a time, its cos/sin by rotation
+    const w = Math.PI * (k + 1) * cyc, dc = Math.cos(w), ds = Math.sin(w);
+    let c = 1, s = 0, bc = 0, bs = 0;
+    for (let i = 0; i < n; i++) { bc += v[i] * c; bs += v[i] * s; const nc = c * dc - s * ds; s = s * dc + c * ds; c = nc; }
+    b[k] = bc; b[k + 1] = bs;
   }
   return { A, b, tot };
 }
@@ -175,8 +176,9 @@ function harmonicFit(v: Float32Array, cyc: number, h: number) {
   return { amp: [x[0], ...Array.from({ length: h }, (_, k) => Math.hypot(x[2 * k + 1], x[2 * k + 2]))], rss: Math.max(rss, 0) };
 }
 
-// Means of k-sample blocks: the fit on 65 536 samples took ~120 ms, on 8 192 ~20 ms. Unlike every k-th sample
-// it folds no noise onto a harmonic; its known gain at each harmonic (blockGain) is divided out.
+// Means of k-sample blocks: less to fit on a slow signal. Unlike every k-th sample it folds no noise onto a harmonic;
+// its known gain at each harmonic (blockGain) is divided out. Never fit a part of the record instead: two close
+// tones then pass as one periodic signal.
 const THD_FIT_PTS = 8192;
 function blockMeans(v: Float32Array, k: number) {
   if (k === 1) return v;

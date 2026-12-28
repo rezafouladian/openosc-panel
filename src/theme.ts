@@ -19,7 +19,7 @@ function read() {
     muted: c('muted'), accent: c('accent'), amber: c('amber'), success: c('success'), danger: c('danger'), fft: c('fft'), math: c('math'), onChannel: c('on-channel'),
     ch: [c('ch1'), c('ch2'), c('ch3'), c('ch4')], // CH3, CH4: the VirtualBench's
     dig: c('dig'), // the VirtualBench's logic lanes
-    fg: c('fg'), // the VirtualBench's bus lanes: box text
+    fg: c('fg'), // the bus lanes' box text, the picture-in-picture title
     trigAlpha: css.getPropertyValue('--trig-alpha').trim(),
   };
 }

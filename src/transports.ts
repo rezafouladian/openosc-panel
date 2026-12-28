@@ -94,7 +94,19 @@ export async function wsPipe(url: string, typed = false): Promise<Transport> {
       for (let i = 0; i < chunk.length; i += WS_FRAME) ws.send(chunk.slice(i, i + WS_FRAME));
     },
   });
-  return { kind: 'wifi', local: typed && isLoopback(new URL(url).hostname), readable: box.readable, writable, close: () => { ws.close(); box.end(); } };
+  return { kind: 'wifi', local: typed && isLoopback(new URL(url).hostname), readable: box.readable, writable, close: () => { box.end(); return closed(ws); } };
+}
+
+// The module has one slot and frees it once the closing handshake is through: until then a new connect gets 409.
+const WS_CLOSE_MS = 2000; // a dead link never finishes it
+function closed(ws: WebSocket) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, WS_CLOSE_MS);
+    const done = () => { clearTimeout(timer); resolve(); };
+    ws.addEventListener('close', done, { once: true });
+    ws.close();
+    if (ws.readyState === 3) done(); // closed before: no event comes
+  });
 }
 
 // A refused handshake (403, 409) only shows as a close: the browser hides the status. A sleeping or
@@ -108,7 +120,7 @@ function opened(ws: WebSocket) {
       if (error) reject(error); else resolve();
     };
     const ok = () => done();
-    const refused = () => done(new Error(t('the Wireless Module refused Wi-Fi SCPI. Turn on Wi-Fi SCPI in Settings → Wireless Module and close any other wireless client')));
+    const refused = () => done(new Error(t('the Wireless Module refused Wi-Fi SCPI: another wireless client holds it, or Wi-Fi SCPI is off in Settings → Wireless Module. After a lost connection the module needs up to 30 s: try again then')));
     const silent = () => done(new Error(t('no answer from the Wireless Module. Wake it in Settings → Wireless Module → Power (it sleeps when idle) and check it is on this network')));
     const timer = setTimeout(silent, WS_OPEN_MS);
     ws.addEventListener('open', ok);

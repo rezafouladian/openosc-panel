@@ -1,12 +1,13 @@
 // The meter's protocol decoder: its result and events (all firmware with DEC:*), and from FW.v022 its setup
 // (`dec` slice: protocol and settings, DEC:PROT / DEC:UART:BAUD …). Read only while the Decoder workspace is
 // shown (scopeLoop → readDecoder); leaving it switches the decoder off (leaveDecoder), nothing else runs elsewhere.
-import { DEC_FIELDS, decArg, decFields, decProtocol, decReadFields, decValue, type DecEvent, type DecKey, type Decoder, type DecRes, type DecSetup, type DecTable } from '../decoder';
+import { DEC_FIELDS, csvCells as cells, decArg, decFields, decProtocol, decReadFields, decValue, type DecEvent, type DecKey, type Decoder, type DecRes, type DecSetup, type DecTable } from '../decoder';
 import { t } from '../i18n';
 import { headOf } from '../link';
 import { ctl, downloadCsv, fail, get, link, localAt, now, on, remote, set } from './core';
+import { logResult, stopDecLog } from './declog';
 
-const POLL_MS = 500, CFG_MS = 5000, DATA_MS = 5000; // a long capture's CSV is hundreds of KB
+const POLL_MS = 500, LOG_POLL_MS = 50, CFG_MS = 5000, DATA_MS = 5000; // a long capture's CSV is hundreds of KB
 const SETTLE_MS = 1500; // after an edit: the meter's answers may predate it
 const text = new TextDecoder();
 const due = { poll: 0, cfg: 0 };
@@ -64,6 +65,7 @@ export function enterDecoder() {
 // The store after the command: a readback already queued would otherwise bring the old protocol back.
 // ponytail: a closed tab or a reload can't send it; the decoder then stays on until the next leave.
 export async function leaveDecoder(quick = false) {
+  await stopDecLog(t('the Decoder workspace was closed'));
   if (!decSetup() || link.closed) return;
   await ctl(['DEC:PROT OFF'], quick ? 1000 : undefined, quick);
   remote('dec', { prot: 'OFF' }, true);
@@ -75,7 +77,7 @@ export async function leaveDecoder(quick = false) {
 // itself is adopted, never undone.
 export async function readDecoder() {
   if (now() < due.poll) return false;
-  due.poll = now() + POLL_MS;
+  due.poll = now() + (get().decLog ? LOG_POLL_MS : POLL_MS); // a log: records cycle every ~280 ms
   const setup = decSetup(), shown = get().dec.prot; // before the readback below may adopt an off
   if (setup && now() >= due.cfg) { due.cfg = now() + CFG_MS; await readDecCfg(); }
   const prev = get().decoder;
@@ -119,6 +121,7 @@ async function decodeTable(res: DecRes | null, held: DecTable | null): Promise<D
   const [data] = await link.run(['DEC:DATA?'], DATA_MS);
   if (!data.bin) return held;
   const csv = text.decode(data.bin);
+  logResult(csv);
   return { revision: res.revision, events: parseDecCsv(csv), csv };
 }
 
@@ -142,8 +145,6 @@ export function parseDecRes(text: string): DecRes | null {
 // DEC:DATA? CSV: `# key=value` lines, a header row, one row per event. Columns by name: v3 (DMX512) adds
 // more. Only data_ascii is quoted (RFC 4180 doubled quotes); its \xHH escapes are the meter's, kept.
 // `extra`: the protocol's own columns (rw, crc_model, dmx_slots …), non-empty; not the bookkeeping ones.
-const CELL = /("(?:[^"]|"")*"|[^,]*)(?:,|$)/g;
-const cells = (line: string) => Array.from(line.matchAll(CELL), ([, c]) => (c.startsWith('"') ? c.slice(1, -1).replaceAll('""', '"') : c));
 const KNOWN = new Set(['start_s', 'kind', 'id_hex', 'data_hex', 'data_ascii', 'flags']);
 const BOOKKEEPING = new Set(['event_index', 'group', 'cont', 'group_last', 'start_sample', 'end_sample', 'end_s', 'time_ref', 'protocol', 'status', 'flags_hex', 'element_bits', 'element_count']);
 export function parseDecCsv(csv: string): DecEvent[] {

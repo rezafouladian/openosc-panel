@@ -11,7 +11,7 @@ import { N_, t } from '../i18n';
 import { mathSet, mathShown, patchCh, useDev, type Channel, type CursorMode, type State } from '../store';
 import { colors } from '../theme';
 import { Btn, CH_COLOR, Columns, M, Menu, MenuItem, Panel, Row, Seg, Select, Slider, Stepper, Toggle, SIDE, SPLIT, useChangedDraw, useToast } from '../ui';
-import { CaptureButtons, ChannelSwitch, Coupling, Fold, HorizontalFold, KEYS_HELP, TriggerFold, useFold, useScopeKeys } from './ScopeCapture';
+import { CaptureButtons, ChannelSwitch, Coupling, Fold, HorizontalFold, KEYS_HELP, statTone, TriggerFold, useFold, useScopeKeys } from './ScopeCapture';
 import { fftPngText, SpectrumPanel, SpectrumReadout } from './ScopeFft';
 import { trigText } from './ScopeTrigger';
 import { MeasPicker, MeasTable, useFrameTick } from './ScopeMeas';
@@ -24,6 +24,7 @@ import { useShown, useXyGuard, useXyPointer, XyBelow, XyControls, xyLabels, xyRe
 import { draw } from './scopeCanvas';
 import { MenuRows, refRows } from './refMenu';
 import { CsvInput, ExportMenu, ItemText, type ExportItem } from './exports';
+import { usePicture } from './pip';
 import { savePng, type PngRow } from './png';
 import { HistorySteps } from './HistorySteps';
 import { CursorPick, InterpPick, interpLabel } from './Pickers';
@@ -52,13 +53,13 @@ export function Scope() {
   const auto = async () => { hold(t('Auto setup… (frame reads paused)')); say(await io.scopeAuto(), 4000); };
   const closePicker = useCallback(() => setPicking(false), []);
   const save = async (fmt: ExportFmt) => {
-    if (fmt === 'png') return savePng(showFft && fftCanvas.current ? [canvas.current!, fftCanvas.current] : [canvas.current!], pngRows(showFft, cur.current, shownCursors), colors().plot, `scope-${Date.now()}.png`);
+    if (fmt === 'png') return savePng(shownPlots(canvas, fftCanvas), pngRows(showFft, cur.current, shownCursors), colors().plot, `scope-${Date.now()}.png`);
     hold(t('Fetching full record…'));
     await io.exportScope(fmt);
     hold(null);
   };
 
-  useDrawLoop(canvas, cur, xyp.at, xyp.line);
+  useDrawLoop(canvas, cur, xyp.at, xyp.line, () => shownPlots(canvas, fftCanvas));
   useWheelZoom(canvas);
   useXyGuard();
   useScopeKeys(say, true);
@@ -99,6 +100,9 @@ export function Scope() {
     </div>
   );
 }
+
+type CanvasRef = React.RefObject<HTMLCanvasElement | null>;
+const shownPlots = (plot: CanvasRef, spectrum: CanvasRef) => [plot.current, spectrum.current].filter((c) => c !== null);
 
 // The plot's pointer, in this order: X-Y, a cursor line (the nearest takes the drag), a pan while stopped.
 function useCanvasPointer(cur: React.RefObject<Cur>, onDrag: React.RefObject<() => void>, xyp: ReturnType<typeof useXyPointer>, cursors: CursorMode, pans: boolean) {
@@ -473,7 +477,12 @@ function useWheelZoom(ref: React.RefObject<HTMLCanvasElement | null>) {
 // it): nothing added, so nothing shown.
 const persistShown = (st: State) => st.persist !== 0 && !io.heldZoom(st) && !isRolling(st.scope, st.caps.scope.rollTb);
 
-function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.RefObject<Cur>, xyAt: React.RefObject<XyPointer>, xyLine: React.RefObject<HTMLParagraphElement | null>) {
+function useDrawLoop(ref: CanvasRef, cur: React.RefObject<Cur>, xyAt: React.RefObject<XyPointer>, xyLine: React.RefObject<HTMLParagraphElement | null>, plots: () => HTMLCanvasElement[]) {
+  const { cursors } = useShown();
+  usePicture(() => {
+    const { stat } = useDev.getState().scopeStatus;
+    return { title: t('Oscilloscope'), tags: [{ text: stat, tone: statTone(stat) }], data: io.scopeData.frames, frozen: stat === 'STOP', plots: plots(), rows: pngRows(false, cur.current, cursors) };
+  });
   useChangedDraw(() => {
     const st = useDev.getState(), c = ref.current!, k = cur.current;
     const math = mathShown(st), zoom = io.heldZoom(st);

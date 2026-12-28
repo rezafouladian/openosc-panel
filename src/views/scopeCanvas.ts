@@ -140,8 +140,29 @@ function recordGaps(g: CanvasRenderingContext2D, W: number, H: number, w: Record
   }
 }
 
-// Also the VirtualBench scope's (src/vb/views/vbCanvas.ts).
+// The grid drawn once per plot, size and theme, then copied: stroking it took about as long as a trace, every frame.
+// Also the other scopes' (channelCanvas.ts, ChanXy.tsx, src/vb/views/vbCanvas.ts); `divisions` across.
+type GridImage = { canvas: HTMLCanvasElement; key: string };
+const grids = new WeakMap<HTMLCanvasElement, GridImage>(); // by the plot's canvas: two on a page don't take turns at one
+function newGrid(plot: HTMLCanvasElement): GridImage {
+  const grid = { canvas: document.createElement('canvas'), key: '' };
+  grid.canvas.addEventListener('contextrestored', () => { grid.key = ''; }); // a GPU reset blanks it
+  grids.set(plot, grid);
+  return grid;
+}
 export function drawGrid(g: CanvasRenderingContext2D, W: number, H: number, dpr: number, divisions = 10) {
+  if (!W || !H) return; // a canvas without a size throws as a source
+  const grid = grids.get(g.canvas) ?? newGrid(g.canvas), key = [W, H, dpr, divisions, colors().grid, colors().axis].join();
+  if (grid.key !== key) {
+    grid.key = key;
+    grid.canvas.width = W; // resizing clears it and resets the context
+    grid.canvas.height = H;
+    strokeLines(grid.canvas.getContext('2d')!, W, H, dpr, divisions);
+  }
+  g.drawImage(grid.canvas, 0, 0);
+}
+
+function strokeLines(g: CanvasRenderingContext2D, W: number, H: number, dpr: number, divisions: number) {
   const dx = W / divisions, dy = H / 8, ticks = divisions * 5;
   g.beginPath();
   for (let i = 1; i < divisions; i++) { g.moveTo(i * dx, 0); g.lineTo(i * dx, H); }

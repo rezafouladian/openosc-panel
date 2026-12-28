@@ -188,6 +188,70 @@ export function ws2812Led(e: DecEvent) {
 export const sbusChannels = (e: DecEvent) =>
   e.kind === 'sbus_frame' && /^[0-9A-F]{4}( [0-9A-F]{4})*$/i.test(e.hex) ? e.hex.split(' ').map((h) => parseInt(h, 16)).join(' ') : null;
 
+// The value of a whole event as the meter's own table words it (OpenOSC table_text.cpp), from id_hex, data_hex and
+// aux_hex: the CSV has no `field` word. null (a fragment, another kind): the table shows the hex.
+const hx = (v: number) => v.toString(16).toUpperCase().padStart(2, '0');
+const CRSF_TYPES: Record<number, string> = {
+  0x02: 'GPS', 0x07: 'VARIO', 0x08: 'BATTERY', 0x09: 'BARO_ALT', 0x14: 'LINK_STATS', 0x16: 'RC_CHANNELS', 0x21: 'ATTITUDE', 0x22: 'FLIGHT_MODE',
+};
+const MODBUS_FN: Record<number, string> = {
+  1: 'Read Coils', 2: 'Read Discrete Inputs', 3: 'Read Holding Registers', 4: 'Read Input Registers',
+  5: 'Write Single Coil', 6: 'Write Single Register', 15: 'Write Multiple Coils', 16: 'Write Multiple Registers',
+};
+const SWD_ACK: Record<number, string> = { 1: 'OK', 2: 'WAIT', 4: 'FAULT', 7: 'NO ACK' };
+// 16 channels of 11 bits, LSB first.
+const channels11 = (b: number[]) => Array.from({ length: 16 }, (_, c) => {
+  let v = 0;
+  for (let k = 0; k < 11; k++) { const bit = c * 11 + k; v |= ((b[bit >> 3] >> (bit & 7)) & 1) << k; }
+  return v;
+}).join(' ');
+function dshotTelemetry(e: DecEvent, id: number, _: number[], aux: number) {
+  if (e.flags.includes('CHECK_FAILED')) return 'bad reply';
+  if (e.flags.includes('NOTE')) return 'stopped';
+  const val = id & 0xff, period = aux & 0xffffff;
+  // Extended telemetry: bit 8 clear and bits 9–11 not all clear, the type in bits 8–11. Else the eRPM period (µs).
+  if (id & 0x100 || !(id & 0xe00)) return `${Math.floor(60_000_000 / period)} eRPM  ${period} us`;
+  const type = id >> 8;
+  return type === 2 ? `${val} C` : type === 4 ? `${(val / 4).toFixed(2)} V` : type === 6 ? `${val} A` : `EDT ${e.id}`;
+}
+// aux bits 12–14: minute, hour and date valid; aux & 63: bits received. data_hex: bits 0–58, LSB first, BCD fields.
+function dcf77(_: DecEvent, _id: number, b: number[], aux: number) {
+  if ((aux & 0x7000) !== 0x7000) return `${aux & 63}/59 bits`;
+  const bcd = (at: number, n: number) => String([1, 2, 4, 8, 10, 20, 40, 80].slice(0, n)
+    .reduce((v, w, k) => v + w * ((b[(at + k) >> 3] >> ((at + k) & 7)) & 1), 0)).padStart(2, '0');
+  return `20${bcd(50, 8)}-${bcd(45, 5)}-${bcd(36, 6)} ${bcd(29, 6)}:${bcd(21, 7)}`;
+}
+type Value = (e: DecEvent, id: number, b: number[], aux: number) => string | null;
+// id_hex is the address (none in RC-6 modes other than 0), `at` the command's byte.
+const ir = (at: number): Value => (e, _, b) => (e.id && b.length > at ? `addr ${e.id} cmd ${hx(b[at])}` : null);
+const VALUES: Record<string, Value> = {
+  sbus_frame: sbusChannels,
+  crsf_frame: (e, id, b) => `${CRSF_TYPES[id] ?? `t${e.id}`} ${id === 0x16 ? channels11(b) : e.hex}`,
+  modbus_frame: (e, id, [fn]) =>
+    `${id ? `addr ${id}` : 'broadcast'} fn ${hx(fn & 0x7f)} ${fn & 0x80 ? `exception ${e.hex.slice(3)}` : MODBUS_FN[fn] ?? ''}`,
+  dshot_frame: (_, id) => (id === 0 ? 'disarm' : id < 48 ? `cmd ${id}` : `${id} (${Math.floor(((id - 48) * 100) / 1999)}%)`),
+  dshot_telemetry: dshotTelemetry,
+  dcf77_frame: dcf77,
+  ir_nec_frame: ir(2),
+  ir_rc5_frame: ir(1),
+  ir_rc6_frame: ir(1),
+  // An OK transfer's data word: two 16-bit elements, low first.
+  swd_frame: (e, _, _b, aux) => {
+    const ack = SWD_ACK[aux & 7] ?? 'INVALID';
+    return `${e.extra.rw} ${ack} ${ack === 'OK' ? e.hex.split(' ').reverse().join('') : ''}`;
+  },
+};
+export const eventValue = (e: DecEvent) =>
+  VALUES[e.kind]?.(e, parseInt(e.id, 16), e.hex.split(' ').map((h) => parseInt(h, 16)), parseInt(e.extra.aux_hex, 16))?.trimEnd() ?? null;
+
+// The ASCII of events joined as a serial terminal shows it: CR, LF and CRLF break the line, TAB is a tab.
+export const asciiText = (ascii: readonly string[]) =>
+  ascii.join('').replace(/\\x0D\\x0A|\\x0D|\\x0A/gi, '\n').replace(/\\x09/gi, '\t');
+
+// One DEC:DATA? CSV line's cells: only data_ascii is quoted (RFC 4180 doubled quotes).
+const CELL = /("(?:[^"]|"")*"|[^,]*)(?:,|$)/g;
+export const csvCells = (line: string) => Array.from(line.matchAll(CELL), ([, c]) => (c.startsWith('"') ? c.slice(1, -1).replaceAll('""', '"') : c));
+
 export const decDetails = (extra: Record<string, string>) => Object.entries(extra).map(([k, v]) => `${k}=${v}`).join(' ');
 
 // The table filter: `text` in any shown cell (start time aside), case ignored; `flagged`: only rows with flags.
@@ -195,5 +259,5 @@ export function decMatch(e: DecEvent, text: string, flagged: boolean) {
   if (flagged && !e.flags) return false;
   const q = text.trim().toLowerCase();
   const ws = ws2812Led(e);
-  return !q || [e.kind, e.id, e.hex, sbusChannels(e) ?? '', e.ascii, e.flags, decDetails(e.extra), ws ? `led ${ws.led} ${ws.rgb}` : ''].some((c) => c.toLowerCase().includes(q));
+  return !q || [e.kind, e.id, e.hex, eventValue(e) ?? '', e.ascii, e.flags, decDetails(e.extra), ws ? `led ${ws.led} ${ws.rgb}` : ''].some((c) => c.toLowerCase().includes(q));
 }

@@ -2,7 +2,7 @@
 // tolerance, one row per part. Ported from multimeter_live (lib/passfail.ts, the stable run and latch of
 // lib/capture.ts), re-derived for OpenOSC's SI readings: capacitance is farads throughout.
 import { dmmLabel, dmmLimits, dmmRangeMax, dmmScale, type DmmFunc } from './device';
-import { measuredAs, nativeTc, shownFunc } from './dmmlog';
+import { measuredAs, shownFunc } from './dmmlog';
 import { fmtStable, parseSI } from './format';
 import { useDev, type State } from './store';
 
@@ -141,7 +141,7 @@ useDev.subscribe((s, prev) => {
 // function than the one shown (the last one before a switch).
 function judgedAs(s: State, id: DmmFunc): TestFunc | null {
   const func = shownFunc(s).func;
-  return isTestFunc(func) && measuredAs(id, s.tc, nativeTc(s)).func === func ? func : null;
+  return isTestFunc(func) && measuredAs(id, s.tc).func === func ? func : null;
 }
 
 // The row `v` would make, against the reference in force; null without a whole entry (no verdict then).

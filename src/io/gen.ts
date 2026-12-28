@@ -114,9 +114,9 @@ export async function readArb() {
 // Output off, rate, table, AWG selected: one job (the FIFO keeps it whole; no lease). The rate goes first: a
 // table the ZT703S can't play at the current rate is refused (-221). A refused table leaves the old one, which
 // the read after shows. Returns the meter's error, or null.
-export async function uploadArb(codes: Uint16Array): Promise<string | null> {
+export async function uploadArb(codes: Uint16Array, rate = get().gen.arbRate): Promise<string | null> {
   if (get().lease) { fail(t('Close the Files dialog first.')); return 'busy'; }
-  const err = await ctl(['OUTP OFF', `SOUR:ARB:SRAT ${get().gen.arbRate}`, { head: 'SOUR:ARB:DATA', block: arbBlock(codes) }, 'SOUR:FUNC ARBitrary']);
+  const err = await ctl(['OUTP OFF', `SOUR:ARB:SRAT ${rate}`, { head: 'SOUR:ARB:DATA', block: arbBlock(codes) }, 'SOUR:FUNC ARBitrary']);
   await readGen();
   await readArb();
   return err;
