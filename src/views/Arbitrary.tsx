@@ -3,12 +3,13 @@ import { FileUp, Info, Power, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { CODE_MAX, fromTrace, parseArbCsv, pointsError, PRESETS, presetTable, rateError, type ArbLimits } from '../arb';
 import { GEN_PROGRAM_LABEL, genLabel, HALVED_NOTE, PROGRAM_ARB_NOTE } from '../device';
-import { IR_LABEL, IR_MAX, patternNote, patternTable, UART_BAUDS, type Pattern } from '../arbPatterns';
+import { patternTable, type Pattern } from '../arbPatterns';
 import { arbLimits, arbNote, genHalved, irFormats, useDevice } from './screens';
 import { clamp, fmtHz, parseHz } from '../format';
 import * as io from '../io';
 import { useDev, type State } from '../store';
-import { Btn, Panel, Row, Seg, Select, SiField, Slider, SIDE, SPLIT } from '../ui';
+import { PatternFields } from './PatternFields';
+import { Btn, Panel, Row, Seg, SiField, Slider, SIDE, SPLIT } from '../ui';
 import { N_, t } from '../i18n';
 
 type Arb = State['arb'];
@@ -66,7 +67,7 @@ function built(o: Build, lim: ArbLimits): string | null {
 }
 
 function NewTable({ arb, lim }: { arb: Arb; lim: ArbLimits }) {
-  const { from, preset, trace, pattern } = arb;
+  const { from, preset, trace, pattern } = arb, formats = irFormats(useDevice());
   const [note, setNote] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const count = clamp(arb.count, lim.minPts, lim.maxPts);
@@ -108,7 +109,7 @@ function NewTable({ arb, lim }: { arb: Arb; lim: ArbLimits }) {
         ) : (
           <p className="text-[11px] text-muted">{t('No trace yet: freeze a reference or capture a record on the Scope first.')}</p>
         ))}
-        {from === 'pattern' && <PatternFields p={pattern} onChange={(c) => build({ pattern: { ...pattern, ...c } })} />}
+        {from === 'pattern' && <PatternFields p={pattern} formats={formats} onChange={(c) => build({ pattern: { ...pattern, ...c } })} />}
         {from !== 'csv' && (
           <>
             {from !== 'pattern' && (
@@ -138,40 +139,6 @@ function PresetNotes({ preset, maxPts }: { preset: string; maxPts: number }) {
         </p>
       )}
     </>
-  );
-}
-
-const hex = (v: number) => `0x${v.toString(16).toUpperCase().padStart(2, '0')}`;
-function PatternFields({ p, onChange }: { p: Pattern; onChange: (c: Partial<Pattern>) => void }) {
-  const formats = irFormats(useDevice());
-  const code = (key: 'addr' | 'cmd', label: string) => (
-    <Row label={`${label}, 0–${IR_MAX[p.ir][key]}`}>
-      <SiField label={label} value={p[key]} fmt={hex} onCommit={(text) => { const v = Number(text); if (Number.isInteger(v)) onChange({ [key]: clamp(v, 0, IR_MAX[p.ir][key]) }); }} className={NUM} />
-    </Row>
-  );
-  return (
-    <div className="space-y-2">
-      <Seg size="xs" value={p.kind} options={[{ id: 'uart', label: 'UART' }, { id: 'sbus', label: 'SBUS' }, { id: 'ir', label: 'IR' }]} onChange={(kind) => onChange({ kind })} />
-      {p.kind === 'uart' && (
-        <>
-          <Row label={t('Text (\\xNN for any byte)')}>
-            <input aria-label={t('Text')} value={p.text} onChange={(e) => onChange({ text: e.target.value })} className="w-48 rounded border border-border bg-canvas px-2 py-1 font-mono text-xs" />
-          </Row>
-          <Row label={t('Baud')}><Select label={t('Baud')} value={p.baud} options={UART_BAUDS.map((b) => ({ id: b, label: String(b) }))} onChange={(baud) => onChange({ baud })} /></Row>
-          <Row label={t('Parity')}><Seg size="xs" value={p.par} options={[{ id: 'NONE', label: t('None') }, { id: 'EVEN', label: t('Even') }, { id: 'ODD', label: t('Odd') }]} onChange={(par) => onChange({ par })} /></Row>
-          <Row label={t('Stop bits')}><Seg size="xs" value={p.stop} options={[{ id: 1, label: '1' }, { id: 2, label: '2' }]} onChange={(stop) => onChange({ stop })} /></Row>
-          <Row label={t('Line')}><Seg size="xs" value={p.idleLow ? 'low' : 'high'} options={[{ id: 'high', label: t('Idle high') }, { id: 'low', label: t('Idle low') }]} onChange={(v) => onChange({ idleLow: v === 'low' })} /></Row>
-        </>
-      )}
-      {p.kind === 'ir' && (
-        <>
-          <Row label={t('Format')}><Seg size="xs" value={p.ir} options={formats.map((f) => ({ id: f, label: IR_LABEL[f] }))} onChange={(ir) => onChange({ ir, addr: Math.min(p.addr, IR_MAX[ir].addr), cmd: Math.min(p.cmd, IR_MAX[ir].cmd) })} /></Row>
-          {code('addr', t('Address'))}
-          {code('cmd', t('Command'))}
-        </>
-      )}
-      <p className="flex gap-1.5 text-[11px] text-muted"><Info size={13} className="shrink-0" /> {patternNote(p)}</p>
-    </div>
   );
 }
 

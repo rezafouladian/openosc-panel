@@ -120,15 +120,16 @@ function Preview({ g }: { g: Gen }) {
 function VbArb() {
   const a = useVb((s) => s.arb), freq = useVb((s) => s.gen.freq);
   const dev: ArbDev = {
-    get: () => useVb.getState().arb, set: vb.setArb, max: ARB_MAX, file: 'virtualbench',
+    get: () => useVb.getState().arb, set: vb.setArb, max: ARB_MAX, maxRate: arbMaxRate(model()), step: 0, file: 'virtualbench',
     traces: () => [
       ...vb.scopeData.traces.map(({ ch, frame }) => ({ id: `c${ch}`, label: `CH${ch + 1}`, frame })),
       ...vb.scopeData.refs.flatMap((r, i) => (r ? [{ id: `r${i}`, label: `R${i + 1}`, frame: r }] : [])),
     ],
     ofTrace: (f, n) => { const s = useVb.getState(); return traceWave(f, viewWindow(s.scope, s.zoom), n, arbFit(n, model())); },
     onUpload: vb.uploadArb,
-    hint: (n) => (freq > maxHz('Arbitrary', n) * (1 + 1e-9) ? t('{n} points play at {f} at most ({rate}): the frequency goes down to it.', { n, f: fmtHz(maxHz('Arbitrary', n)), rate: fmtHz(arbMaxRate(model()), true).replace('Hz', 'S/s') }) : null),
+    hint: (n, f = freq) => (f > maxHz('Arbitrary', n) * (1 + 1e-9) ? t('{n} points play at {f} at most ({rate}): the frequency goes down to it.', { n, f: fmtHz(maxHz('Arbitrary', n)), rate: fmtHz(arbMaxRate(model()), true).replace('Hz', 'S/s') }) : null),
     words: {
+      pattern: t('The VirtualBench decodes none of these: they are for another instrument, or a circuit.'),
       on: t('on the VirtualBench'),
       upload: t('Upload replaces the waveform on the VirtualBench. If the output is on, it plays at once. A standard shape clears it there; the panel sends it again when you choose Arbitrary.'),
     },

@@ -2,6 +2,7 @@
 // keeps both over a power cycle, so nothing is written but by the page's buttons.
 import { ARB_MAX, pointsLine, pointsOf, POINTS_QUERY, SLOT_QUERY, slotsOf, type TekArb } from '../arb';
 import type { TekAfg } from '../model';
+import { sentLevels } from '../../wave';
 import { useTek } from '../store';
 import { QUERY_MS, type TekConn } from './conn';
 
@@ -20,9 +21,8 @@ export async function readArb(c: TekConn) {
 
 // The pending waveform into the edit memory, with its levels, and played. Returns the settings it left to the store.
 export async function sendArb(c: TekConn): Promise<Partial<TekAfg>> {
-  const { pending, match, matching } = get().arb;
+  const { pending } = get().arb, lv = sentLevels(get().arb);
   if (!pending) return {};
-  const lv = matching && match ? match : {};
   const levels = [['AMPLitude', lv.amp], ['OFFSet', lv.offset], ['FREQuency', lv.freq]].filter(([, v]) => v !== undefined).map(([k, v]) => `AFG:${k} ${+(v as number).toPrecision(8)}`);
   const [n] = await c.query([pointsLine(pending), ...levels, PLAY, 'AFG:ARBitrary:EMEM:NUMPoints?'].join(';:'), SLOW_MS);
   if (+String(n) !== pending.length) throw new Error(`the scope kept its waveform (${String(n)} points)`);

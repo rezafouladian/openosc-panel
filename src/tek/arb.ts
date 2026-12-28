@@ -8,6 +8,7 @@ import { WAVE_EDIT, type WaveEdit, type WaveLevels } from '../wave';
 import { afgFn, afgLimits, AFG_MIN_HZ, type TekAfg } from './model';
 
 export const ARB_MAX = 131_072;
+export const ARB_STEP = 0.1; // Hz: its frequency's steps (data sheet)
 export const ARB_RATE = 250e6; // the AFG's samples a second (data sheet): faster than this, points are left out
 
 // A storage slot: its label and when it was saved ('' while empty).

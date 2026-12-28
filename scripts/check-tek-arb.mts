@@ -6,11 +6,12 @@ import { until } from './fake-device.mts';
 import { localBridge, pageSocket } from './fake-net.mts';
 import { FakeTek, serveFakeTek } from './tek-fake.mts';
 import type { Frame } from '../src/frame.ts';
-import { afgMatch, ARB_MAX, pointsLine, pointsOf, slotsOf } from '../src/tek/arb.ts';
+import { afgMatch, ARB_MAX, ARB_RATE, ARB_STEP, pointsLine, pointsOf, slotsOf } from '../src/tek/arb.ts';
 import { connect, disconnect, loadArb, recallSlot, saveSlot, scopeData, setArb, setTab, tekBodeStop, tekBodeSweep, uploadArb } from '../src/tek/io/index.ts';
 import { viewWindow } from '../src/tek/model.ts';
 import { useTek } from '../src/tek/store.ts';
-import { ARB_PRESETS, fullScale, parseWave, presetWave, stroke, traceWave, waveCsv, wavePath } from '../src/wave.ts';
+import { PATTERN_DEFAULT } from '../src/arbPatterns.ts';
+import { ARB_PRESETS, fullScale, parseWave, patternWave, presetWave, stroke, traceWave, waveCsv, wavePath } from '../src/wave.ts';
 
 const tek = useTek.getState;
 
@@ -104,6 +105,12 @@ for (const net of ['vxi11', 'socket'] as const) {
   setArb({ pending: got.points, match: { amp: 0.1 }, matching: false });
   await uploadArb();
   assert.ok(fake.afg.amp > 2, 'not matched: the levels stay');
+  // A decoder test pattern: its frequency goes with it all the same, the levels stay.
+  const hello = patternWave(PATTERN_DEFAULT, { max: ARB_MAX, maxRate: ARB_RATE, step: ARB_STEP }), amp = fake.afg.amp;
+  assert.ok('points' in hello);
+  setArb({ pending: hello.points, match: { freq: hello.freq, own: true }, matching: false });
+  await uploadArb();
+  assert.deepEqual([fake.emem.points.length, fake.afg.freq, tek().afg.freq, fake.afg.amp, tek().arb.match, tek().error], [1120, 137.1, 137.1, amp, null, null]);
 
   // The largest, on a slow poll of the settings meanwhile.
   setArb({ pending: presetWave('chirp', ARB_MAX) });

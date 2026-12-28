@@ -1,7 +1,11 @@
 // Decoder test patterns (src/arbPatterns.ts) read back as a decoder would, against hand-written bits and codes.
 // Run: `npm run check`; alone: `npm run check:arb`.
 import { assert, near, passed } from './assert.mts';
-import { irLevels, parseBytes, patternNote, patternTable, PATTERN_DEFAULT, sbusBytes, type Pattern } from '../src/arbPatterns.ts';
+import { irLevels, parseBytes, patternNote, patternTable, PATTERN_DEFAULT, sbusBytes, TEXT_MAX, UART_BAUDS, type Pattern } from '../src/arbPatterns.ts';
+import { frameWave, uart, type UartSetup } from '../src/decode.ts';
+import type { Frame } from '../src/frame.ts';
+import { ARB_MAX, ARB_RATE, ARB_STEP } from '../src/tek/arb.ts';
+import { patternWave, sentLevels, WAVE_EDIT } from '../src/wave.ts';
 
 const ZT703S = { minPts: 2, maxPts: 1024, maxRate: 10_000_000 };
 const ZT706S = { minPts: 20, maxPts: 255, maxRate: 200_000_000 };
@@ -94,6 +98,52 @@ function readUart(lv: number[], parity: 'NONE' | 'EVEN' | 'ODD', stop: number, i
   assert.equal(irLevels('RC5', 5, 0x35 | 64)[3], 1, 'RC-5 command bit 6 clears S2 (second half high)');
   // RC-6 mode 0, addr 0, cmd 0x0C: leader, start 1, mode 000, toggle 0 (double), 00000000, 00001100; a 1 is L then H.
   assert.deepEqual(irLevels('RC6', 0, 0x0c), bitsOf('00000011 01 10 10 10 1100' + ' 10'.repeat(8) + ' 10 10 10 10 01 01 10 10' + ' 1'.repeat(188)), 'RC-6 frame');
+}
+
+// On the VirtualBench's and the Tektronix's generators (src/wave.ts): −1 to 1 and the frequency that goes with it, played
+// twice over and read by the panel's own UART decoder.
+{
+  const VB = { max: 2 ** 20, maxRate: 125e6, step: 0 }, TEK = { max: ARB_MAX, maxRate: ARB_RATE, step: ARB_STEP };
+  const wave = (o: Partial<Pattern>, gen: typeof VB) => { const r = patternWave(p(o), gen); if ('error' in r) throw new Error(r.error); return r; };
+  const read = ({ points, freq }: { points: Float32Array; freq: number }, o: UartSetup) => {
+    const idle = 24 * Math.round((freq * points.length) / o.baud), volts = new Float32Array(idle + 2 * points.length).fill(points.at(-1)!); // the line idle before it
+    volts.set(points, idle); volts.set(points, idle + points.length);
+    return uart(frameWave({ volts, xinc: 1 / (freq * points.length), xorig: 0 } as Frame, null, 0.1)!, o);
+  };
+  const whole = (f: number) => near(f / ARB_STEP, Math.round(f / ARB_STEP), 1e-6, `${f} Hz is a whole step`);
+  const setup = { baud: 9600, bits: 8, parity: 'none', idleLow: false } as const;
+
+  const plain = wave({}, VB);
+  assert.deepEqual([plain.points.length, new Set(plain.points)], [(50 + 20) * 16, new Set([-1, 1])], 'VirtualBench: as the table is');
+  near(plain.freq * plain.points.length, 9600 * 16, 1e-6, '16 points a bit');
+  // Tektronix: 137.142… Hz becomes 137.1, the bits as they were, the idle time longer.
+  const tek = wave({}, TEK);
+  near(tek.freq, 137.1, 1e-9, 'the next slower step');
+  assert.deepEqual([tek.points.length, [...tek.points.subarray(0, 1120)].join(), tek.points.subarray(1120).every((x) => x === 1)], [1120, [...plain.points].join(), true]);
+  for (const gen of [VB, TEK]) {
+    for (const baud of UART_BAUDS) {
+      const r = wave({ text: 'U\\x00\\xFF!', baud, par: 'ODD', stop: 2, idleLow: true }, gen), d = read(r, { ...setup, baud, parity: 'odd', idleLow: true });
+      assert.deepEqual(d.rows.map((x) => [x.data, x.bad]), Array(2).fill(['55 00 FF 21', '']), `${baud} baud, step ${gen.step}`);
+      near((r.freq * r.points.length) / (baud * 16), 1, 1e-3, 'its bits keep their time');
+    }
+    const sbus = read(wave({ kind: 'sbus' }, gen), { baud: 100_000, bits: 8, parity: 'even', idleLow: true });
+    assert.deepEqual(sbus.words.map((w) => [parseInt(w.text, 16), w.kind]), [...sbusBytes(), ...sbusBytes()].map((b) => [b, 'data']), 'SBUS');
+    // The longest text at the slowest rate still fits, at a frequency the generator takes.
+    const long = wave({ text: 'x'.repeat(TEXT_MAX), baud: 1200, par: 'EVEN', stop: 2 }, gen);
+    assert.ok(long.points.length <= gen.max && long.freq >= ARB_STEP, `${long.points.length} points at ${long.freq} Hz`);
+    assert.equal(read(long, { ...setup, baud: 1200, parity: 'even' }).words.filter((w) => w.text === '78' && w.kind === 'data').length, 2 * TEXT_MAX);
+    for (const ir of ['NEC', 'RC5', 'RC6'] as const) {
+      const r = wave({ kind: 'ir', ir, addr: 5, cmd: 0x35 }, gen), want = irLevels(ir, 5, 0x35);
+      assert.deepEqual([...r.points.subarray(0, want.length)], want.map((x) => 2 * x - 1), ir);
+      near(r.freq * r.points.length, { NEC: 1778, RC5: 1125, RC6: 2252 }[ir], ir === 'RC5' ? 10 : 8, `${ir}: points a second`);
+    }
+  }
+  for (const o of [{}, { baud: 1200 }, { baud: 187_500 }, { kind: 'sbus' }, { kind: 'ir' }] as Partial<Pattern>[]) whole(wave(o, TEK).freq);
+  assert.match((patternWave(p({ text: 'é' }), VB) as { error: string }).error, /printable ASCII/);
+
+  // Its frequency always goes along; a trace's levels when asked.
+  const e = (match: typeof WAVE_EDIT.match, matching: boolean) => sentLevels({ match, matching });
+  assert.deepEqual([e({ freq: 5, own: true }, false), e({ amp: 1, freq: 5 }, false), e({ amp: 1, freq: 5 }, true), e(null, true)], [{ freq: 5 }, {}, { amp: 1, freq: 5 }, {}]);
 }
 
 passed('arb patterns');

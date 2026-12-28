@@ -1,5 +1,5 @@
 // VirtualBench function generator: standard and arbitrary waveforms (../arb.ts), its output filter and its output.
-import { presetWave, type WaveEdit } from '../../wave';
+import { presetWave, sentLevels, type WaveEdit } from '../../wave';
 import { arbBytes, arbFit, arbPoints, arbRate } from '../arb';
 import { VB_SHAPES } from '../model';
 import { ENUMS } from '../schema';
@@ -111,12 +111,12 @@ export function playArb() {
   setArb({ loaded: points });
   play(points.length, get().gen);
 }
-// The waveform being made, in its place, with its trace's levels when asked.
+// The waveform being made, in its place, with its trace's levels when asked, or its pattern's frequency.
 export function uploadArb() {
-  const { pending, match, matching, busy } = get().arb;
+  const { pending, busy } = get().arb, levels = sentLevels(get().arb);
   if (!pending || busy) return;
   setArb({ loaded: pending, pending: null, match: null, busy: get().link === 'connected' });
-  play(pending.length, { ...get().gen, ...(matching ? match : null) });
+  play(pending.length, { ...get().gen, ...levels });
 }
 function play(points: number, g: Gen) {
   get().patch('gen', { ...arbFit(points, get().info?.model)(g), shape: 'Arbitrary', points, wave: g.wave + 1 });

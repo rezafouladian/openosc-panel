@@ -10,6 +10,7 @@ type PatternKind = 'uart' | 'sbus' | 'ir';
 export type Pattern = { kind: PatternKind; text: string; baud: number; par: Parity; stop: 1 | 2; idleLow: boolean; ir: IrFormat; addr: number; cmd: number };
 export const PATTERN_DEFAULT: Pattern = { kind: 'uart', text: 'Hello', baud: 9600, par: 'NONE', stop: 1, idleLow: false, ir: 'NEC', addr: 0, cmd: 0x45 };
 export const UART_BAUDS = [1200, 2400, 4800, 9600, 19_200, 38_400, 57_600, 115_200, 187_500];
+export const TEXT_MAX = 900; // characters: at 1200 baud still over the 0.1 Hz where the Tektronix's generator starts
 const UART_MAX_PER_BIT = 16; // more points a bit add nothing the scope can see
 const SBUS = { baud: 100_000, period: 700 }; // 7 ms at one point a bit
 export const IR_LABEL: Record<IrFormat, string> = { NEC: 'NEC', RC5: 'RC-5', RC6: 'RC-6' };

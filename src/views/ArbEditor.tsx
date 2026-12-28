@@ -1,31 +1,39 @@
 // The editor of a generator's arbitrary waveform (../wave.ts), one code for the VirtualBench and the Tektronix: a new one
-// from a preset, a scope trace or a CSV, drawn on with the pointer, then uploaded.
+// from a preset, a scope trace, a CSV or a decoder test pattern, drawn on with the pointer, then uploaded.
 import { Download, FileUp, Info, Pencil, RefreshCw, Upload } from 'lucide-react';
 import { useRef, useState, type PointerEvent } from 'react';
 import { download } from '../download';
 import { fmtHz, fmtVolt } from '../format';
 import type { Frame } from '../frame';
 import { t } from '../i18n';
+import type { Pattern } from '../arbPatterns';
 import { Btn, Panel, Refusal, Row, Seg, SiField, Toggle } from '../ui';
-import { ARB_PRESETS, fullScale, parseWave, presetWave, stroke, traceWave, WAVE_MIN, waveCsv, wavePath, type ArbFrom, type WaveEdit } from '../wave';
+import { ARB_PRESETS, fullScale, parseWave, patternWave, presetWave, sentLevels, stroke, traceWave, WAVE_MIN, waveCsv, wavePath, type ArbFrom, type WaveEdit } from '../wave';
+import { PatternFields } from './PatternFields';
 
 const W = 800, H = 200, EDGE = 6; // EDGE: room for the line at the ends
 const HINT = 'flex gap-1.5 text-[11px] text-muted';
 
 // What a panel gives the editor: its state, the traces a waveform can come from, one made of a trace, what its
-// generator takes, and its words. onRead: reads the instrument's waveform again (none: nothing else changes it).
+// generator takes (max points, maxRate a second, step of its frequency), and its words. hint: about the points at a
+// frequency, the page's when none goes with them; pattern: who reads one. onRead: reads the instrument's waveform again (none: nothing else changes it).
 export type ArbDev = {
-  get: () => WaveEdit; set: (p: Partial<WaveEdit>) => void; max: number;
+  get: () => WaveEdit; set: (p: Partial<WaveEdit>) => void; max: number; maxRate: number; step: number;
   traces: () => { id: string; label: string; frame: Frame }[]; ofTrace: (f: Frame, n: number) => ReturnType<typeof traceWave>;
-  onUpload: () => void; onRead?: () => void; hint: (points: number) => string | null;
-  words: { on: string; upload: string; read?: string }; file: string;
+  onUpload: () => void; onRead?: () => void; hint: (points: number, freq?: number) => string | null;
+  words: { pattern: string; on: string; upload: string; read?: string }; file: string;
 };
 
 // The choices and the waveform they make, pending. Returns why there is none.
-function build(d: ArbDev, p: Partial<Pick<WaveEdit, 'from' | 'preset' | 'trace' | 'count'>>): string | null {
+function build(d: ArbDev, p: Partial<Pick<WaveEdit, 'from' | 'preset' | 'trace' | 'count' | 'pattern'>>): string | null {
   const a = { ...d.get(), ...p };
   if (a.from === 'preset') { d.set({ ...p, pending: presetWave(a.preset, a.count), match: null }); return null; }
   if (a.from === 'csv') { d.set(p); return null; }
+  if (a.from === 'pattern') {
+    const r = patternWave(a.pattern, d), bad = 'error' in r;
+    d.set({ ...p, pending: bad ? null : r.points, match: bad ? null : { freq: r.freq, own: true } }); // Upload never sends what the fields don't say
+    return bad ? t('{problem}.', { problem: r.error }) : null;
+  }
   const src = d.traces(), tr = src.find((x) => x.id === a.trace) ?? src[0], w = tr && d.ofTrace(tr.frame, a.count);
   d.set({ ...p, ...(tr ? { trace: tr.id } : {}), ...(w ? { pending: w.points, match: w.match } : {}) });
   return tr && !w ? t('That trace is flat on screen: nothing to scale.') : null;
@@ -34,14 +42,14 @@ function build(d: ArbDev, p: Partial<Pick<WaveEdit, 'from' | 'preset' | 'trace' 
 export function ArbEditor({ a, dev }: { a: WaveEdit; dev: ArbDev }) {
   const [note, setNote] = useState<string | null>(null);
   const make = (p: Parameters<typeof build>[1]) => setNote(build(dev, p));
-  const n = (a.pending ?? a.loaded)?.length ?? 0, hint = n ? dev.hint(n) : null;
+  const n = (a.pending ?? a.loaded)?.length ?? 0, hint = n ? dev.hint(n, sentLevels(a).freq) : null;
   return (
     <Panel title={t('Arbitrary waveform')} right={<span className="font-mono text-[11px] text-muted">{status(a, dev)}</span>}>
       <div className="space-y-3">
         <DrawPlot a={a} dev={dev} />
-        <Seg size="xs" value={a.from} onChange={(from: ArbFrom) => make({ from })} options={[{ id: 'preset', label: t('Preset') }, { id: 'trace', label: t('Scope trace') }, { id: 'csv', label: t('CSV file') }]} />
+        <Seg size="xs" value={a.from} onChange={(from: ArbFrom) => make({ from })} options={[{ id: 'preset', label: t('Preset') }, { id: 'trace', label: t('Scope trace') }, { id: 'csv', label: t('CSV file') }, { id: 'pattern', label: t('Decoder test') }]} />
         <Source a={a} dev={dev} make={make} setNote={setNote} />
-        {a.from !== 'csv' && <Points count={a.count} max={dev.max} onCount={(count) => make({ count })} setNote={setNote} />}
+        {(a.from === 'preset' || a.from === 'trace') && <Points count={a.count} max={dev.max} onCount={(count) => make({ count })} setNote={setNote} />}
         <Refusal text={note} />
         {hint && <p className={HINT}><Info size={13} className="shrink-0" /> {hint}</p>}
         <Actions a={a} dev={dev} setNote={setNote} />
@@ -52,8 +60,17 @@ export function ArbEditor({ a, dev }: { a: WaveEdit; dev: ArbDev }) {
 
 const status = (a: WaveEdit, dev: ArbDev) => (a.pending ? t('{n} points, not uploaded', { n: a.pending.length }) : a.loaded ? `${dev.words.on}, ${t('{n} points', { n: a.loaded.length })}` : t('reading…'));
 
-function Source({ a, dev, make, setNote }: { a: WaveEdit; dev: ArbDev; make: (p: { preset?: string; trace?: string }) => void; setNote: (n: string | null) => void }) {
+function Source({ a, dev, make, setNote }: { a: WaveEdit; dev: ArbDev; make: (p: { preset?: string; trace?: string; pattern?: Pattern }) => void; setNote: (n: string | null) => void }) {
   if (a.from === 'csv') return <CsvFile dev={dev} setNote={setNote} />;
+  if (a.from === 'pattern') {
+    return (
+      <>
+        <PatternFields p={a.pattern} onChange={(c) => make({ pattern: { ...a.pattern, ...c } })} />
+        <p className="text-[11px] text-muted">{dev.words.pattern}</p>
+        {a.match?.own && <p className={HINT}><Info size={13} className="shrink-0" /> {t('Upload sets the frequency to {f}, so the bits have their own speed. The levels stay as they are: 3.3 Vpp with an offset of 1.65 V is 3.3 V logic.', { f: fmtHz(a.match.freq ?? 0) })}</p>}
+      </>
+    );
+  }
   if (a.from === 'preset') {
     const p = ARB_PRESETS.find((x) => x.id === a.preset);
     return (
@@ -69,7 +86,7 @@ function Source({ a, dev, make, setNote }: { a: WaveEdit; dev: ArbDev; make: (p:
     <>
       <div><Seg size="xs" value={src.some((x) => x.id === a.trace) ? a.trace : src[0].id} options={src} onChange={(trace) => make({ trace })} /></div>
       <p className={HINT}>{t('The part on the scope page\'s screen becomes one period: zoom to a whole number of periods for a clean repeat.')}</p>
-      {a.match && <Toggle label={t('Match its volts and speed ({amp}pp, {f})', { amp: fmtVolt(a.match.amp ?? 0), f: fmtHz(a.match.freq ?? 0) })} on={a.matching} onChange={(matching) => dev.set({ matching })} />}
+      {a.match && !a.match.own && <Toggle label={t('Match its volts and speed ({amp}pp, {f})', { amp: fmtVolt(a.match.amp ?? 0), f: fmtHz(a.match.freq ?? 0) })} on={a.matching} onChange={(matching) => dev.set({ matching })} />}
     </>
   );
 }

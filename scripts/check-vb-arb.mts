@@ -9,7 +9,9 @@ import { arbBytes, arbFit, arbMinHz, arbPoints, arbRate, ARB_MAX } from '../src/
 import { connect, disconnect, playArb, scopeData, setArb, setTab, uploadArb, vbBodeSweep } from '../src/vb/io/index.ts';
 import { genLevels, genMaxHz, screenWindow } from '../src/vb/model.ts';
 import { patchVbChannel, useVb } from '../src/vb/store.ts';
-import { presetWave, traceWave } from '../src/wave.ts';
+import { PATTERN_DEFAULT } from '../src/arbPatterns.ts';
+import { frameWave, uart } from '../src/decode.ts';
+import { patternWave, presetWave, traceWave } from '../src/wave.ts';
 
 const vb = useVb.getState;
 
@@ -108,13 +110,27 @@ setArb({ pending: tr.points, match: { amp: 1 }, matching: false });
 await step('without them', uploadArb, [1, 0, 0, 0]);
 assert.equal(vb().gen.amp, 23);
 
+// A decoder test pattern: its frequency goes with it whatever the trace's switch says, the levels stay; read from CH2's trace.
+const hello = patternWave(PATTERN_DEFAULT, { max: ARB_MAX, maxRate: 125e6, step: 0 });
+assert.ok('points' in hello);
+await step('logic levels', () => vb().patch('gen', { amp: 3.3, offset: 1.65 }), [0, 1, 0, 0]);
+setArb({ pending: hello.points, match: { freq: hello.freq, own: true }, matching: false });
+await step('a pattern', uploadArb, [1, 0, 0, 0]);
+agree('a pattern');
+near(vb().gen.freq, 9600 / 70, 1e-5, 'its own frequency');
+assert.deepEqual([vb().gen.amp, vb().gen.offset, 'own' in vb().gen], [3.3, 1.65, false]);
+patchVbChannel(1, { vdiv: 1 });
+vb().patch('scope', { tdiv: 2e-3, trig: { ...vb().scope.trig, src: 1, level: 1.65 } });
+const text = () => { const f = scopeData.traces.find((x) => x.ch === 1)?.frame, w = f && frameWave(f, 1.65, 1); return w ? uart(w, { baud: 9600, bits: 8, parity: 'none', idleLow: false }).rows : []; };
+await until(() => text().some((x) => x.text === 'Hello' && !x.bad), 'Hello read back');
+
 // A standard shape gets every level (the device would go back to its 5 Vpp); Arbitrary again sends the panel's waveform.
 await step('levels down', () => vb().patch('gen', { amp: 0.4, offset: 0.1 }), [0, 1, 0, 0]);
 await step('Square', () => vb().patch('gen', { shape: 'Square' }), [0, 0, 0, 1]);
 assert.deepEqual([fake.arb.on, fake.arb.codes.length, fake.gen.shape, fake.gen.amp, fake.gen.offset, fake.gen.freq], [false, 0, 1, 0.4, 0.1, vb().gen.freq]);
 await step('Arbitrary again', playArb, [1, 1, 0, 0]);
 agree('again');
-isWave(played(), tr.points, 'the one before');
+isWave(played(), hello.points, 'the one before');
 
 // More points than the frequency allows: it goes down.
 await step('fast', () => vb().patch('gen', { freq: 200e3 }), [0, 0, 1, 0]);

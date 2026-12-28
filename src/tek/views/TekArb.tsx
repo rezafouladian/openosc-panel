@@ -7,7 +7,7 @@ import { t } from '../../i18n';
 import { Btn, Panel, Row } from '../../ui';
 import { ArbEditor, type ArbDev } from '../../views/ArbEditor';
 import { traceWave } from '../../wave';
-import { afgMatch, ARB_MAX, ARB_RATE } from '../arb';
+import { afgMatch, ARB_MAX, ARB_RATE, ARB_STEP } from '../arb';
 import * as tek from '../io';
 import { viewWindow } from '../model';
 import { useTek } from '../store';
@@ -17,7 +17,7 @@ export function TekArbEditor() {
   // The scope's own waveform first: opening the page replaces nothing.
   useEffect(() => { if (!useTek.getState().arb.loaded) void tek.loadArb(); }, []);
   const dev: ArbDev = {
-    get: () => useTek.getState().arb, set: tek.setArb, max: ARB_MAX, file: 'tektronix',
+    get: () => useTek.getState().arb, set: tek.setArb, max: ARB_MAX, maxRate: ARB_RATE, step: ARB_STEP, file: 'tektronix',
     // Each channel's last capture, the references.
     traces: () => [
       ...tek.scopeData.traces.map(({ ch, frame }) => ({ id: `c${ch}`, label: `CH${ch + 1}`, frame })),
@@ -25,8 +25,9 @@ export function TekArbEditor() {
     ],
     ofTrace: (f, n) => { const s = useTek.getState(); return traceWave(f, viewWindow(s.scope, tek.scopeData.record), n, afgMatch(s.afg.load)); },
     onUpload: () => void tek.uploadArb(), onRead: () => void tek.loadArb(),
-    hint: (n) => (n * freq > ARB_RATE ? t('Above {f} the generator leaves points out: it plays {rate} a second.', { f: fmtHz(ARB_RATE / n), rate: fmtHz(ARB_RATE).replace('Hz', 'S') }) : null),
+    hint: (n, f = freq) => (n * f > ARB_RATE ? t('Above {f} the generator leaves points out: it plays {rate} a second.', { f: fmtHz(ARB_RATE / n), rate: fmtHz(ARB_RATE).replace('Hz', 'S') }) : null),
     words: {
+      pattern: t('The panel\'s UART decoder reads UART, and SBUS as 100000 baud with even parity, idle low. IR is for another instrument.'),
       on: t('on the scope'), read: t('Read the scope\'s waveform again, after a change made there'),
       upload: t('Upload replaces the waveform in the scope\'s edit memory, which it keeps when switched off. If the output is on, it plays at once.'),
     },
