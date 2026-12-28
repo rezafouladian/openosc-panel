@@ -2,10 +2,10 @@
 // ways, and through the real bridge to the simulator (scripts/tek-fake-bustrig.mts): every kind, condition and word set
 // and read back, a decoder's edit followed, a bus of the scope's own left alone. Run: `npm run check`.
 import { assert, passed } from './assert.mts';
-import { bitsWave, levelOf, uartBits } from './bus-signals.mts';
+import { bitsWave, uartBits } from './bus-signals.mts';
 import { until } from './fake-device.mts';
 import { FakeTek, bridgedTek } from './tek-fake.mts';
-import { BUS_DEFAULTS, NO_BUSES, type TekBus } from '../src/tek/bus.ts';
+import { NO_SERIAL, SERIAL_DEFAULTS, type SerialBus } from '../src/serialBus.ts';
 import { BUS_TRIG_INITIAL, busLevels, busTrigCommands, busTrigOf, busTrigQuery, idBits, mostWords, noTrigger, patternOf, patternText, sameBus, trigKinds, whichBus, withBus, wordBits, type BusCond, type BusOn, type BusQual, type TekBusTrig } from '../src/tek/busTrig.ts';
 import { setBus, startBusTrigger } from '../src/tek/io/buses.ts';
 import { connect, disconnect, scopeData } from '../src/tek/io/index.ts';
@@ -16,7 +16,7 @@ import { tekHandles } from '../src/tek/views/tekHandles.ts';
 import { trigText } from '../src/tek/views/tekText.ts';
 
 const any = (n: number) => 'X'.repeat(n);
-const on = (b: TekBus, cond: Partial<BusCond> = {}): TekBusTrig => { const t = withBus(BUS_TRIG_INITIAL, b); return { ...t, cond: { ...t.cond, ...cond } }; };
+const on = (b: SerialBus, cond: Partial<BusCond> = {}): TekBusTrig => { const t = withBus(BUS_TRIG_INITIAL, b); return { ...t, cond: { ...t.cond, ...cond } }; };
 
 // ---------------------------------------------------------------- hex and the scope's patterns
 {
@@ -38,7 +38,7 @@ const on = (b: TekBus, cond: Partial<BusCond> = {}): TekBusTrig => { const t = w
 
 // ---------------------------------------------------------------- commands and answers
 {
-  const { uart, lin, can, i2c, spi } = BUS_DEFAULTS;
+  const { uart, lin, can, i2c, spi } = SERIAL_DEFAULTS;
   const T = 'TRIGger:A:BUS:B1:';
   assert.deepEqual(busTrigCommands(null, on({ ...uart, src: 3, baud: 115_200 }, { on: 'data', data: '01010110' })), [
     'TRIGger:A:BUS:SOUrce B1', 'BUS:B1:TYPe RS232C', 'BUS:B1:RS232C:TX:SOUrce OFF', 'BUS:B1:RS232C:RX:SOUrce CH4', 'BUS:B1:RS232C:BITRate 115200', 'BUS:B1:RS232C:DATABits 8', 'BUS:B1:RS232C:PARity NONe',
@@ -103,8 +103,8 @@ patchTekTrig({ type: 'edge' });
 await until(() => fake.trig.type === 'EDGE', 'edge again');
 
 // A decoder picked: set up on the scope as B1, its level halfway up the trace.
-fake.bus = { every: 5e-3, from: -1e-3, level: { 0: (t) => levelOf(bitsWave(uartBits([0x54, 0x65, 0x6b]), 1 / 38_400, { t0: -1, end: 1 }), t) } };
-tek().set({ buses: NO_BUSES.map((_, i) => (i === 1 ? { ...BUS_DEFAULTS.uart, baud: 38_400 } : null)) });
+fake.bus = { every: 5e-3, from: -1e-3, waves: { 0: bitsWave(uartBits([0x54, 0x65, 0x6b]), 1 / 38_400, { t0: -1, end: 1 }) } };
+tek().set({ buses: NO_SERIAL.map((_, i) => (i === 1 ? { ...SERIAL_DEFAULTS.uart, baud: 38_400 } : null)) });
 await until(() => scopeData.decoded[0]?.rows[0]?.data === '54 65 6B', 'decoded');
 patchTekTrig({ levels: tek().scope.trig.levels.map((v, k) => (k ? v : 0)) });
 startBusTrigger();
@@ -114,15 +114,15 @@ await sleep(60);
 assert.ok(sameBus(tek().buses[1], tek().scope.busTrig.bus), 'and read back as that decoder');
 
 // Its settings changed in the Decode section go along; another decoder's do not.
-setBus(1, { ...BUS_DEFAULTS.uart, baud: 9600, parity: 'even', thr: 1.1 });
-setBus(2, { ...BUS_DEFAULTS.lin, src: 0 });
+setBus(1, { ...SERIAL_DEFAULTS.uart, baud: 9600, parity: 'even', thr: 1.1 });
+setBus(2, { ...SERIAL_DEFAULTS.lin, src: 0 });
 await until(() => b1.num['RS232C:BITRate'] === 9600 && b1.word['RS232C:PARity'] === 'EVEN' && fake.trig.levels[0] === 1.1, 'followed');
 assert.equal(b1.word.TYPe, 'RS232C');
 
 // Every kind with every condition and word, taken and read back as set (each was tried on the MDO3104).
-const { uart, lin, can, i2c, spi } = BUS_DEFAULTS, D = (k: number) => DIG_SRC + k;
+const { uart, lin, can, i2c, spi } = SERIAL_DEFAULTS, D = (k: number) => DIG_SRC + k;
 const QUALS: BusQual[] = ['EQ', 'UNEQ', 'LESS', 'LESSEQ', 'MORE', 'MOREEQ'];
-const CASES: [TekBus, BusOn[], Partial<BusCond>[]][] = [
+const CASES: [SerialBus, BusOn[], Partial<BusCond>[]][] = [
   [{ ...uart, src: D(3), bits: 7, parity: 'odd', idleLow: true }, ['start', 'data', 'end'], [{ eop: 'NUL' }, { eop: 'CR' }, { eop: 'SP' }, { eop: 'XFF' }]],
   [{ ...uart, src: 3, bits: 9, baud: 1_000_000 }, ['data'], [{}]],
   [{ ...lin, src: 2, sum: '1', idleLow: true }, ['sync', 'id', 'data', 'iddata', 'error', 'wake', 'sleep'], [...QUALS, 'IN' as const, 'OUT' as const].map((qual, i) => ({ qual, err: (['SYNC', 'PAR', 'CH'] as const)[i % 3] }))],

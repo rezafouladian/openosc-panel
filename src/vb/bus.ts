@@ -7,6 +7,7 @@
 // A parallel bus's blob is only its lines (compression 1: bit i's line at byte i): the panel builds its values from
 // the capture's lines (parallelOf), and needs no zoom read for it.
 import { logicBit, type BusMark, type BusWord } from '../lanes';
+import type { SerialKind } from '../serialBus';
 import { digName, parseLines, type VbLogic } from './model';
 import { ENUMS } from './schema';
 
@@ -39,9 +40,9 @@ export const PAR_LINES = 32;
 export const SPI_BITS = { min: 4, max: 32 } as const;
 // The SPI decoder takes a chip-select line in either framing (an empty one: −375902, live VB-8034).
 export const busLines = (b: VbBus) => (b.kind === 'spi' ? [b.clk, b.data, b.cs] : b.kind === 'i2c' ? [b.sda, b.scl] : b.clk === null ? b.lines : [...b.lines, b.clk]);
-const TAG: Record<VbBusKind, string> = { spi: 'SPI', i2c: 'I2C', par: 'PAR' };
+const TAG: Record<VbBusKind | SerialKind, string> = { spi: 'SPI', i2c: 'I2C', par: 'PAR', uart: 'UART', lin: 'LIN', can: 'CAN' };
 // A slot's name: the one typed (`names`, the panel's own: the device has none), else its protocol and number.
-export const busTag = (kind: VbBusKind, slot: number, names: readonly string[]) => names[slot] || `${TAG[kind]} ${slot + 1}`;
+export const busTag = (kind: VbBusKind | SerialKind, slot: number, names: readonly string[]) => names[slot] || `${TAG[kind]} ${slot + 1}`;
 const NAME_MAX = 16;
 export const asBusName = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim();
 // Kept in the browser (viewPrefs.ts): a name a slot, '' without one.

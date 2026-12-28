@@ -11,7 +11,9 @@ import { CH_MATH_OFF, type ChMath, type Interp } from '../frame';
 import { METER_LOG, type MeterLogState } from '../meterLog';
 import type { CursorMode, FftScale, SaveState, XyStyle } from '../store';
 import { dropMark } from '../scopeAnalysis';
+import { NO_SERIAL, type SerialBuses } from '../serialBus';
 import { BUS_SLOTS, busNamesOf, type VbBus, type VbBuses } from './bus';
+import { savedVbSerial } from './serial';
 import { ANALYSIS_VIEW, keepView, oneOf, PLOT_VIEW } from '../viewPrefs';
 import { WAVE_EDIT, type WaveEdit } from '../wave';
 import { BUS_FORM, DIG_INITIAL, PIN_GROUPS, type BusForm, type VbDig, type VbXfer } from './dig';
@@ -85,6 +87,7 @@ export type VbState = BodeKept & {
   // The readouts under the scope (`${source}:${readout}`: source 0–3 a channel, 4 MATH; meas.ts MEAS_KEYS), in the
   // picker's order, at most VB_MEAS_MAX; measPicking: the picker is open.
   measPicks: string[]; measPicking: boolean;
+  serial: SerialBuses; // the panel's own bus decoders (serial.ts), in the slots the device's leave free
   busNames: string[]; // the bus decoders' names, a slot each ('': by its protocol): the panel's own
   busPick: { slot: number; t: number; end: number } | null; // the decoded message marked on the lanes (io/scope.ts pickMessage)
   measMark: string | null; // the pick whose markers the trace shows (scopeAnalysis.ts)
@@ -158,7 +161,7 @@ export const VB_INITIAL = {
   dig: DIG_INITIAL,
   digHeld: PIN_GROUPS.map(() => false),
   digLevels: null,
-  busNames: Array<string>(BUS_SLOTS).fill(''),
+  serial: NO_SERIAL, busNames: Array<string>(BUS_SLOTS).fill(''),
   busForm: BUS_FORM, busBusy: false, xfers: [],
   bode: CHAN_BODE,
   bodeCursors: false,
@@ -179,7 +182,7 @@ export const useVb = create<VbState>((set) => ({
 }));
 
 // The view settings kept across reloads and connections (viewPrefs.ts).
-export const vbView = keepView(useVb, 'openosc-panel-vb-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW, fftDevWin: oneOf(DEV_WINDOWS), phosphor: oneOf([true, false]), phosLevel: oneOf(PHOS_LEVELS), busNames: busNamesOf });
+export const vbView = keepView(useVb, 'openosc-panel-vb-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW, fftDevWin: oneOf(DEV_WINDOWS), phosphor: oneOf([true, false]), phosLevel: oneOf(PHOS_LEVELS), busNames: busNamesOf, serial: savedVbSerial });
 useVb.subscribe(dropMark);
 useVb.subscribe((s) => { if (s.dbRef !== null && s.dmm.func !== 'ACV') s.set({ dbRef: null }); });
 

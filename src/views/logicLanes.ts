@@ -2,6 +2,25 @@
 // that is on, high and low as two heights, labelled on the left; the divisions and the trigger's time. Pure drawing.
 import { colors } from '../theme';
 import { logicBit, type Logic } from '../lanes';
+import type { CursorMode } from '../store';
+import { fitCanvas } from '../ui';
+import { hasT } from './cursors';
+import { drawCursors } from './scopeCanvas';
+
+// `n` equal lanes on the plot's time axis (win: the time it shows, in `divs` divisions) with the trigger's time and the
+// A/B cursors' time lines, their content by `draw`.
+type View = { cursors: CursorMode; cur: Omit<Parameters<typeof drawCursors>[3], 'drag'> };
+export function drawLanes(c: HTMLCanvasElement, n: number, win: { t0: number; span: number }, divs: number, view: View, draw: (g: CanvasRenderingContext2D, W: number, lane: number, X: (t: number) => number, dpr: number) => void) {
+  const { g, W, H, dpr } = fitCanvas(c);
+  g.fillStyle = colors().plot;
+  g.fillRect(0, 0, W, H);
+  if (!n) return;
+  const lane = H / n, X = (t: number) => ((t - win.t0) / win.span) * W;
+  laneGrid(g, W, H, Array.from({ length: n - 1 }, (_, i) => (i + 1) * lane), divs, dpr);
+  trigLine(g, X(0), H, dpr);
+  draw(g, W, lane, X, dpr);
+  if (hasT(view.cursors)) drawCursors(g, W, H, { ...view.cur, drag: null }, 'T', dpr, false);
+}
 
 // Each of `lines` (line numbers) in a lane of `lane` device px from the top; X: a time (s from the trigger) to x.
 export function drawLines(g: CanvasRenderingContext2D, W: number, lines: number[], lane: number, lg: Logic | null, X: (t: number) => number, label: (k: number) => string, dpr: number) {

@@ -14,7 +14,16 @@ export function cut(w: Wave, t0: number, end: number): Wave {
   const before = w.edges.filter((t) => t <= t0).length;
   return { t0, end, first: w.first ^ (before & 1), edges: w.edges.filter((t) => t > t0 && t < end) };
 }
-export const levelOf = (w: Wave, t: number) => w.first ^ (w.edges.filter((e) => e <= t).length & 1);
+const levelOf = (w: Wave, t: number) => w.first ^ (w.edges.filter((e) => e <= t).length & 1);
+
+// What a simulator plays in place of its own signals: levels of the sources given (0–3 the channels, 4 + k line k), from
+// `from` on and repeated every `every` s.
+export type Played = { every: number; from: number; waves: Record<number, Wave> };
+export const VOLTS = 3.3; // of a channel's high level
+export function playedAt(p: Played | null, k: number, t: number): number | undefined {
+  const w = p?.waves[k];
+  return p && w ? levelOf(w, p.from + ((((t - p.from) % p.every) + p.every) % p.every)) : undefined;
+}
 
 const ones = (n: number) => Array<number>(n).fill(1), zeros = (n: number) => Array<number>(n).fill(0);
 const lsb = (v: number, n: number) => Array.from({ length: n }, (_, i) => (v >> i) & 1);

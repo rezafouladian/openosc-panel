@@ -6,6 +6,8 @@ import { analysisDefaults, dropMark, XY_OFF, type AnalysisState, type XyState } 
 import type { Persist } from '../device';
 import type { Interp } from '../frame';
 import { ANALYSIS_VIEW, keepView, PLOT_VIEW } from '../viewPrefs';
+import { NO_SERIAL, serialSources, type SerialBus, type SerialBuses } from '../serialBus';
+import { savedBuses } from './bus';
 import type { SdsScope } from './model';
 
 type SdsLinkState = 'disconnected' | 'connecting' | 'connected';
@@ -24,6 +26,7 @@ export type SdsState = AnalysisState & XyState & {
   persist: Persist;
   back: number;
   historySeq: number;
+  buses: SerialBuses; // the panel's bus decoders (../serialBus.ts), nothing the scope knows of
   zoom: { factor: number; center: number }; // local zoom, center as fraction of the screen
   patch: (p: Partial<SdsScope>) => void;
   set: (p: Partial<SdsState>) => void;
@@ -48,6 +51,7 @@ export const SDS_INITIAL = {
   sweep: 'AUTO' as const,
   interp: 'sinc' as const,
   persist: 0 as Persist, back: 0, historySeq: 0,
+  buses: NO_SERIAL,
   zoom: { factor: 1, center: 0.5 },
   ...XY_OFF,
   ...analysisDefaults(),
@@ -60,13 +64,19 @@ export const useSds = create<SdsState>((set) => ({
 }));
 
 // The view settings kept across reloads and connections (viewPrefs.ts).
-export const sdsView = keepView(useSds, 'openosc-panel-sds-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW });
+export const sdsView = keepView(useSds, 'openosc-panel-sds-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW, buses: savedBuses });
 useSds.subscribe(dropMark);
 
 export const patchSdsChannel = (k: number, p: Partial<SdsScope['ch'][number]>) => {
   const s = useSds.getState();
   s.patch({ ch: s.scope.ch.map((c, i) => (i === k ? { ...c, ...p } : c)) });
 };
+// A slot's bus (null: none), with its channels turned on: only a trace that is read decodes.
+export function setSdsBus(slot: number, b: SerialBus | null) {
+  const s = useSds.getState(), src = b ? serialSources(b) : [];
+  s.set({ buses: s.buses.map((x, i) => (i === slot ? b : x)) });
+  if (src.some((k) => !s.scope.ch[k].on)) s.patch({ ch: s.scope.ch.map((c, k) => (src.includes(k) ? { ...c, on: true } : c)) });
+}
 export const patchSdsTrig = (p: Partial<SdsScope['trig']>) => {
   const s = useSds.getState();
   s.patch({ trig: { ...s.scope.trig, ...p } });

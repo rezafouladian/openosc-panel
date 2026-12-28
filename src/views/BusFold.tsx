@@ -1,4 +1,4 @@
-// The Decode fold's frame (VirtualBench, Tektronix): the buses' summary, the slot picked and its protocol; the bus's own
+// The Decode fold's frame (VirtualBench, Tektronix, SDS): the buses' summary, the slot picked and its protocol; the bus's own
 // settings under it.
 import { t } from '../i18n';
 import { Row, Seg } from '../ui';

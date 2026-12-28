@@ -1,4 +1,4 @@
-// The decoded messages of the capture shown, as a table (VirtualBench, Tektronix): a row each in time order, of every
+// The decoded messages of the capture shown, as a table (VirtualBench, Tektronix, SDS): a row each in time order, of every
 // bus or of one, or the text they carry. With onPick a row finds its message on the plot.
 import { clsx } from 'clsx';
 import { useState } from 'react';

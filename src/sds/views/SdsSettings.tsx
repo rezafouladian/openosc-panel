@@ -9,6 +9,7 @@ import { FIELD, LevelField, StepField, typed } from '../../views/ScopeFields';
 import { useFolds } from '../../views/ScopeRun';
 import { ATTENS, COUPLINGS, depthNames, DIVS_X, TDIVS, vdivs, type SdsScope } from '../model';
 import { patchSdsChannel, patchSdsTrig, useSds } from '../store';
+import { sdsDecode } from './SdsDecode';
 import { levelRange, trigAt } from './sdsHandles';
 
 const get = useSds.getState;
@@ -26,6 +27,7 @@ export function Sidebar({ api, missing }: { api: ReturnType<typeof chanMathApi>;
     <aside className={`min-w-0 space-y-3 ${SIDE}`}>
       {s.scope.ch.map((_, i) => <Channel key={i} i={i} {...fold(`ch${i}`)} />)}
       <ChanMathFold m={s.math} r={s.mathR} n={s.scope.ch.length} missing={missing} api={api} {...fold('math')} />
+      <sdsDecode.Fold {...fold('dec')} />
       <Horizontal {...fold('hor')} />
       <Trigger {...fold('trig')} />
     </aside>

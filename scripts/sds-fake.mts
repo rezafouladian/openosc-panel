@@ -6,6 +6,7 @@
 // Only the commands the panel sends are known; any other leaves an undefined-header error (SYST:ERR?).
 // Standalone: node --import ./scripts/ts-resolve.mjs scripts/sds-fake.mts   (listens on 127.0.0.1:5025)
 import { pathToFileURL } from 'node:url';
+import { playedAt, VOLTS, type Played } from './bus-signals.mts';
 import { serveLines, serveOn } from './fake-net.mts';
 import { FakeUsbTmc, type TmcSession } from './fake-usbtmc.mts';
 
@@ -45,6 +46,11 @@ export class FakeSds {
     { on: true, vdiv: 1, ofst: 0, cpl: 'D1M', attn: 1, bwl: false },
   ];
   wfsu = { sp: 1, np: 0, fp: 0 };
+  bus: Played | null = null; // bus traffic in place of its own signals
+  private signal(k: number, t: number) {
+    const level = playedAt(this.bus, k, t);
+    return level === undefined ? SIGNALS[k](t) : VOLTS * level;
+  }
   errors: string[] = [];
   got: string[] = [];
   forced = 0;
@@ -78,7 +84,7 @@ export class FakeSds {
     const n = this.record(), sp = Math.max(1, this.wfsu.sp), count = this.wfsu.np > 0 ? Math.min(this.wfsu.np, Math.ceil((n - this.wfsu.fp) / sp)) : Math.ceil((n - this.wfsu.fp) / sp);
     const c = this.ch[k], t0 = this.trdl - 7 * this.tdiv, out = Buffer.alloc(count);
     for (let j = 0; j < count; j++) {
-      const i = this.wfsu.fp + j * sp, v = SIGNALS[k](t0 + i / this.sara);
+      const i = this.wfsu.fp + j * sp, v = this.signal(k, t0 + i / this.sara);
       const code = Math.round((v + c.ofst) / (c.vdiv / 25));
       // The ADC's end codes past the screen: ±124 on the live scope (bytes 124 and 131: below 0, code + 255).
       const at = Math.max(-124, Math.min(124, code));

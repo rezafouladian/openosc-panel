@@ -45,7 +45,7 @@ assert.deepEqual([busTag('spi', 0, ['Flash']), busTag('spi', 0, ['']), busTag('i
 const row = { slot: 0, t: 0, end: 1, id: '', data: 'A5', text: '', bad: '' as const };
 assert.equal(messagesCsv([row], () => 'a,"b"')![1], '0.000000000e+0,"a,""b""",,A5,"",\n', 'a name with a comma or a quote');
 assert.deepEqual(vb().busNames, ['Flash chip', '', 'x'.repeat(16), ''], 'kept over a reload, made good');
-assert.deepEqual(vbLanes([BUS_DEFAULTS.spi, BUS_DEFAULTS.i2c, null, null], null, vb().busNames).map((l) => l.label), ['Flash chip', 'I2C 2']);
+assert.deepEqual(vbLanes({ buses: [BUS_DEFAULTS.spi, BUS_DEFAULTS.i2c, null, null], serial: vb().serial, names: vb().busNames }, null, []).map((l) => l.label), ['Flash chip', 'I2C 2']);
 
 // ---------------------------------------------------------------- the sample rate
 assert.deepEqual([1e9, 15.26e3, 1e4, 2e9, NaN, null, '1'].map(logicRateOk), [true, true, false, false, false, false, false]);

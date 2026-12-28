@@ -8,7 +8,7 @@ import { errorToast } from '../../io/errors';
 import type { Frame } from '../../frame';
 import { lanesCsv, type Logic } from '../../lanes';
 import { acqQuery, bytesFor, acqOf, AFG_QUERY, CH_ANSWERS, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_ANSWERS, DIG_QUERY, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, horizOf, lineName, partRange, preamble, preambleFits, settingCommands, turned, unscaled, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope, eventCode, MATH_REFUSED } from '../model';
-import { decodedCsv } from '../bus';
+import { serialCsv } from '../../serialBus';
 import { BUS_WHICH, busTrigOf, busTrigQuery, BUS_TRIG_INITIAL, trigKinds, whichBus, type TekBusTrig } from '../busTrig';
 import { isMathCommand, MATH_ANSWERS, MATH_QUERY, mathCommands, mathOf } from '../math';
 import { DIG_LINES, trigAnswers, trigOf, trigQuery } from '../trig';
@@ -742,7 +742,7 @@ export function disconnect() {
 // lines read under one capture loop pass come from consecutive acquisitions unless the scope ran Single).
 export const csvParts = () => lanesCsv(wholeTraces(), scopeData.logic, (k) => lineName(get().scope.dig, k));
 export function exportDecoded() {
-  const parts = decodedCsv(get().buses, scopeData.decoded);
+  const parts = serialCsv(get().buses, scopeData.decoded);
   if (parts) download(`tektronix-decoded-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));
 }
 export function exportCsv() {

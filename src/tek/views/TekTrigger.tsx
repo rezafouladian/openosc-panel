@@ -9,7 +9,7 @@ import { NumField } from '../../views/NumField';
 import { PatternLine } from '../../views/PatternLine';
 import { Fold } from '../../views/ScopeCapture';
 import { LevelField } from '../../views/ScopeFields';
-import { busSources } from '../bus';
+import { serialSources } from '../../serialBus';
 import { startBusTrigger } from '../io/buses';
 import { lineName, THRESHOLD, thrGroup, type TekScope } from '../model';
 import { patchTekDig, patchTekLevel, patchTekTrig, useTek } from '../store';
@@ -180,7 +180,7 @@ function BusControls({ scope, setNote }: P) {
   const { bus } = scope.busTrig;
   return <>
     <BusTriggerControls setNote={setNote} />
-    {bus && <><Thresholds scope={scope} of={busSources(bus)} /><LevelsHalfway bus={bus} /></>}
+    {bus && <><Thresholds scope={scope} of={serialSources(bus)} /><LevelsHalfway bus={bus} /></>}
   </>;
 }
 

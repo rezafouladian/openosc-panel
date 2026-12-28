@@ -31,7 +31,7 @@ import { offsetDrag } from '../../views/grab';
 import { asLabel, asSeen, bandwidths, DESKEW_MAX, digLabel, DIVS_Y, interpFor, LABEL_MAX, lineName, RECORD_LENGTHS, recordWindow, seenLevel, TDIVS, THRESHOLD, vdivs, viewWindow, zoomScales, type TekChannel, type TekCoupling, type TekScope } from '../model';
 import { patchTekChannel, patchTekDig, patchTekTrig, useTek, type TekState } from '../store';
 import { drawTekLogic } from './tekLogic';
-import { DecodedMessages, DecodeFold, TekBusLanes } from './TekDecode';
+import { tekDecode } from './TekDecode';
 import { DIG_COLOR, LineGroup, ThresholdControls } from '../../views/DigLines';
 import { LaneGrip, laneHeight, useLaneHeight } from '../../views/LaneGrip';
 import { DragHandles } from '../../views/DragHandles';
@@ -82,8 +82,8 @@ export function TekScopeView() {
         {/* X-Y: the point at the pointer, written by the draw loop. */}
         {xy && <p ref={xyp.line} className="min-h-4 font-mono text-[11px] text-muted" aria-live="off" />}
         <LogicLanes />
-        {!xy && <TekBusLanes />}
-        <DecodedMessages />
+        {!xy && <tekDecode.Lanes />}
+        <tekDecode.Messages />
         <Spectrum />
         <Measurements />
       </div>
@@ -288,7 +288,7 @@ function Sidebar() {
       <TekDvmFold />
       {ch.map((_, i) => <ChannelFold key={i} i={i} {...fold(`ch${i}`)} />)}
       {lines > 0 && <DigitalFold {...fold('dig')} />}
-      <DecodeFold {...fold('dec')} />
+      <tekDecode.Fold {...fold('dec')} />
       <TekMathFold {...fold('math')} />
       <HorizontalFold {...fold('hor')} />
       <AcquireFold {...fold('acq')} />

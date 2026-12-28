@@ -1,5 +1,5 @@
-// The Tektronix scope as a PNG, as the VirtualBench's (vb/views/vbPng.ts): the plot, the logic lanes and the spectrum
-// as on screen, then the settings, each channel's frequency and Vpp, MATH, the lines, the references, history,
+// The Tektronix scope as a PNG, as the VirtualBench's (vb/views/vbPng.ts): the plot, the logic and bus lanes and the
+// spectrum as on screen, then the settings, each channel's frequency and Vpp, MATH, the lines, the references, history,
 // persistence and cursors, the spectrum's readouts, and the notes for readings known to be off.
 import { fmtVolt } from '../../format';
 import { t } from '../../i18n';
@@ -11,18 +11,20 @@ import { persistLine } from '../../views/ScopePersist';
 import { scopeData } from '../io';
 import { lineName, viewWindow } from '../model';
 import { useTek, type TekState } from '../store';
+import { tekDecode } from './TekDecode';
 import { dvmText } from './TekDvm';
 import { tekFft } from './TekFft';
 import { tekMathLabel } from './TekMath';
 import { chLabel, cursorCells, timeText, trigText } from './tekText';
 
 // The canvases the views mark (data-tek-png), in this order.
-const MARKS = ['plot', 'lanes', 'buses'] as const;
+const MARKS = ['plot', 'lanes'] as const;
 
 // words: with the spectrum's readouts; the picture-in-picture window has room for the plot's only.
 export function tekShot(words: boolean) {
   const s = useTek.getState(), fft = s.fft && !s.xy ? tekFft.canvas.current : null;
   const canvases = MARKS.flatMap((k) => [...document.querySelectorAll<HTMLCanvasElement>(`canvas[data-tek-png="${k}"]`)]);
+  if (tekDecode.canvas.current) canvases.push(tekDecode.canvas.current);
   if (fft) canvases.push(fft);
   return plotShot(canvases, (add) => {
     const notes = [...sources(add, s), ...view(add, s), ...(words && fft ? spectrum(add) : [])];

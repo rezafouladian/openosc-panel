@@ -1,5 +1,6 @@
 // The Tektronix panel's bus actions: a decoder's settings, and the trigger put on a decoder's bus (../busTrig.ts).
-import { busSources, middleOf, type TekBus } from '../bus';
+import { serialSources, type SerialBus } from '../../serialBus';
+import { middleOf } from '../bus';
 import { busLevels, noTrigger, sameBus, withBus } from '../busTrig';
 import { patchTekTrig, useTek } from '../store';
 import { DIG_SRC, isDigSrc } from '../trig';
@@ -9,8 +10,8 @@ const get = useTek.getState;
 
 // A slot's bus (null: none), with its channels and lines turned on: only what the panel reads decodes.
 // The trigger on this bus goes with it.
-export function setBus(slot: number, b: TekBus | null) {
-  const s = get(), src = b ? busSources(b) : [], { ch, dig, trig, busTrig } = s.scope;
+export function setBus(slot: number, b: SerialBus | null) {
+  const s = get(), src = b ? serialSources(b) : [], { ch, dig, trig, busTrig } = s.scope;
   if (b && trig.type === 'bus' && !noTrigger(b, s.info?.busTrig ?? []) && sameBus(s.buses[slot], busTrig.bus)) {
     s.patch('scope', { busTrig: withBus(busTrig, b), trig: { ...trig, levels: busLevels(b, trig.levels, () => null) } });
   }
@@ -20,9 +21,9 @@ export function setBus(slot: number, b: TekBus | null) {
 }
 
 // Levels halfway up what a bus's channels show; one with nothing to go by keeps its own.
-export const levelsOf = (b: TekBus) => { const { scope } = get(); return busLevels(b, scope.trig.levels, (ch) => middleOf(ch, scopeData.traces, scope)); };
+export const levelsOf = (b: SerialBus) => { const { scope } = get(); return busLevels(b, scope.trig.levels, (ch) => middleOf(ch, scopeData.traces, scope)); };
 // The trigger on decoder `b`.
-export function trigOn(b: TekBus) {
+export function trigOn(b: SerialBus) {
   const { scope, patch } = get();
   patch('scope', { busTrig: withBus(scope.busTrig, b), trig: { ...scope.trig, type: 'bus', levels: levelsOf(b) } });
 }

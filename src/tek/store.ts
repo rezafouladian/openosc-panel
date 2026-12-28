@@ -11,7 +11,8 @@ import type { MeterSaved } from '../store';
 import { analysisDefaults, dropMark, XY_OFF, type AnalysisState, type XyState } from '../scopeAnalysis';
 import { ANALYSIS_VIEW, keepView, PLOT_VIEW } from '../viewPrefs';
 import { ARB_INITIAL, type TekArb } from './arb';
-import { NO_BUSES, savedBuses, type TekBus, type TekBuses } from './bus';
+import { NO_SERIAL, type SerialBus, type SerialBuses } from '../serialBus';
+import { savedBuses } from './bus';
 import { BUS_TRIG_INITIAL } from './busTrig';
 import { type TekAfg, type TekChannel, type TekDig, type TekDvm, type TekDvmReading, type TekScope, type TekVia } from './model';
 import { DIG_LINES, TRIG_INITIAL, type TekTrig } from './trig';
@@ -22,7 +23,7 @@ type TekLink = 'disconnected' | 'connecting' | 'connected';
 // bandwidth: Hz, the scope's full; link: VXI-11, socket server or USBTMC
 // lines: digital lines (0 without the MSO option); afg: the AFG option (*OPT?), with AUX OUT's choice of it; dvm: the
 // DVM option; rf: an MDO's spectrum analyzer, its highest frequency (Hz, 0 without one); busTrig: the buses it triggers on
-type TekInfo = { maker: string; model: string; serial: string; fw: string; channels: number; lines: number; bandwidth: number; via: TekVia; link: string; afg: boolean; dvm: boolean; rf: number; busTrig: TekBus['kind'][] };
+type TekInfo = { maker: string; model: string; serial: string; fw: string; channels: number; lines: number; bandwidth: number; via: TekVia; link: string; afg: boolean; dvm: boolean; rf: number; busTrig: SerialBus['kind'][] };
 // The pages: the scope, the spectrum analyzer (MDO), the DVM, the AFG with AUX OUT and the Bode
 // sweep of the two together (each only with its option).
 export type TekPage = 'scope' | 'spectrum' | 'dvm' | 'afg' | 'bode';
@@ -53,7 +54,7 @@ export type TekState = AnalysisState & XyState & BodeKept & MeterSaved<TekDvm> &
   // The plot, view-only: interpolation, persistence (ms, 0 off), the capture shown (0 the scope's own, k ≥ 1 the k-th
   // before it: io/captures.ts), and refSeq, bumped as a reference or the persistence image changes.
   interp: Interp; persist: Persist; back: number; refSeq: number;
-  buses: TekBuses; // the panel's bus decoders (bus.ts), nothing the scope knows of
+  buses: SerialBuses; // the panel's bus decoders (../serialBus.ts), nothing the scope knows of
   trigState: string; // TRIGger:STATE?: ARMED, AUTO, READY, SAVE or TRIGGER
   patch: <K extends 'scope' | 'afg' | 'dvm' | 'rf'>(k: K, p: Partial<TekState[K]>) => void;
   set: (p: Partial<TekState>) => void;
@@ -83,7 +84,7 @@ export const TEK_INITIAL = {
   bode: CHAN_BODE, bodeCursors: false, bodeRestored: {},
   tab: 'scope' as TekPage,
   frameSeq: 0,
-  interp: 'sinc' as Interp, persist: 0 as Persist, back: 0, refSeq: 0, buses: NO_BUSES,
+  interp: 'sinc' as Interp, persist: 0 as Persist, back: 0, refSeq: 0, buses: NO_SERIAL,
   trigState: '',
   ...XY_OFF,
   ...analysisDefaults(),

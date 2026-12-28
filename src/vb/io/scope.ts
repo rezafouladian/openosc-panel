@@ -15,6 +15,8 @@ import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { BW_LIMIT, CHANNEL_NAMES, DIVS_X, MIN_PRETRIGGER, deepRescale, deepWindow, nextTdiv, nextVbZoom, pickRate, PROBES, rangeFor, readLogic, readTraces, scopeCsv, screenWindow, viewOn, TARGET_POINTS, TDIVS, VDIVS, type ScopeRead, type VbLogic, type VbRefs, type VbTrace, type VbZoomAct } from '../model';
 import { messagesCsv } from '../../busRows';
 import { busTag, withParallel, type VbDecoded } from '../bus';
+import { serialMessages, type BusDecode } from '../../serialBus';
+import { decodeVbSerial, kindAt } from '../serial';
 import { vbMessages } from '../busRows';
 import { deepRate, mainRead, readThumb, THUMB_POINTS, zoomScopeArgs, type VbThumb } from '../deep';
 import type { VbPhosphor } from '../phosphor';
@@ -41,7 +43,8 @@ const READ_MS = 30_000; // a slow timebase's record over USB takes seconds
 export const scopeData = {
   captures: 0, // captures recorded (not a stopped one shown again): the status bar's frames/s
   traces: [] as VbTrace[], math: null as Frame | null, meas: new Map<number, Meas>(), marks: new Map<number, Marks>(), stats: new Map<string, MeasStat>(), logic: null as VbLogic | null,
-  buses: null as VbDecoded[] | null, thumb: null as VbThumb | null, // thumb: deep memory's whole record (the overview bar)
+  buses: null as VbDecoded[] | null, decoded: [] as BusDecode[], // the device's bus decoders, and the panel's own (serial.ts)
+  thumb: null as VbThumb | null, // thumb: deep memory's whole record (the overview bar)
   phos: null as VbPhosphor | null, // the device's phosphor image
   refs: [null, null, null, null] as VbRefs, persist: newPersistence(4), history: [] as Capture[],
 };
@@ -110,7 +113,7 @@ export function pickMessage(m: { slot: number; t: number; end: number }) {
   set({ busPick: { slot: m.slot, t: m.t, end: m.end }, ...(deepOf(st) ? {} : { zoom: viewOn(screenWindow(st.scope), m, leastSpan()) }) });
 }
 useVb.subscribe((s, prev) => {
-  if (s.busPick && (s.run || s.link !== 'connected' || s.scopeBack !== prev.scopeBack || s.scope.buses !== prev.scope.buses)) set({ busPick: null });
+  if (s.busPick && (s.run || s.link !== 'connected' || s.scopeBack !== prev.scopeBack || s.scope.buses !== prev.scope.buses || s.serial !== prev.serial)) set({ busPick: null });
 });
 function deepZoom(act: VbZoomAct) {
   const st = get();
@@ -421,7 +424,15 @@ function show(c: Capture) {
   scopeData.thumb = c.thumb;
   scopeData.phos = c.phos;
   analyze(scopeData, get(), viewOf(get()));
+  decodeOwn();
 }
+// The panel's own bus decoders, on the capture shown: again at once when one changes.
+const decodeOwn = () => { scopeData.decoded = decodeVbSerial(get().serial, scopeData, get().scope); };
+useVb.subscribe((s, prev) => {
+  if (s.serial === prev.serial && s.scope.buses === prev.scope.buses) return;
+  decodeOwn();
+  set({ mathSeq: s.mathSeq + 1 });
+});
 
 // ---- Frame history, as the ZOYI's: the last captures (each as read: Read decodes into new arrays), newest last (the
 // held one). Stopped, one is shown in the held one's place (store scopeBack k ≥ 1: the k-th before it), so the plot,
@@ -479,9 +490,9 @@ export function exportScopeCsv() {
 }
 
 // The decoded messages of the capture shown (../busRows.ts), and those as CSV.
-export const shownMessages = () => vbMessages(get().scope.buses, scopeData.buses, scopeData.logic);
+export const shownMessages = () => [...vbMessages(get().scope.buses, scopeData.buses, scopeData.logic), ...serialMessages(scopeData.decoded)].sort((a, b) => a.t - b.t);
 export function exportDecoded() {
-  const { busNames, scope: { buses } } = get(), parts = messagesCsv(shownMessages(), (slot) => busTag(buses[slot]!.kind, slot, busNames));
+  const { busNames, serial, scope: { buses } } = get(), parts = messagesCsv(shownMessages(), (slot) => busTag(kindAt(buses, serial, slot)!, slot, busNames));
   if (parts) download(`virtualbench-decoded-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));
 }
 

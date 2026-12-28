@@ -1,49 +1,67 @@
-// The VirtualBench's bus decoders (../bus.ts): up to four, each SPI or I2C on logic lines, decoded by the device, or
-// parallel (values built from the lines), drawn as lanes under the logic lanes (vbBus.ts). A bus turns its lines on:
-// only lines the device records decode.
+// The VirtualBench's bus decoders: up to four, each SPI or I2C on logic lines, decoded by the device, or parallel
+// (values built from the lines) (../bus.ts), or UART, LIN or CAN on a channel or a line, decoded by the panel
+// (../serial.ts), drawn as lanes under the logic lanes (vbBus.ts). A bus turns its lines and channels on (io/buses.ts).
 import { useState } from 'react';
 import { fmtTime } from '../../format';
 import { t } from '../../i18n';
 import { Refusal, Row, Seg, Select } from '../../ui';
 import { BusFold } from '../../views/BusFold';
 import { BusTable } from '../../views/BusTable';
+import { SerialControls, serialOptions } from '../../views/SerialDecode';
+import { SERIAL_DEFAULTS, type SerialBus } from '../../serialBus';
 import { asBusName, BUS_DEFAULTS, busLines, busTag, PAR_LINES, SPI_BITS, type VbBus, type VbI2c, type VbParallel, type VbSpi } from '../bus';
-import { pickMessage, shownMessages } from '../io';
-import { DIG_LINES, digLabel } from '../model';
+import { pickMessage, scopeData, shownMessages } from '../io';
+import { setDeviceBus, setSerialBus } from '../io/buses';
+import { DIG_LINES, DIG_SRC, digLabel, trigSourceLabel } from '../model';
+import { kindAt, VB_SERIAL } from '../serial';
 import { useVb } from '../store';
 import { FIELD } from '../../views/ScopeFields';
 import { useCaptureLook } from './VbLines';
 import { NumField } from '../../views/NumField';
 import { ARROW } from './vbText';
+import { busCount } from './vbBus';
 
 const get = useVb.getState;
+type Protocol = VbBus['kind'] | (typeof VB_SERIAL)[number] | 'off';
 const IDLE = { min: 10e-9, max: 1 } as const; // s
 
-// A slot's bus (null: none), with its lines turned on.
-function setBus(slot: number, b: VbBus | null) {
-  const s = get().scope, lines = b ? busLines(b) : [];
-  get().patch('scope', { buses: s.buses.map((x, i) => (i === slot ? b : x)), dig: { ...s.dig, on: s.dig.on.map((on, k) => on || lines.includes(k)) } });
-}
-
 export function DecodeFold({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  const buses = useVb((s) => s.scope.buses);
-  const on = useVb((s) => s.scope.dig.on);
-  const names = useVb((s) => s.busNames);
-  const [slot, setSlot] = useState(0);
-  const b = buses[slot], set = (p: Partial<VbBus>) => b && setBus(slot, { ...b, ...p } as VbBus);
-  const off = b ? busLines(b).filter((k) => !on[k]) : [];
+  const buses = useVb((s) => s.scope.buses), serial = useVb((s) => s.serial), names = useVb((s) => s.busNames), [slot, setSlot] = useState(0);
+  const tags = buses.map((_, i) => { const kind = kindAt(buses, serial, i); return kind ? busTag(kind, i, names) : null; });
+  const own = VB_SERIAL.find((k) => !buses[slot] && k === serial[slot]?.kind);
+  const pick = (k: Protocol) => {
+    const mine = VB_SERIAL.find((x) => x === k);
+    if (mine) setSerialBus(slot, { ...SERIAL_DEFAULTS[mine] });
+    else setDeviceBus(slot, k === 'off' ? null : { ...BUS_DEFAULTS[k as VbBus['kind']] });
+  };
   return (
-    <BusFold tags={buses.map((x, i) => x && busTag(x.kind, i, names))} {...{ slot, setSlot, open, onToggle }} protocol={
-      <Seg size="xs" value={b?.kind ?? 'off'} onChange={(k) => setBus(slot, k === 'off' ? null : { ...BUS_DEFAULTS[k] })}
-        options={[{ id: 'off', label: t('Off') }, { id: 'spi', label: 'SPI' }, { id: 'i2c', label: 'I2C' }, { id: 'par', label: t('Parallel') }]} />
+    <BusFold tags={tags} {...{ slot, setSlot, open, onToggle }} protocol={
+      <Select<Protocol> label={t('Protocol')} value={buses[slot]?.kind ?? own ?? 'off'} onChange={pick}
+        options={[{ id: 'off', label: t('Off') }, ...serialOptions(VB_SERIAL), { id: 'i2c', label: 'I2C' }, { id: 'spi', label: 'SPI' }, { id: 'par', label: t('Parallel') }]} />
     }>
-      {b && <Row label={t('Name')}><NameField key={slot} slot={slot} name={names[slot]} /></Row>}
-      {b?.kind === 'spi' && <SpiControls b={b} set={set} />}
-      {b?.kind === 'i2c' && <I2cControls b={b} set={set} />}
-      {b?.kind === 'par' && <ParControls b={b} set={set} />}
-      {off.length > 0 && <Refusal className="text-xs" text={t('{lines} off: the device decodes only lines that are on.', { lines: off.map(digLabel).join(', ') })} />}
+      {tags[slot] && <Row label={t('Name')}><NameField key={slot} slot={slot} name={names[slot]} /></Row>}
+      {buses[slot] ? <DeviceControls b={buses[slot]} slot={slot} /> : serial[slot] && <OwnControls key={`${slot}${own}`} b={serial[slot]} slot={slot} />}
     </BusFold>
   );
+}
+
+function DeviceControls({ b, slot }: { b: VbBus; slot: number }) {
+  const on = useVb((s) => s.scope.dig.on), off = busLines(b).filter((k) => !on[k]), set = (p: Partial<VbBus>) => setDeviceBus(slot, { ...b, ...p } as VbBus);
+  return (
+    <>
+      {b.kind === 'spi' && <SpiControls b={b} set={set} />}
+      {b.kind === 'i2c' && <I2cControls b={b} set={set} />}
+      {b.kind === 'par' && <ParControls b={b} set={set} />}
+      {off.length > 0 && <Refusal className="text-xs" text={t('{lines} off: the device decodes only lines that are on.', { lines: off.map(digLabel).join(', ') })} />}
+    </>
+  );
+}
+
+// The panel's own (../serial.ts).
+function OwnControls({ b, slot }: { b: SerialBus; slot: number }) {
+  const channels = useVb((s) => s.info?.channels ?? 4), said = useVb((s) => (s.frameSeq + s.mathSeq >= -1 ? scopeData.decoded.find((d) => d.slot === slot)?.note : '')) ?? '';
+  const names = Array.from({ length: DIG_SRC + DIG_LINES }, (_, k) => (k >= channels && k < DIG_SRC ? '' : trigSourceLabel(k)));
+  return <SerialControls b={b} names={names} said={said} onChange={(x) => setSerialBus(slot, x)} />;
 }
 
 // The slot's name on the lanes, in the table and in the CSV: committed on Enter or on leaving the field, Escape puts it back.
@@ -65,13 +83,14 @@ function NameField({ slot, name }: { slot: number; name: string }) {
 // The messages of the capture shown; stopped, a row finds its message.
 const SHOWN = { running: 100, stopped: 500 };
 export function DecodedMessages() {
-  return useVb((s) => s.scope.buses.some(Boolean)) ? <Messages /> : null;
+  return useVb((s) => busCount(s.scope.buses, s.serial)) ? <Messages /> : null;
 }
 
 function Messages() {
-  const buses = useVb((s) => s.scope.buses), run = useVb((s) => s.run), picked = useVb((s) => s.busPick), names = useVb((s) => s.busNames);
+  const buses = useVb((s) => s.scope.buses), serial = useVb((s) => s.serial), run = useVb((s) => s.run), picked = useVb((s) => s.busPick), names = useVb((s) => s.busNames);
   useCaptureLook(); // the decodes live in io
-  return <BusTable rows={shownMessages()} tag={(slot) => busTag(buses[slot]!.kind, slot, names)} shown={run ? SHOWN.running : SHOWN.stopped} picked={picked} onPick={run ? undefined : pickMessage}
+  const rows = shownMessages().filter((m) => kindAt(buses, serial, m.slot));
+  return <BusTable rows={rows} tag={(slot) => busTag(kindAt(buses, serial, slot)!, slot, names)} notes={scopeData.decoded.filter((d) => d.note)} shown={run ? SHOWN.running : SHOWN.stopped} picked={picked} onPick={run ? undefined : pickMessage}
     empty={t('No message in this capture. Check the lines and settings, or show a longer time.')} />;
 }
 

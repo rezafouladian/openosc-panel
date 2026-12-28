@@ -196,7 +196,7 @@ function Toolbar() {
 
 // The capture as CSV (every sample of the channels and lines) or the plot as PNG, as the ZOYI's Export menu.
 function VbExport() {
-  const decoding = useVb((s) => s.scope.buses.some(Boolean));
+  const decoding = useVb((s) => busCount(s.scope.buses, s.serial) > 0);
   return (
     <ScopeExportMenu id="vb-scope-export">
       <MenuItem onClick={vb.exportScopeCsv}><ItemText Icon={FileSpreadsheet} label="CSV" hint={t('The whole capture: every sample of the channels and lines on')} /></MenuItem>
@@ -254,7 +254,7 @@ function Handles() {
 
 function LogicLanes() {
   const lines = useVb((s) => s.scope.dig.on.filter(Boolean).length);
-  const buses = useVb((s) => busCount(s.scope.buses));
+  const buses = useVb((s) => busCount(s.scope.buses, s.serial));
   return lines || buses ? <Lanes lines={lines} buses={buses} /> : null;
 }
 
@@ -263,8 +263,8 @@ function Lanes({ lines, buses }: { lines: number; buses: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useChangedDraw(() => {
     const s = get();
-    return { key: [s.frameSeq, s.scope, s.cursors, s.cur, s.zoom, s.busPick, s.busNames, useDev.getState().theme, lines, buses],
-      draw: () => canvas.current && drawLogic(canvas.current, s.scope, vb.scopeData.logic, vb.scopeData.buses, s) };
+    return { key: [s.frameSeq, s.mathSeq, s.scope, s.serial, s.cursors, s.cur, s.zoom, s.busPick, s.busNames, useDev.getState().theme, lines, buses],
+      draw: () => canvas.current && drawLogic(canvas.current, s.scope, vb.scopeData, s) };
   }, [lines, buses]);
   const cursors = useVb((s) => s.cursors), time = hasT(cursors);
   const pointer = usePlotPointer(time ? 'T' : 'OFF');

@@ -1,4 +1,4 @@
-// The messages of decoded buses as rows (VirtualBench, Tektronix): what their table (views/BusTable.tsx) and CSV show.
+// The messages of decoded buses as rows (VirtualBench, Tektronix, SDS): what their table (views/BusTable.tsx) and CSV show.
 import type { BadRow, BusRow } from './decode';
 import { t } from './i18n';
 import { cell, quoted } from './lanes';

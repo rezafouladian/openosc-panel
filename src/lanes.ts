@@ -8,7 +8,7 @@ import type { Frame } from './frame';
 // trigger); dt: the sample period.
 export type Logic = { lines: number[]; stamps: Uint32Array; lo: Uint32Array; hi: Uint32Array; t0: number; dt: number };
 
-// A decoded bus's words (VirtualBench, Tektronix), drawn as boxes on a lane (views/busLanes.ts): from t to end (s from
+// A decoded bus's words (VirtualBench, Tektronix, SDS), drawn as boxes on a lane (views/busLanes.ts): from t to end (s from
 // the trigger), kind its colour.
 export type BusMark = { text: string; kind: 'data' | 'addr' | 'mark' | 'bad' };
 export type BusWord = BusMark & { t: number; end: number };

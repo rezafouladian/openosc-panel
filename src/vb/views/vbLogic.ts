@@ -7,15 +7,17 @@ import { fitCanvas } from '../../ui';
 import { digLabel, DIVS_X, type VbLogic } from '../model';
 import { drawLines, laneGrid, trigLine } from '../../views/logicLanes';
 import type { VbScope, VbState } from '../store';
+import type { BusDecode } from '../../serialBus';
 import type { VbDecoded } from '../bus';
 import { BUS_LANE, drawBusLanes } from '../../views/busLanes';
 import { busCount, vbLanes } from './vbBus';
 import { trigX, viewWindow } from './vbCanvas';
 
+type Shown = { logic: VbLogic | null; buses: VbDecoded[] | null; decoded: BusDecode[] };
 // view: the plot's A/B cursors (their time lines cross the lanes too), zoom, and the message picked in the table (a band).
-export function drawLogic(c: HTMLCanvasElement, s: VbScope, lg: VbLogic | null, dec: VbDecoded[] | null, view: Pick<VbState, 'cursors' | 'cur' | 'zoom' | 'busPick' | 'busNames'>) {
+export function drawLogic(c: HTMLCanvasElement, s: VbScope, { logic: lg, buses: dec, decoded }: Shown, view: Pick<VbState, 'cursors' | 'cur' | 'zoom' | 'busPick' | 'busNames' | 'serial'>) {
   const { g, W, H, dpr } = fitCanvas(c);
-  const col = colors(), lines = s.dig.on.flatMap((on, k) => (on ? [k] : [])), buses = busCount(s.buses);
+  const col = colors(), lines = s.dig.on.flatMap((on, k) => (on ? [k] : [])), buses = busCount(s.buses, view.serial);
   g.fillStyle = col.plot;
   g.fillRect(0, 0, W, H);
   if (!lines.length && !buses) return;
@@ -29,6 +31,6 @@ export function drawLogic(c: HTMLCanvasElement, s: VbScope, lg: VbLogic | null, 
   }
   trigLine(g, trigX(win, W), H, dpr);
   drawLines(g, W, lines, lane, lg, X, digLabel, dpr);
-  drawBusLanes(g, W, busTop, vbLanes(s.buses, dec, view.busNames), X, dpr);
+  drawBusLanes(g, W, busTop, vbLanes({ buses: s.buses, serial: view.serial, names: view.busNames }, dec, decoded), X, dpr);
   if (hasT(view.cursors)) drawCursors(g, W, H, { ...view.cur, drag: null }, 'T', dpr, false);
 }

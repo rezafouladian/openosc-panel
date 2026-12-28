@@ -1,13 +1,14 @@
 // Self-check for the Tektronix panel's bus decoding: the decoders (src/decode.ts) against traffic made by
-// scripts/bus-signals.mts, its settings (src/tek/bus.ts), and the whole way through the real bridge to the simulator.
+// scripts/bus-signals.mts, its settings (src/serialBus.ts, src/tek/bus.ts), and the whole way through the real bridge to the simulator.
 // Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
-import { bitsWave, canBits, cut, i2cWaves, levelOf, linBits, linChecksum, linPid, spiWaves, uartBits } from './bus-signals.mts';
+import { bitsWave, canBits, cut, i2cWaves, linBits, linChecksum, linPid, spiWaves, uartBits } from './bus-signals.mts';
 import { until } from './fake-device.mts';
 import { FakeTek, bridgedTek } from './tek-fake.mts';
 import { can, frameWave, i2c, lin, logicWave, spi, uart, type Decoded, type UartSetup, type Wave } from '../src/decode.ts';
 import { logicRuns } from '../src/lanes.ts';
-import { BUS_DEFAULTS, decodedCsv, NO_BUSES, savedBuses, type TekBus } from '../src/tek/bus.ts';
+import { NO_SERIAL, SERIAL_DEFAULTS, serialCsv, serialMessages, type SerialBus } from '../src/serialBus.ts';
+import { savedBuses } from '../src/tek/bus.ts';
 import { connect, disconnect, scopeData, setRun } from '../src/tek/io/index.ts';
 import { useTek } from '../src/tek/store.ts';
 import { DIG_SRC } from '../src/tek/trig.ts';
@@ -144,9 +145,9 @@ const inOrder = (d: Decoded, w: Wave) => d.words.every((x, i) => x.t >= w.t0 && 
 
 // ---------------------------------------------------------------- the settings kept
 {
-  const uartBus: TekBus = { ...BUS_DEFAULTS.uart, baud: 115_200, src: DIG_SRC + 3 }, idleSpi: TekBus = { ...BUS_DEFAULTS.spi, cs: null };
-  assert.deepEqual(savedBuses(JSON.parse(JSON.stringify([uartBus, null, idleSpi, BUS_DEFAULTS.can]))), [uartBus, null, idleSpi, BUS_DEFAULTS.can]);
-  assert.deepEqual(savedBuses([{ kind: 'uart', baud: -1, src: 99, bits: 5, thr: 'x', extra: 1 }, { kind: 'nope' }, 7]), [BUS_DEFAULTS.uart, null, null, null], 'bad values: the defaults');
+  const uartBus: SerialBus = { ...SERIAL_DEFAULTS.uart, baud: 115_200, src: DIG_SRC + 3 }, idleSpi: SerialBus = { ...SERIAL_DEFAULTS.spi, cs: null };
+  assert.deepEqual(savedBuses(JSON.parse(JSON.stringify([uartBus, null, idleSpi, SERIAL_DEFAULTS.can]))), [uartBus, null, idleSpi, SERIAL_DEFAULTS.can]);
+  assert.deepEqual(savedBuses([{ kind: 'uart', baud: -1, src: 99, bits: 5, thr: 'x', extra: 1 }, { kind: 'nope' }, 7]), [SERIAL_DEFAULTS.uart, null, null, null], 'bad values: the defaults');
   assert.equal(savedBuses('x'), undefined);
 }
 
@@ -157,56 +158,56 @@ const link = await bridgedTek(fake);
 const tek = useTek.getState;
 await connect(link.to);
 assert.equal(tek().link, 'connected', tek().error ?? '');
-const play = (every: number, level: Record<number, Wave>) => { fake.bus = { every, from: -1e-3, level: Object.fromEntries(Object.entries(level).map(([k, w]) => [k, (t: number) => levelOf(w, t)])) }; };
-const setBuses = (...b: (TekBus | null)[]) => tek().set({ buses: NO_BUSES.map((_, i) => b[i] ?? null) });
+const play = (every: number, waves: Record<number, Wave>) => { fake.bus = { every, from: -1e-3, waves }; };
+const setBuses = (...b: (SerialBus | null)[]) => tek().set({ buses: NO_SERIAL.map((_, i) => b[i] ?? null) });
 const got = (slot = 0) => { const d = scopeData.decoded.find((x) => x.slot === slot); return d ? data(d).join(' | ') : ''; };
 const note = (slot = 0) => scopeData.decoded.find((x) => x.slot === slot)?.note ?? '';
 const wide = { t0: -1, end: 1 };
 
 // UART on CH1, 4 ms on screen: the message, its place in time, the CSV.
 play(5e-3, { 0: bitsWave(uartBits(str('Tek')), 1 / 38_400, wide) });
-setBuses({ ...BUS_DEFAULTS.uart, baud: 38_400 });
+setBuses({ ...SERIAL_DEFAULTS.uart, baud: 38_400 });
 await until(() => got() === '54 65 6B', 'decoded from the trace');
 near(scopeData.decoded[0].rows[0].t, 0, 1e-6, 'at the trigger');
 assert.equal(note(), '');
-const csv = decodedCsv(tek().buses, scopeData.decoded)!.join('');
+const csv = serialCsv(tek().buses, scopeData.decoded)!.join('');
 assert.match(csv, /^time \(s\),bus,ID,data \(hex\),text,error\n[-\d.e+]+,UART 1,,54 65 6B,"Tek",\n$/);
-setBuses({ ...BUS_DEFAULTS.uart, baud: 1e6 });
+setBuses({ ...SERIAL_DEFAULTS.uart, baud: 1e6 });
 await until(() => /Only 2\.5 samples a bit/.test(note()), 'too few samples: told');
 // Another message arrives; inverted at the scope, the trace shown is what decodes.
-setBuses({ ...BUS_DEFAULTS.uart, baud: 38_400 });
+setBuses({ ...SERIAL_DEFAULTS.uart, baud: 38_400 });
 play(5e-3, { 0: bitsWave(uartBits(str('OK')), 1 / 38_400, wide) });
 await until(() => got() === '4F 4B', 'the next message');
 
 // I2C on two channels: while running they are not of one acquisition, and it says so; stopped it does not.
 const [scl, sda] = i2cWaves([[[0xa0, 0x12], 2]], 20e-6, wide);
 play(5e-3, { 0: scl, 1: sda });
-setBuses(BUS_DEFAULTS.i2c);
+setBuses(SERIAL_DEFAULTS.i2c);
 assert.match(note(), /Turn on CH2/);
 tek().patch('scope', { ch: tek().scope.ch.map((c, k) => (k === 1 ? { ...c, on: true, scale: 1 } : c)) });
 await until(() => got() === 'W 50: 12' && /its own capture/.test(note()), 'both channels');
 setRun('STOP');
 await until(() => !fake.acq.on && note() === '' && got() === 'W 50: 12', 'stopped: sure');
 // A stopped capture is decoded again at once with other settings, and an older one when it is shown.
-setBuses({ ...BUS_DEFAULTS.i2c, scl: 1, sda: 0 });
+setBuses({ ...SERIAL_DEFAULTS.i2c, scl: 1, sda: 0 });
 assert.notEqual(got(), 'W 50: 12', 'the lines the wrong way round');
-setBuses(BUS_DEFAULTS.i2c, { ...BUS_DEFAULTS.uart, src: 1 });
+setBuses(SERIAL_DEFAULTS.i2c, { ...SERIAL_DEFAULTS.uart, src: 1 });
 assert.equal(scopeData.decoded.length, 2);
 setRun('RUN');
 
 // SPI on digital lines (one read, one acquisition: no note), with CH1's trace still on.
 const [clk, mosi, cs] = spiWaves([[0x9f, 0x01]], 20e-6, wide), D = (k: number) => DIG_SRC + k;
 play(5e-3, { [D(0)]: clk, [D(1)]: mosi, [D(3)]: cs });
-setBuses({ ...BUS_DEFAULTS.spi, clk: D(0), data: D(1), cs: D(3) });
+setBuses({ ...SERIAL_DEFAULTS.spi, clk: D(0), data: D(1), cs: D(3) });
 tek().patch('scope', { dig: { ...tek().scope.dig, on: tek().scope.dig.on.map((_, k) => [0, 1, 3].includes(k)) } });
 await until(() => got() === '9F 01', 'from the digital lines');
 assert.equal(note(), '');
 fake.bus = null;
-setBuses({ ...BUS_DEFAULTS.uart, src: 3 });
+setBuses({ ...SERIAL_DEFAULTS.uart, src: 3 });
 tek().patch('scope', { ch: tek().scope.ch.map((c, k) => (k === 3 ? { ...c, on: true, scale: 1 } : c)) });
 await until(() => /No signal on CH4/.test(note()), 'noise is no signal');
 setBuses();
-assert.deepEqual([scopeData.decoded, decodedCsv(tek().buses, [])], [[], null]);
+assert.deepEqual([scopeData.decoded, serialCsv(tek().buses, [])], [[], null]);
 assert.equal(tek().error, null);
 disconnect();
 await link.close();

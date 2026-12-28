@@ -30,10 +30,11 @@ import { MATH_COLOR } from '../../views/ScopeMath';
 import { PersistBadge } from '../../views/ScopePersist';
 import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, scopePicture, StateBadge, SweepPick, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type RunState, type StepKeys } from '../../views/ScopeRun';
 import { useWheelSteps } from '../../views/wheelSteps';
-import { autoset, clearPersist, exportCsv, force, resetStats, sdsData, setRun } from '../io';
+import { autoset, clearPersist, exportCsv, exportDecoded, force, resetStats, sdsData, setRun } from '../io';
 import { DIVS_X, DIVS_Y, viewWindow, type SdsChannel, type SdsScope } from '../model';
 import { useSds, type SdsState } from '../store';
 import { markerLeft, sdsDragPatch, sdsHandles, sdsWheel, trigAt, type SdsHandleId } from './sdsHandles';
+import { sdsDecode } from './SdsDecode';
 import { HistoryMenu, HistoryButtons, otherKey, persistCount } from './SdsHistory';
 import { Sidebar, triggerText, ZOOMS, setZoom } from './SdsSettings';
 
@@ -86,6 +87,8 @@ export function SdsScopeView() {
           <readouts.Picker />
         </div>
         {s.xy && <p ref={xyp.line} className="min-h-4 font-mono text-[11px] text-muted" aria-live="off" />}
+        <sdsDecode.Lanes />
+        <sdsDecode.Messages />
         {fftOn(s) && <fft.Spectrum />}
         <Panel title={t('Measurements')} right={<span className="flex gap-2"><readouts.Button /><ResetStatsButton onClick={resetStats} /></span>}>
           {sdsData.traces.map(({ ch, frame }) => frame.clipped && s.scope.ch[ch].on && <ClipNote key={ch} name={`CH${ch + 1}`} />)}
@@ -160,6 +163,7 @@ function Toolbar({ save }: { save: () => void }) {
       }} />
       <ScopeExportMenu id="sds-export">
         <MenuItem onClick={exportCsv} disabled={!ready}><ItemText Icon={FileSpreadsheet} label="CSV" hint={t('Full screen samples in seconds and volts')} /></MenuItem>
+        {s.buses.some(Boolean) && <MenuItem onClick={exportDecoded}><ItemText Icon={FileSpreadsheet} label={t('Decoded CSV')} hint={t('The decoded messages of the capture shown, as CSV')} /></MenuItem>}
         <MenuItem onClick={save} disabled={!ready}><ItemText Icon={Image} label="PNG" hint={t('Plot, settings and measurements')} /></MenuItem>
       </ScopeExportMenu>
     </ScopeToolbar>
@@ -206,7 +210,7 @@ function EdgeMark({ mark }: { mark: string }) {
 // words: with the spectrum's readouts; the picture-in-picture window has room for the plot's only.
 function sdsShot(canvas: HTMLCanvasElement, words: boolean) {
   const s = get(), c = colors(), spectrum = fftOn(s) && fft.canvas.current;
-  return plotShot(spectrum ? [canvas, spectrum] : [canvas], (add) => {
+  return plotShot([canvas, sdsDecode.canvas.current, spectrum].filter((x) => !!x), (add) => {
     add([s.info?.model ?? 'SDS', timeText(s), triggerText(s.scope.trig)], ' · ', c.muted);
     s.scope.ch.forEach((ch, i) => {
       if (!ch.on) return;

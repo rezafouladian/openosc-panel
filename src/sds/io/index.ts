@@ -11,6 +11,8 @@ import { channelRefs, lanesCsv } from '../../lanes';
 import { sleep } from '../../link';
 import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { analyze, mathStale, updateMath } from '../../scopeAnalysis';
+import { serialCsv, type BusDecode } from '../../serialBus';
+import { decodeBuses } from '../bus';
 import { blockOf, CLIP_CODE, codeOf, DIVS_X, settingCommands, sdsCut, STATUS_QUERY, statusOf, textOf, timeOf, viewWindow, voltOf, type SdsScope } from '../model';
 import { SDS_INITIAL, sdsView, useSds, type SdsInfo, type SdsState } from '../store';
 
@@ -21,6 +23,7 @@ type Trace = { ch: number; frame: Frame };
 export const sdsData = {
   refs: [null, null, null, null] as readonly (Frame | null)[], persist: newPersistence(4), history: [] as Trace[][],
   traces: [] as Trace[], math: null as Frame | null,
+  decoded: [] as BusDecode[], // the buses that are on, of the traces shown
   meas: new Map<number, Meas>(), marks: new Map<number, Marks>(), stats: new Map<string, MeasStat>(),
 };
 
@@ -37,7 +40,9 @@ const viewOf = ({ scope, zoom }: SdsState): MathView => ({ ...viewWindow(scope, 
 function show(traces: Trace[]) {
   sdsData.traces = traces;
   analyze(sdsData, get(), viewOf(get()));
+  decode();
 }
+const decode = () => { sdsData.decoded = decodeBuses(get().buses, sdsData.traces, get().scope); };
 export function showHistory(back: number) {
   const history = sdsData.history;
   if (!history.length) return;
@@ -56,9 +61,11 @@ export function clearPersist() {
   last = 0;
   redraw();
 }
-function remember(traces: Trace[]) {
+// again: the record read last, once more (finer): in its place.
+function remember(traces: Trace[], again: boolean) {
   if (!traces.length) return;
   const { scope, interp, persist, xy } = get();
+  if (again) sdsData.history.pop();
   sdsData.history.push(traces);
   if (sdsData.history.length > 100) sdsData.history.shift();
   if (!persist || xy || scope.trigMode === 'STOPPED') return; // X-Y doesn't show the image
@@ -90,6 +97,12 @@ useSds.subscribe((s, prev) => {
     set({ mathSeq: s.mathSeq + 1 });
   }
 });
+// A bus with other settings: the capture shown decoded again, at once.
+useSds.subscribe((s, prev) => {
+  if (s.buses === prev.buses) return;
+  decode();
+  set({ mathSeq: s.mathSeq + 1 });
+});
 
 export function setRun(mode: SdsScope['trigMode']) {
   rearm = mode === 'SINGLE' && get().scope.trigMode === mode;
@@ -106,9 +119,17 @@ export async function autoset() {
   } catch (e) { fail(errText(e)); }
 }
 
-const TARGET_POINTS = 2000;
+// A screen's points: enough to draw, or, while a bus is decoded, to tell its bits apart. A read's cost is the scope's
+// (by memory depth); the bytes add little on the network, ~30 ms a channel over USB (~0.4 MB/s, live SDS1204X-E).
+const DRAW_POINTS = 2000, DECODE_POINTS = 14_000;
+type Transfer = { stride: number; setup: string };
+// The transfer to ask for: one sample in `stride`, rounded up so NP never truncates the right side of the screen.
+function transferFor({ points }: Settings): Transfer {
+  const most = get().buses.some(Boolean) ? DECODE_POINTS : DRAW_POINTS, stride = Math.ceil(points / most);
+  return { stride, setup: `WFSU SP,${stride},NP,${most},FP,0` };
+}
 const SETTINGS_POLL_MS = 1000;
-type Settings = { scope: SdsScope; rate: number; stride: number; triggered: boolean };
+type Settings = { scope: SdsScope; rate: number; points: number; triggered: boolean };
 
 async function readSettings(c: ScpiConn): Promise<Settings> {
   const st = statusOf(textOf(await c.query(STATUS_QUERY))), src = st.src;
@@ -116,9 +137,7 @@ async function readSettings(c: ScpiConn): Promise<Settings> {
     ch: st.ch, tdiv: st.tdiv, trdl: st.trdl, trigMode: st.trigMode, depth: st.depth,
     trig: { src, level: st.levels[src] ?? 0, slope: st.slopes[src] ?? 'POS', coupling: st.couplings[src] ?? 'DC' },
   };
-  const points = Math.max(1, Math.round(st.sara * st.tdiv * DIVS_X));
-  // Round up so NP never truncates the right side of the screen.
-  return { scope, rate: st.sara, stride: Math.ceil(points / TARGET_POINTS), triggered: st.triggered };
+  return { scope, rate: st.sara, points: Math.max(1, Math.round(st.sara * st.tdiv * DIVS_X)), triggered: st.triggered };
 }
 
 function applySettings({ scope, rate, triggered }: Settings) {
@@ -128,7 +147,7 @@ function applySettings({ scope, rate, triggered }: Settings) {
   set({ scope, sara: rate, sweep, triggered });
 }
 
-async function readChannel(c: ScpiConn, k: number, { scope, rate, stride }: Settings): Promise<Trace | null> {
+async function readChannel(c: ScpiConn, k: number, { scope, rate }: Settings, stride: number): Promise<Trace | null> {
   const block = blockOf(await c.query(`C${k + 1}:WF? DAT2`, 10_000));
   if (!block?.length) return null;
   const ch = scope.ch[k], xinc = stride / rate, volts = new Float32Array(block.length);
@@ -143,22 +162,20 @@ async function readChannel(c: ScpiConn, k: number, { scope, rate, stride }: Sett
   return { ch: k, frame: { ch: 0, seq: get().frameSeq + 1, xinc, xorig, volts, clipped, win } };
 }
 
-async function readPass(c: ScpiConn, settings: Settings, changed: () => boolean, stride: number) {
-  if (stride !== settings.stride) {
-    await c.write(`WFSU SP,${settings.stride},NP,${TARGET_POINTS},FP,0`);
-    if (changed()) return;
-  }
+// was: the transfer the scope is set to. again: the stopped record read before, now finer.
+async function readPass(c: ScpiConn, settings: Settings, changed: () => boolean, { was, next, again }: { was: Transfer; next: Transfer; again: boolean }) {
+  if (next.setup !== was.setup) await c.write(next.setup);
   const traces: Trace[] = [];
   for (const [k, ch] of settings.scope.ch.entries()) {
     if (!ch.on) continue;
-    const trace = await readChannel(c, k, settings);
+    const trace = await readChannel(c, k, settings, next.stride);
     if (changed()) return;
     if (trace) traces.push(trace);
   }
   if (!traces.length && !sdsData.traces.length) return;
-  remember(traces);
+  remember(traces, again);
   show(traces);
-  for (const [ch, m] of sdsData.meas) addMeas(sdsData.stats, ch, m);
+  if (!again) for (const [ch, m] of sdsData.meas) addMeas(sdsData.stats, ch, m);
   set({ frameSeq: get().frameSeq + 1, back: 0 });
 }
 
@@ -184,10 +201,13 @@ async function acquired(c: ScpiConn) {
 }
 const ACQ_POLL_MS = 20;
 
+// Whether the held record is to be read once more: a bus wants it finer (not while an earlier capture is shown in its place).
+const finer = (was: Transfer, next: Transfer) => next.stride < was.stride && !get().back;
+
 // Nothing to read, after a short wait: a stopped record read already, or a running scope without a new one (the first
 // read after connecting, or of a stopped one, needs none).
-async function nothingNew(c: ScpiConn, sent: SdsScope, held: SdsScope | null, changed: () => boolean) {
-  if (held === sent) { await sleep(50); return true; }
+async function nothingNew(c: ScpiConn, sent: SdsScope, held: boolean, changed: () => boolean) {
+  if (held) { await sleep(50); return true; }
   if (sent.trigMode === 'STOPPED' || !sdsData.traces.length || await acquired(c)) return false;
   if (!changed()) await sleep(ACQ_POLL_MS);
   return true;
@@ -195,7 +215,7 @@ async function nothingNew(c: ScpiConn, sent: SdsScope, held: SdsScope | null, ch
 
 // Poll front-panel changes even when stopped, but only read a stopped record once per change.
 async function capture(c: ScpiConn, settings: Settings) {
-  let sent = get().scope, polled = performance.now(), stride = 0, held: SdsScope | null = null;
+  let sent = get().scope, polled = performance.now(), transfer: Transfer = { stride: 0, setup: '' }, held: SdsScope | null = null;
   const changed = () => c !== conn || sent !== get().scope;
   while (c === conn) {
     if (changed() || performance.now() - polled > SETTINGS_POLL_MS) {
@@ -209,9 +229,10 @@ async function capture(c: ScpiConn, settings: Settings) {
       sent = get().scope;
       polled = performance.now();
     }
-    if (await nothingNew(c, sent, held, changed)) continue;
-    await readPass(c, settings, changed, stride);
-    stride = settings.stride;
+    const was = transfer, again = held === sent, next = transferFor(settings);
+    if (await nothingNew(c, sent, again && !finer(was, next), changed)) continue;
+    transfer = next;
+    await readPass(c, settings, changed, { was, next, again });
     held = heldRecord(sent);
     if (!sdsData.traces.length) await sleep(80);
   }
@@ -223,6 +244,11 @@ export function csvParts() {
 export function exportCsv() {
   const parts = csvParts();
   if (parts) download(`siglent-sds-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));
+}
+
+export function exportDecoded() {
+  const parts = serialCsv(get().buses, sdsData.decoded);
+  if (parts) download(`siglent-sds-decoded-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));
 }
 
 // Network: the scope's address and the bridge's; USB: a scope picked in the browser (or one granted before).
@@ -247,6 +273,7 @@ export async function connect(to: SdsTarget) {
   sdsData.meas.clear();
   sdsData.stats.clear();
   sdsData.math = null;
+  sdsData.decoded = [];
   rearm = false;
   wfsu = '';
   set({ ...SDS_INITIAL, ...sdsView(), link: 'connecting' });

@@ -12,6 +12,7 @@
 // ends in error 15 at the client's timeout; device_clear drops what is in hand).
 // Standalone: node --import ./scripts/ts-resolve.mjs scripts/tek-fake.mts   (listens on 127.0.0.1:4000, and 111 for VXI-11
 // where it may: macOS lets a user bind a port below 1024 only on every interface, so there the socket server alone)
+import { playedAt, VOLTS, type Played } from './bus-signals.mts';
 import { createServer, type Socket } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { quoted } from '../src/lanes.ts';
@@ -124,15 +125,10 @@ export class FakeTek {
   // A channel's signal at t (s from the trigger).
   // dutFc: with the AFG on, CH2 is its sine through an RC low-pass of this corner (Hz; 0: the 10 kHz sine), for the Bode sweep.
   dutFc = 0;
-  // bus: 3.3 V logic in place of the signals of the channels (0–3) and lines (4 + k) given, repeated every `every` s.
-  bus: { every: number; from: number; level: Record<number, (t: number) => number> } | null = null;
-  private busLevel(k: number, t: number) {
-    const b = this.bus, f = b?.level[k];
-    return f && f(b.from + ((((t - b.from) % b.every) + b.every) % b.every));
-  }
+  bus: Played | null = null; // bus traffic in place of its own signals
   signal(k: number, t: number) {
-    const level = this.busLevel(k, t);
-    if (level !== undefined) return 3.3 * level;
+    const level = playedAt(this.bus, k, t);
+    if (level !== undefined) return VOLTS * level;
     if (k === 1 && this.dutFc && this.afg.on) {
       const { freq, amp, offset } = this.afg, x = freq / this.dutFc;
       return offset + (amp / 2 / Math.hypot(1, x)) * Math.sin(2 * Math.PI * freq * t - Math.atan(x));
@@ -497,7 +493,7 @@ export class FakeTek {
     const mask = this.held.dig.reduce((m, on, k) => (on ? m | (1 << k) : m), 0);
     if (this.data.start > 1) this.parts++;
     for (let i = 0; i < n; i++) {
-      const t = x0 + i * dx, bus = this.held.dig.reduce((w, _, k) => { const l = this.busLevel(4 + k, t); return l === undefined ? w : (w & ~(1 << k)) | (l << k); }, Math.floor(t * 1e5 + 1e-6));
+      const t = x0 + i * dx, bus = this.held.dig.reduce((w, _, k) => { const l = playedAt(this.bus, 4 + k, t); return l === undefined ? w : (w & ~(1 << k)) | (l << k); }, Math.floor(t * 1e5 + 1e-6));
       view.setUint32(4 * i, ((bus & mask) | 0xe0000) >>> 0);
     }
     return out;

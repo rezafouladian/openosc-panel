@@ -1,4 +1,4 @@
-// Decoded buses as lanes under the scopes' logic lanes (VirtualBench, Tektronix), on the same time axis: each word a
+// Decoded buses as lanes under the scopes' logic lanes (VirtualBench, Tektronix, SDS), on the same time axis: each word a
 // box, labelled when the label fits. Pure drawing.
 import type { BusMark, BusWord } from '../lanes';
 import { colors } from '../theme';

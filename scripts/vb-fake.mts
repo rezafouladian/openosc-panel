@@ -18,6 +18,7 @@ import { FakeInfo } from './vb-fake-info.mts';
 import { fakePhosphor } from './vb-fake-phos.mts';
 import { ArbError, FakeArb } from './vb-fake-arb.mts';
 import { DigError, FakeDig } from './vb-fake-dig.mts';
+import { playedAt, VOLTS, type Played } from './bus-signals.mts';
 import { BusError, busLine, busPeriod, FakeBuses, type Rec } from './vb-fake-bus.mts';
 
 const RANGES = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 0.02];
@@ -524,6 +525,8 @@ export class FakeVb {
   // Line k's level (0 / 1) at time t: D0–D7 a 100 kHz counter's bits, D8 a 30 ns pulse every 10 µs (a glitch at
   // logic periods past 30 ns), D10–D14 SPI and I2C transfers (vb-fake-bus.mts), CLK0 200 kHz, the rest low.
   logic(k: number, t: number): number {
+    const level = playedAt(this.played, 4 + k, t);
+    if (level !== undefined) return level;
     const odd = (x: number) => (((Math.floor(x) % 2) + 2) % 2 === 1 ? 1 : 0); // also before t = 0
     if (k < 8) return odd((t * 100e3) / 2 ** k);
     if (k === 8) return ((t % 10e-6) + 10e-6) % 10e-6 < 30e-9 ? 1 : 0;
@@ -534,7 +537,10 @@ export class FakeVb {
   private notAcquiring() { if (this.acq.state === 1) throw new LciError(-375902, '{}'); }
 
   // Volts on channel i at time t (seconds, any origin).
+  played: Played | null = null; // bus traffic in place of its own signals (4 + k: line k)
   signal(i: number, t: number): number {
+    const level = playedAt(this.played, i, t);
+    if (level !== undefined) return VOLTS * level;
     if (i === 0) return (t * 1000) % 1 < 0.5 ? 5 : 0;
     if (i === 2) return 0.5 * Math.sin(2 * Math.PI * 50e3 * t);
     const g = this.gen;
@@ -564,7 +570,7 @@ export class FakeVb {
     const pos = type !== 5 || w.pol === 0;
     return { hold: (t) => f(t) === pos, period };
   }
-  private chPeriod(i: number) { return i === 1 || i === 3 ? (this.arb.on ? this.arb.period : 1 / this.gen.freq) : i === 2 ? 1 / 50e3 : 1e-3; }
+  private chPeriod(i: number) { return this.played?.waves[i] ? this.played.every : i === 1 || i === 3 ? (this.arb.on ? this.arb.period : 1 / this.gen.freq) : i === 2 ? 1 / 50e3 : 1e-3; }
   // Whether a change of the condition at t (to `now`) fires the trigger: an edge with its slope, a pulse ending
   // (started at `from`) whose width passes, a high pulse shorter than a logic sample ending, the pattern starting to match.
   private fires(now: boolean, t: number, from: number) {

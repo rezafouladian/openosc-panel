@@ -1,13 +1,13 @@
 // The Tektronix bus trigger (TRIGger:A:TYPe BUS) both ways: the scope looks for a message on one of its own buses (B1 or
-// B2), which the panel sets up as one of its decoders is (bus.ts). Pure. As measured on an MDO3104 (fw 1.31, 2026-12-24):
+// B2), which the panel sets up as one of its decoders is (../serialBus.ts). Pure. As measured on an MDO3104 (fw 1.31, 2026-12-24):
 // UART data is found anywhere in the traffic, CAN and LIN data only from a message's first byte (X: any); a value shorter
 // than its field is filled up with X on the left, sizes and rates are kept to their limits without an event; the levels
 // are the trigger's own (TekTrig.levels). Patterns are held as the scope has them: a 0, 1 or X a bit.
 import { clamp } from '../format';
-import { BUS_DEFAULTS, busSources, type TekBus } from './bus';
+import { SERIAL_DEFAULTS, serialSources, type SerialBus } from '../serialBus';
 import { isDigSrc, srcName, trigSrcOf } from './trig';
 
-type Kind = TekBus['kind'];
+type Kind = SerialBus['kind'];
 export type BusOn = 'start' | 'rstart' | 'stop' | 'sync' | 'id' | 'data' | 'iddata' | 'frame' | 'end' | 'ack' | 'error' | 'wake' | 'sleep';
 export type BusQual = 'EQ' | 'UNEQ' | 'LESS' | 'LESSEQ' | 'MORE' | 'MOREEQ' | 'IN' | 'OUT';
 export type BusCond = {
@@ -20,7 +20,7 @@ export type BusCond = {
   eop: 'NUL' | 'LF' | 'CR' | 'SP' | 'XFF'; // the UART byte that ends a packet
 };
 // n: the scope's bus (B1…); bus null: one the panel does not offer (parallel, USB, a UART's TX…), left as it is.
-export type TekBusTrig = { n: number; bus: TekBus | null; cond: BusCond };
+export type TekBusTrig = { n: number; bus: SerialBus | null; cond: BusCond };
 
 // ---------------------------------------------------------------- the patterns
 const OPTION: Record<Kind, RegExp> = { uart: /COMP$/, lin: /AUTO(MAX)?$/, can: /AUTO(MAX)?$/, i2c: /EMBD$/, spi: /EMBD$/ };
@@ -28,16 +28,16 @@ const OPTION: Record<Kind, RegExp> = { uart: /COMP$/, lin: /AUTO(MAX)?$/, can: /
 export const trigKinds = (opts: string[]) => (Object.keys(OPTION) as Kind[]).filter((k) => opts.some((o) => OPTION[k].test(o)));
 
 // Why the scope can't trigger on a decoder's bus; '' it can. (Live: a parity with 9 data bits is refused, event 221.)
-export const noTrigger = (b: TekBus, kinds: Kind[]) =>
+export const noTrigger = (b: SerialBus, kinds: Kind[]) =>
   (!kinds.includes(b.kind) ? 'The scope has no option for this bus' : b.kind === 'uart' && b.bits === 9 && b.parity !== 'none' ? 'The scope has no parity with 9 data bits' : '');
 
-export const idBits = (b: TekBus, ext: boolean) => (b.kind === 'can' ? (ext ? 29 : 11) : b.kind === 'i2c' ? (ext ? 10 : 7) : b.kind === 'lin' ? 6 : 0);
-export const wordBits = (b: TekBus) => ('bits' in b ? b.bits : 8);
+export const idBits = (b: SerialBus, ext: boolean) => (b.kind === 'can' ? (ext ? 29 : 11) : b.kind === 'i2c' ? (ext ? 10 : 7) : b.kind === 'lin' ? 6 : 0);
+export const wordBits = (b: SerialBus) => ('bits' in b ? b.bits : 8);
 const MOST: Record<Kind, number> = { uart: 10, lin: 8, can: 8, i2c: 5, spi: 16 };
-export const mostWords = (b: TekBus) => Math.min(MOST[b.kind], b.kind === 'spi' ? Math.floor(128 / b.bits) : Infinity);
+export const mostWords = (b: SerialBus) => Math.min(MOST[b.kind], b.kind === 'spi' ? Math.floor(128 / b.bits) : Infinity);
 const any = (n: number) => 'X'.repeat(n);
-const startCond = (b: TekBus): BusCond => ({ on: 'start', ...(b.kind === 'lin' ? { on: 'sync' as const } : {}), id: any(idBits(b, false)), ext: false, data: any(wordBits(b)), hi: b.kind === 'lin' ? any(8) : '', qual: 'EQ', dir: 'NOCARE', frame: 'DATA', err: 'SYNC', eop: 'LF' });
-export const BUS_TRIG_INITIAL: TekBusTrig = { n: 1, bus: null, cond: startCond(BUS_DEFAULTS.uart) };
+const startCond = (b: SerialBus): BusCond => ({ on: 'start', ...(b.kind === 'lin' ? { on: 'sync' as const } : {}), id: any(idBits(b, false)), ext: false, data: any(wordBits(b)), hi: b.kind === 'lin' ? any(8) : '', qual: 'EQ', dir: 'NOCARE', frame: 'DATA', err: 'SYNC', eop: 'LF' });
+export const BUS_TRIG_INITIAL: TekBusTrig = { n: 1, bus: null, cond: startCond(SERIAL_DEFAULTS.uart) };
 
 const nibble = (c: string) => (/x/i.test(c) ? 'XXXX' : parseInt(c, 16).toString(2).padStart(4, '0'));
 // One word of `bits` from hex digits; null: more than it holds.
@@ -71,7 +71,7 @@ export const patternText = (p: string, bits: number) => patternWords(p, bits).ma
 type Word = readonly [value: unknown, word: string];
 const says = (word: string, answer: string) => word.toUpperCase().startsWith(answer) && answer.startsWith(word.replace(/[a-z]+$/, ''));
 // part and key: where it is held. out '': not sent. read undefined: something the panel does not offer.
-type Item = { part: 'bus' | 'cond'; key: string; path: string; out: (v: never, b: TekBus) => string; read: (s: string, b: TekBus) => unknown };
+type Item = { part: 'bus' | 'cond'; key: string; path: string; out: (v: never, b: SerialBus) => string; read: (s: string, b: SerialBus) => unknown };
 const choice = (part: Item['part'], key: string, path: string, words: readonly Word[]): Item =>
   ({ part, key, path, out: (v: unknown) => words.find((w) => w[0] === v)?.[1] ?? '', read: (s) => words.find((w) => says(w[1], s))?.[0] });
 const number = (key: string, path: string, out: (v: number) => number): Item => ({ part: 'bus', key, path, out: (v: number) => String(out(v)), read: (s) => +s });
@@ -135,7 +135,7 @@ const FIXED: Record<Kind, string[]> = {
 const NAME: Record<Kind, string> = { uart: 'RS232C', lin: 'LIN', can: 'CAN', i2c: 'I2C', spi: 'SPI' };
 const at = (n: number, path: string) => (path.startsWith('@') ? `TRIGger:A:BUS:B${n}:${path.slice(1)}` : `BUS:B${n}:${path}`);
 
-type Set = { bus: TekBus; cond: BusCond };
+type Set = { bus: SerialBus; cond: BusCond };
 const valueOf = ({ part, key }: Item, v: Set) => (v[part] as Record<string, unknown>)[key] as never;
 const sent = (i: Item, v: Set) => i.out(valueOf(i, v), v.bus);
 const hasBus = (b: TekBusTrig | null): b is TekBusTrig & Set => !!b?.bus;
@@ -156,7 +156,7 @@ export function whichBus(u: readonly (string | Uint8Array)[]): { n: number; kind
 }
 export const busTrigQuery = (n: number, kind: Kind) => ITEMS[kind].map((i) => `${at(n, i.path)}?`).join(';:');
 export function busTrigOf(u: readonly (string | Uint8Array)[], n: number, kind: Kind): TekBusTrig {
-  const v = { bus: { ...BUS_DEFAULTS[kind] } as TekBus, cond: startCond(BUS_DEFAULTS[kind]) };
+  const v = { bus: { ...SERIAL_DEFAULTS[kind] } as SerialBus, cond: startCond(SERIAL_DEFAULTS[kind]) };
   for (const [k, i] of ITEMS[kind].entries()) {
     const x = i.read(String(u[k] ?? ''), v.bus);
     if (x === undefined) return { ...BUS_TRIG_INITIAL, n };
@@ -167,16 +167,16 @@ export function busTrigOf(u: readonly (string | Uint8Array)[], n: number, kind: 
 
 // ---------------------------------------------------------------- the panel's decoders and the trigger's bus
 // Whether the scope's bus is set up as this decoder, as far as the scope keeps its settings.
-export const sameBus = (a: TekBus | null, b: TekBus | null) => {
+export const sameBus = (a: SerialBus | null, b: SerialBus | null) => {
   if (!a || !b || a.kind !== b.kind) return false;
   const cond = startCond(a);
   return ITEMS[a.kind].every((i) => i.part === 'cond' || sent(i, { bus: a, cond }) === sent(i, { bus: b, cond }));
 };
 // The trigger on decoder `b`: its condition kept where it still fits.
-export function withBus(tr: TekBusTrig, b: TekBus): TekBusTrig {
+export function withBus(tr: TekBusTrig, b: SerialBus): TekBusTrig {
   const bus = { ...b, thr: null };
   return { ...tr, bus, cond: tr.bus?.kind === b.kind && wordBits(tr.bus) === wordBits(b) ? tr.cond : startCond(bus) };
 }
 // The trigger levels of its channels: the decoder's threshold, else halfway up the signal shown (`middle`; null: none).
-export const busLevels = (b: TekBus, levels: number[], middle: (ch: number) => number | null) =>
-  levels.map((v, k) => (busSources(b).some((s) => !isDigSrc(s) && s === k) ? (b.thr ?? middle(k) ?? v) : v));
+export const busLevels = (b: SerialBus, levels: number[], middle: (ch: number) => number | null) =>
+  levels.map((v, k) => (serialSources(b).some((s) => !isDigSrc(s) && s === k) ? (b.thr ?? middle(k) ?? v) : v));
