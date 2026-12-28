@@ -1647,24 +1647,18 @@ for (const [s, want, what] of [
   }
 }
 
-// --- decimate cost: a week at the limit reads block summaries, not every reading. A ratio, not a
-// time, so a slow CI runner can't fail it (measured 4×; with the summary path off it is below 1×).
+// --- decimate cost: a week at the limit reads block summaries, not every reading. Counted, not timed: on GitHub's machine,
+// busy with the other suites, the time against a plain scan's came out anywhere (4.3 % of the readings; all without the summaries).
 {
   const r = new Recording();
   for (let i = 0; i < REC_MAX; i++) (i % 9000 === 0 ? r.gap(i / 3) : r.push(i / 3, Math.sin(i / 1e4)));
-  const x1 = r.t(r.length - 1), cols = 1200, w = x1 / cols;
-  const rawScan = () => {
-    const lo = new Float64Array(cols + 1).fill(Infinity), hi = new Float64Array(cols + 1).fill(-Infinity);
-    for (const ch of r.chunks) for (let j = 0; j < ch.t.length; j++) { const c = Math.floor(ch.t[j] / w), v = ch.v[j]; if (v < lo[c]) lo[c] = v; if (v >= hi[c]) hi[c] = v; }
-    return lo;
-  };
-  const median = (f: () => unknown) => {
-    const ms: number[] = [];
-    for (let k = 0; k < 15; k++) { const s = performance.now(); f(); ms.push(performance.now() - s); }
-    return ms.sort((a, b) => a - b)[7];
-  };
-  const fast = median(() => decimate(r, 0, x1, cols)), raw = median(rawScan);
-  assert.ok(raw / fast >= 2, `decimate ${fast.toFixed(2)} ms vs raw scan ${raw.toFixed(2)} ms`);
+  const x1 = r.t(r.length - 1);
+  let reads = 0;
+  const counted = (a: Float64Array) => new Proxy(a, { get: (o, k) => { if (/^\d+$/.test(String(k))) reads++; return Reflect.get(o, k); } });
+  r.chunks = r.chunks.map((c) => ({ ...c, t: counted(c.t), v: counted(c.v) }));
+  decimate(r, 0, x1, 1200);
+  const share = reads / (2 * REC_MAX); // a time and a value each
+  assert.ok(share > 0 && share < 0.1, `decimate read ${(100 * share).toFixed(1)} % of the recording`);
 }
 
 // --- dmmLimits: what the meter can read, so a typed trigger or chart value it never shows is refused.
