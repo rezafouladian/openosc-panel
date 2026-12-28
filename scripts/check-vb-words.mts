@@ -4,7 +4,7 @@
 import { assert, near, passed } from './assert.mts';
 import { until } from './fake-device.mts';
 import { linkFakeVb } from './vb-fake-link.mts';
-import { messagesCsv } from '../src/busRows.ts';
+import { busTexts, messagesCsv, sinceLast, type BusMessage } from '../src/busRows.ts';
 import { BUS_DEFAULTS, busTag, STATE as S, type VbBus, type VbDecoded } from '../src/vb/bus.ts';
 import { vbMessages } from '../src/vb/busRows.ts';
 import { connect, disconnect, exportDecoded, pickMessage, resetZoom, scopeData, setTab, shownMessages } from '../src/vb/io/index.ts';
@@ -49,6 +49,22 @@ assert.deepEqual(rows({ ...BUS_DEFAULTS.par, lines: Array.from({ length: 12 }, (
 const both = vbMessages([BUS_DEFAULTS.i2c, null, BUS_DEFAULTS.par], [dec([[S.Idle], [S.Start], [S.AddrWrite, 1], [S.Ack], [S.Stop]], 0), dec([[S.Data, 1]], 1), dec([[S.Data, 1], [S.Data, 2], [S.Data, 3]], 2)], null);
 assert.deepEqual(both.map((m) => m.slot), [2, 0, 2, 2]);
 assert.equal(messagesCsv([], () => ''), null);
+
+// Δt: from the message before on the same bus, start to start, whatever another bus has between; not from one begun
+// before the record, whose start is not known.
+const gaps = (m: BusMessage[]) => sinceLast(m).map((d) => (d === null ? null : Math.round(d / US)));
+assert.deepEqual([both.map((m) => Math.round(m.t / US)), gaps(both)], [[0, 1, 1, 2], [null, null, null, 1]], 'the value the record opens with has no start');
+assert.deepEqual(gaps(vbMessages([spi], [words], cs)), [null, 6, 4]);
+assert.deepEqual(gaps(vbMessages([spi], [words], lines([0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0]))), [null, null, 4], 'a selection begun before the record');
+assert.deepEqual(gaps(vbMessages([BUS_DEFAULTS.i2c], [dec([[S.Data, 5], [S.Stop], [S.Start], [S.AddrWrite, 1], [S.Stop], [S.Start], [S.AddrWrite, 1], [S.Stop]])], null)), [null, null, 3]);
+const mixed = (['a', 'b', 'a', 'b'] as const).map((id, i): BusMessage => ({ t: i * i * US, id, data: '', text: '', bad: '', slot: id === 'a' ? 0 : 3 }));
+assert.deepEqual([gaps(mixed), gaps(mixed.filter((m) => m.slot === 3))], [[null, null, 4, 8], [null, 8]], 'the same with one bus picked');
+
+// The text view: a bus's messages joined, CRLF (also cut between two), CR and LF a new line, TAB a tab; other bytes dots.
+const said = (slot: number, data: string, text = '?'): BusMessage => ({ t: 0, id: '', data, text, bad: '', slot });
+assert.deepEqual(busTexts([said(2, '4F 4B 0D'), said(0, '41 09 42 00 FF'), said(2, '0A 31 0D 32 0A'), said(1, '0AB', '')]), [{ slot: 0, text: 'A\tB··' }, { slot: 2, text: 'OK\n1\n2\n' }]);
+assert.deepEqual(busTexts([said(0, '048 1FF')]), [{ slot: 0, text: 'H·' }], 'nine data bits');
+assert.deepEqual(busTexts([said(0, 'ABCD', '')]), [], 'no bus with a text');
 
 // The view on a message: a quarter of it at most, inside the record, never under the least span.
 const rec = { t0: -1e-3, span: 2e-3 };

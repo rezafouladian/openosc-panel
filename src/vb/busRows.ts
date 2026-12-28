@@ -7,13 +7,13 @@ import { busBits, busMark, STATE, type VbBus, type VbBuses, type VbDecoded, type
 import type { VbLogic } from './model';
 
 type VbMessage = BusMessage & { end: number };
-type Open = { t: number; end: number; id: string; data: number[]; bad: BadRow; read: boolean };
+type Open = { t: number; end: number; id: string; data: number[]; bad: BadRow; read: boolean; late?: boolean };
 const START: Open = { t: 0, end: 0, id: '', data: [], bad: '', read: false };
 
 const entries = (d: VbDecoded) => Array.from(d.stamps, (at, j) => ({
   t: d.t0 + at * d.dt, end: j + 1 < d.stamps.length ? d.t0 + d.stamps[j + 1] * d.dt : d.end, state: d.states[j], v: d.data[j],
 }));
-const message = (slot: number, m: Open, bits: number): VbMessage => ({ ...busRow(m.t, m.id, m.data, m.bad, Math.ceil(bits / 4)), end: m.end, slot });
+const message = (slot: number, m: Open, bits: number): VbMessage => ({ ...busRow(m.t, m.id, m.data, m.bad, Math.ceil(bits / 4)), end: m.end, slot, late: m.late });
 
 const READS: number[] = [STATE.AddrRead, STATE.Partial10Read, STATE.DeviceIdRead];
 const STARTS: number[] = [STATE.Start, STATE.ReStart], IDLE: number[] = [STATE.Idle, STATE.EndOfDecode];
@@ -27,7 +27,7 @@ function i2cMessages(d: VbDecoded): Open[] {
     if (STARTS.includes(e.state)) out.push(m = { ...START, t: e.t, end: e.end, data: [] });
     else if (!m) {
       if (e.state === STATE.Stop || e.state === STATE.Ack || e.state === STATE.Nack) continue; // the end of one begun before the window
-      out.push(m = { ...START, t: e.t, end: e.end, data: [], bad: 'partial' });
+      out.push(m = { ...START, t: e.t, end: e.end, data: [], bad: 'partial', late: true });
     }
     m.end = e.end;
     if (e.state === STATE.Stop) m = null;
@@ -49,10 +49,10 @@ function i2cEntry(m: Open, state: number, v: number) {
 function spiMessages(d: VbDecoded, b: VbSpi, lg: VbLogic | null): Open[] {
   const cs = b.framing === 'cs' && lg ? logicWave(lg, b.cs) : null, nth = (t: number) => countTo(cs!.edges, t), out: Open[] = [];
   const joins = (m: Open, t: number) => (cs ? nth(t) === nth(m.t) : b.framing === 'idle' && t - m.end <= b.idle);
-  const cut = (t: number) => cs !== null && (nth(t) === 0 || nth(t) === cs.edges.length);
+  const late = (t: number) => cs !== null && nth(t) === 0, cut = (t: number) => late(t) || (cs !== null && nth(t) === cs.edges.length);
   for (const e of entries(d).filter((x) => !IDLE.includes(x.state))) {
     let m = out.at(-1);
-    if (!m || !joins(m, e.t)) out.push(m = { ...START, t: e.t, data: [], bad: cut(e.t) ? 'partial' : '' });
+    if (!m || !joins(m, e.t)) out.push(m = { ...START, t: e.t, data: [], bad: cut(e.t) ? 'partial' : '', late: late(e.t) });
     m.end = e.end;
     if (e.state === STATE.Data) m.data.push(e.v); else m.bad = 'partial';
   }
@@ -61,7 +61,7 @@ function spiMessages(d: VbDecoded, b: VbSpi, lg: VbLogic | null): Open[] {
 
 function messagesOf(d: VbDecoded, b: VbBus, lg: VbLogic | null): VbMessage[] {
   const bits = busBits(b);
-  if (b.kind === 'par') return entries(d).map((e) => ({ t: e.t, end: e.end, id: '', data: e.v.toString(16).toUpperCase().padStart(Math.ceil(bits / 4), '0'), text: '', bad: '', slot: d.slot }));
+  if (b.kind === 'par') return entries(d).map((e) => ({ t: e.t, end: e.end, id: '', data: e.v.toString(16).toUpperCase().padStart(Math.ceil(bits / 4), '0'), text: '', bad: '', slot: d.slot, late: b.clk === null && e.t === d.t0 }));
   return (b.kind === 'i2c' ? i2cMessages(d) : spiMessages(d, b, lg)).map((m) => message(d.slot, m, bits));
 }
 
