@@ -2,13 +2,12 @@
 // values back, also after a change on its front panel), and the measured outputs four times a second.
 // One query a message: the supply runs the answers of joined ones together ("12.002.10"). A query takes ~3 ms, the first
 // after a setting ~0.2 s. Connecting sends no setting, and Disconnect leaves the outputs as they are.
-import { download } from '../../download';
 import { debouncedFlush } from '../../io/flush';
 import { errText, errorToast } from '../../io/errors';
 import { bridgeWsUrl, ScpiConn, wsScpiLink } from '../../io/scpi';
 import { sleep } from '../../link';
-import { Recording } from '../../recording';
 import { scpiCut } from '../../scpi';
+import { SupplyRec } from '../../supplyRec';
 import { ALL_OFF, decimals, setupCommands, statusOf, STEPS, stepOf, type SpdRead, type SpdSetup } from '../model';
 import { SPD_INITIAL, useSpd, type SpdState } from '../store';
 
@@ -16,34 +15,8 @@ const get = useSpd.getState;
 const set = (p: Partial<SpdState>) => get().set(p);
 const fail = errorToast('spd', (error) => set({ error }));
 
-// ---------------------------------------------------------------- the recording
-// Voltage and current of both channels, a row a reading while an output is on (a channel that is off: a gap in its lines).
-export const trend = { v: [new Recording(), new Recording()], i: [new Recording(), new Recording()] };
-const ROWS_MAX = 400_000; // ~28 hours at four a second
-export const recFull = () => trend.v[0].length >= ROWS_MAX;
-
-function record(read: SpdState['read']) {
-  const idle = !read[0] && !read[1], rec = trend.v[0];
-  if (recFull() || (idle && !get().read[0] && !get().read[1])) return; // off: one gap, not a row a reading
-  if (idle && !rec.length) return;
-  const at = Date.now() / 1000;
-  read.forEach((r, k) => { trend.v[k].push(at, r?.v ?? NaN); trend.i[k].push(at, r?.i ?? NaN); });
-  set({ count: rec.length });
-}
-export function clearTrend() {
-  for (const r of [...trend.v, ...trend.i]) r.clear();
-  set({ count: 0 });
-}
-
-const cell = (x: number) => (Number.isNaN(x) ? '' : x.toFixed(3));
-export function csvRows(): string[] {
-  const { v, i } = trend, rows = ['Time,CH1 (V),CH1 (A),CH1 (W),CH2 (V),CH2 (A),CH2 (W)'];
-  for (let n = 0; n < v[0].length; n++) {
-    rows.push([new Date(v[0].t(n) * 1000).toISOString(), ...[0, 1].flatMap((k) => { const a = v[k].v(n), b = i[k].v(n); return [cell(a), cell(b), cell(a * b)]; })].join(','));
-  }
-  return rows;
-}
-export const exportCsv = () => download(`spd-${Date.now()}.csv`, new Blob([csvRows().join('\n'), '\n'], { type: 'text/csv' }));
+// The recording: a reading of both channels, four a second.
+export const trend = new SupplyRec(['CH1', 'CH2'], 3, (count) => set({ count }));
 
 // ---------------------------------------------------------------- connection
 let conn: ScpiConn | null = null;
@@ -126,7 +99,7 @@ async function measure(c: ScpiConn, setup: SpdSetup) {
   seenOff = seenOff.map((at, k) => (st.on[k] ? at : now));
   for (const k of [0, 1]) read.push(st.on[k] && now - seenOff[k] > STALE_MS ? { v: await number(c, `MEAS:VOLT? CH${k + 1}`), i: await number(c, `MEAS:CURR? CH${k + 1}`), cc: st.cc[k] } : null);
   if (conn !== c) return;
-  record(read);
+  trend.push(read);
   set({ read });
   // Changed at the supply (or a timer step has ended): the settings again, at once.
   if (get().setup === setup && [0, 1].some((k) => st.on[k] !== setup.out[k].on || st.timer[k] !== setup.timer[k].on)) await readSetup(c, setup, false);
@@ -157,7 +130,7 @@ async function identify(c: ScpiConn) {
 export async function connect(to: { host: string; bridge?: string }) {
   const s = ++session;
   set({ ...SPD_INITIAL, link: 'connecting' });
-  clearTrend();
+  trend.clear();
   lastSent = null;
   seenOff = [-Infinity, -Infinity];
   let c: ScpiConn | null = null;

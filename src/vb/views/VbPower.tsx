@@ -1,5 +1,6 @@
 // The VirtualBench power supply: three outputs (+6 V, +25 V, −25 V) behind one enable, with ±25 V tracking. Each
-// output's setpoint and current limit, and while enabled its measured voltage, current and regulation (CV / CC).
+// output's setpoint and current limit, and while enabled its measured voltage, current and regulation (CV / CC), with
+// their trend.
 import { clsx } from 'clsx';
 import { Link2, Power } from 'lucide-react';
 import { useState } from 'react';
@@ -8,11 +9,14 @@ import { t } from '../../i18n';
 import { Btn, Panel, Refusal, Row, SiField, Toggle } from '../../ui';
 import { usePicture } from '../../views/pip';
 import { supplyPicture } from '../../views/supplyPicture';
+import { SupplyTrend } from '../../views/SupplyTrend';
+import { psTrend } from '../io';
 import { PS_LABELS, psLimits } from '../model';
 import { patchPsOut, useVb } from '../store';
 
 const field = 'w-28 rounded-md border border-border bg-canvas px-2 py-1 text-right font-mono text-sm outline-none focus:border-accent';
 const fmtAmp = (a: number) => fmtStable(a, 'A', 4).text;
+const TREND_FMT = { v: fmtVolt, i: fmtAmp }, TREND_LEAST = { v: 0.05, i: 0.005 };
 
 export function VbPower() {
   const on = useVb((s) => s.ps.on);
@@ -40,6 +44,7 @@ export function VbPower() {
       <div className="grid gap-4 md:grid-cols-3">
         {PS_LABELS.map((_, i) => <Output key={i} i={i} />)}
       </div>
+      <SupplyTrend rec={psTrend} count={useVb((s) => s.psCount)} file="virtualbench-supply" labels={PS_LABELS} fmt={TREND_FMT} least={TREND_LEAST} pick empty={t('Recorded while the outputs are on')} />
     </div>
   );
 }

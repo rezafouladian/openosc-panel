@@ -17,13 +17,14 @@ import { closeDig, digLoop, flushDig, forgetDig, openDig } from './dig';
 import { flushGen, openGen } from './gen';
 import { hidPipe, pickHid, wsPipe, type MsgPipe } from './pipes';
 import { hostOs } from '../../platform';
-import { flushPs, openPs, readOutputs } from './ps';
+import { flushPs, openPs, psTrend, readOutputs } from './ps';
 import { closeMonitor, openMonitor } from './deep';
 import { digitalStart } from './logic';
 import { deepOf, fitTiming, flushScope, openScope, scopeLoop, zoomStart } from './scope';
 
 export { clearTrend, discardDmm, dmmLog, exportDmmCsv, pauseDmm, recFull, restoreDmm, trend } from './dmm';
 export { exportDecoded, pickMessage, shownMessages, clearHistory, clearPersist, clearRef, deepBar, deepOf, exportScopeCsv, freezeRef, historyOn, loadRefCsv, resetScopeStats, showHistory, stepHistory, resetZoom, scopeAuto, scopeData, scopeForce, zoomScope } from './scope';
+export { psTrend } from './ps';
 export { hid } from './pipes';
 export { devFft, type DevFft } from './fft';
 export { phosphor, phosphorOk, phosphorOn } from './phosphor';
@@ -148,6 +149,7 @@ export async function connect(t: VbTarget) {
   const s = ++session;
   for (const k of KEYS) delete lastSent[k];
   set({ ...VB_INITIAL, ...vbView(), tab: get().tab, link: 'connecting', via: t.via });
+  psTrend.clear();
   let pipes: MsgPipe[] = [];
   try {
     pipes = await openPipes(t);

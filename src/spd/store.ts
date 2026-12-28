@@ -13,7 +13,7 @@ export type SpdState = {
   setup: SpdSetup;
   read: (SpdRead | null)[]; // CH1, CH2 measured; null: off
   ch3: boolean | null; // as last set here: the supply does not tell
-  count: number; // rows recorded (io/index.ts trend)
+  count: number; // rows recorded (io's trend)
   patch: (p: Partial<SpdSetup>) => void;
   set: (p: Partial<SpdState>) => void;
 };

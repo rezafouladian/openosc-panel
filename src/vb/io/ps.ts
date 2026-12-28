@@ -1,4 +1,5 @@
 // VirtualBench power supply: three outputs (+6 V, +25 V, −25 V) behind one enable, read back while enabled.
+import { SupplyRec } from '../../supplyRec';
 import { PS_NAMES } from '../model';
 import { ENUMS } from '../schema';
 import { VbError } from '../thrift';
@@ -7,6 +8,9 @@ import { configure, conns, errText, fail, get, handles, initArgs, remote, set } 
 
 type Ps = VbState['ps'];
 const OUTPUTS_OFF = -375945;
+
+// The outputs' readings, four a second on every page while they are on; from connection to connection.
+export const psTrend = new SupplyRec(PS_NAMES, 5, (psCount) => set({ psCount }));
 
 export async function openPs() {
   const r = await conns.aux!.call<{ InstrumentHandleOut: number }>('LCI_PS_Initialize', initArgs());
@@ -49,14 +53,20 @@ export async function flushPs(a: Ps, b: Ps) {
 
 // The outputs' measured voltage, current and regulation (the daemon refuses while they are off: −375945).
 export async function readOutputs() {
-  if (handles.ps < 0 || !get().ps.on) return;
+  if (handles.ps < 0) return;
+  if (!get().ps.on) return psTrend.push(null);
   // Refused as off (−375945): a read queued behind the panel's own "outputs off" — nothing to read, not a fault.
   const r = await conns.aux!.call<{ ActualVoltageLevels: number[]; ActualCurrentLevels: number[]; States: number[] }>(
     'LCI_PS_ReadOutputs', { InstrumentHandle: handles.ps, Channels: PS_NAMES.join(',') }).catch((e: unknown) => {
     if (e instanceof VbError && e.code === OUTPUTS_OFF) return null;
     throw e;
   });
-  if (!r) return set({ psRead: null });
+  if (!r) {
+    psTrend.push(null);
+    return set({ psRead: null });
+  }
   const read: PsRead[] = PS_NAMES.map((_, i) => ({ v: r.ActualVoltageLevels[i], i: r.ActualCurrentLevels[i], cc: r.States[i] === ENUMS.LCI_PS_State.ConstantCurrent }));
-  if (get().ps.on) set({ psRead: read });
+  if (!get().ps.on) return; // turned off meanwhile
+  set({ psRead: read });
+  psTrend.push(read);
 }

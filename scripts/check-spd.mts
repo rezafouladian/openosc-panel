@@ -7,7 +7,7 @@ import { bridgedLan } from './fake-net.mts';
 import { FakeSpd, serveFakeSpd } from './spd-fake.mts';
 import { hello } from './vb-bridge.mjs';
 import { decimals, setupCommands, statusOf, stepOf, together } from '../src/spd/model.ts';
-import { allOff, clearTrend, connect, csvRows, disconnect, setCh3, trend } from '../src/spd/io/index.ts';
+import { allOff, connect, disconnect, setCh3, trend } from '../src/spd/io/index.ts';
 import { patchOut, patchStep, patchTimer, SPD_INITIAL, useSpd } from '../src/spd/store.ts';
 
 // ---------------------------------------------------------------- the model
@@ -66,7 +66,7 @@ import { patchOut, patchStep, patchTimer, SPD_INITIAL, useSpd } from '../src/spd
   assert.deepEqual(s().read[0], { v: 2, i: 0.2, cc: true });
   await until(() => s().count >= 3, 'recorded');
   assert.ok(Number.isNaN(trend.v[1].v(0)), 'CH2 off: no line');
-  assert.match(csvRows()[1], /Z,5\.000,0\.500,2\.500,,,$/);
+  assert.match(trend.csvRows()[1], /Z,5\.000,0\.500,2\.500,,,$/);
 
   // Changed at the supply.
   fake.out[1].on = true;
@@ -94,7 +94,7 @@ import { patchOut, patchStep, patchTimer, SPD_INITIAL, useSpd } from '../src/spd
   const rows = s().count;
   await new Promise((r) => setTimeout(r, 600));
   assert.ok(s().count <= rows + 1, 'off: a gap, not rows');
-  clearTrend();
+  trend.clear();
   assert.deepEqual([s().count, trend.v[0].length], [0, 0]);
 
   // Series: CH2 follows, and keeps CH1's settings after.

@@ -19,7 +19,7 @@ import { Inbox } from '../src/inbox.ts';
 import { VbConn } from '../src/vb/io/conn.ts';
 import { logicAt, logicBit } from '../src/lanes.ts';
 import { DIG_SRC, EXT_SRC, genMaxHz, jackOf, leastRange, MIN_PRETRIGGER, psLimits, isDigSrc, isLineSrc, productOf, dmmLsd, dmmReads, dmmText, logicPeriod, MAX_POINTS, MAX_RATE, parseLines, PATTERN_ANY, patternOf, patternTerms, pickRate, readLogic, readTraces, refsFromCsv, scopeCsv, TARGET_POINTS, TDIVS, DIVS_X, trigSourceLabel, trigSourceName, trigSourceOf, widthLimits, nextVbZoom, screenWindow, deepWindow, deepRescale, nextTdiv, MATH_KEY } from '../src/vb/model.ts';
-import { readDetails, readHealth, benchResults, benchText, clearHistory, clearTrend, discardDmm, dmmLog, pauseDmm, recFull, clearPersist, clearRef, connect, disconnect, freezeRef, historyOn, loadRefCsv, showHistory, stepHistory, resetScopeStats, resetZoom, runBench, scopeAuto, scopeData, scopeForce, setTab, trend, zoomScope } from '../src/vb/io/index.ts';
+import { psTrend, readDetails, readHealth, benchResults, benchText, clearHistory, clearTrend, discardDmm, dmmLog, pauseDmm, recFull, clearPersist, clearRef, connect, disconnect, freezeRef, historyOn, loadRefCsv, showHistory, stepHistory, resetScopeStats, resetZoom, runBench, scopeAuto, scopeData, scopeForce, setTab, trend, zoomScope } from '../src/vb/io/index.ts';
 import { patchPsOut, patchVbChannel, useVb, VB_INITIAL } from '../src/vb/store.ts';
 import { levelRange, vbDragPatch, vbHandles } from '../src/vb/views/vbHandles.ts';
 import { calDue, offCal } from '../src/vb/info.ts';
@@ -1701,6 +1701,7 @@ patchPsOut(0, { i: 3 });
 patchPsOut(1, { i: 1 });
 await until(() => fake.ps.i[0] === 3 && fake.ps.i[1] === 1 && vb().ps.out[0].i === 3, 'a VB-8034 takes 3 A on +6 V and 1 A on +25 V');
 patchPsOut(1, { v: 5 });
+assert.deepEqual([vb().psCount, psTrend.v[0].length], [0, 0], 'nothing recorded while the outputs are off');
 vb().patch('ps', { on: true });
 await until(() => vb().psRead !== null && Math.abs(vb().psRead![1].v - 5) < 0.01, 'supply readouts while on');
 await until(() => Math.abs((vb().reading?.v ?? 0) - 5) < 0.01, 'the DMM reads the +25 V output');
@@ -1721,8 +1722,30 @@ await until(() => vb().ps.out[2].v === -3, 'and its changes');
   await until(() => fake.ps.v[1] === 5 && vb().ps.out[1].v === 5);
   assert.equal(fake.psLevel(2), -3, 'on its own again');
 }
-vb().patch('ps', { on: false });
-await until(() => !fake.ps.on && vb().psRead === null, 'outputs off, no readouts');
+// The trend: a row a reading of all three on any page, one row of gaps for a pause of any length, whoever turned them off.
+{
+  const { v, i } = psTrend, last = () => v[1].length - 1, gaps = () => Array.from({ length: v[0].length }, (_, n) => v[0].v(n)).filter(Number.isNaN).length;
+  setTab('dmm');
+  const from = vb().psCount;
+  await until(() => vb().psCount > from + 2, 'recorded on another page');
+  near(v[1].v(last()), 5, 0.01, '+25 V');
+  near(v[2].v(last()), -3, 0.01, '−25 V');
+  near(i[0].v(last()), 0.00012, 1e-9, 'its current');
+  const rows = psTrend.csvRows();
+  assert.equal(rows[0], 'Time,ps/+6V (V),ps/+6V (A),ps/+6V (W),ps/+25V (V),ps/+25V (A),ps/+25V (W),ps/-25V (V),ps/-25V (A),ps/-25V (W)');
+  assert.match(rows.at(-1)!, /Z,(-?\d+\.\d{5},){3}4\.99710,0\.00012,0\.00060,-3\.00290,0\.00012,0\.00036$/);
+  fake.ps.on = false; // by another program
+  await until(() => vb().psRead === null && gaps() === 1, 'a gap');
+  fake.ps.on = true;
+  await until(() => vb().psRead !== null && !Number.isNaN(v[0].v(last())), 'and on');
+  vb().patch('ps', { on: false });
+  await until(() => !fake.ps.on && vb().psRead === null && gaps() === 2, 'outputs off, no readouts');
+  const kept = vb().psCount;
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(vb().psCount, kept, 'no row a reading while off');
+  psTrend.clear();
+  assert.deepEqual([vb().psCount, v[0].length, psTrend.csvRows().length], [0, 0, 1]);
+}
 
 // Disconnect releases every session and leaves the generator running.
 await disconnect();

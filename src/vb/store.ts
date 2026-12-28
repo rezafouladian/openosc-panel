@@ -110,6 +110,7 @@ export type VbState = BodeKept & {
   digLevels: boolean[] | null; // each pin's level, read while its page is shown
   busForm: BusForm; busBusy: boolean; xfers: VbXfer[]; // the send fields, a transfer under way, the last ones (newest first)
   psRead: PsRead[] | null; // null while the outputs are off (the daemon reads nothing then)
+  psCount: number; // rows recorded of them (io/ps.ts psTrend)
   bode: ChanBode; bodeCursors: boolean;
 
   patch: <K extends VbTab>(k: K, p: Partial<VbState[K]>) => void;
@@ -157,7 +158,7 @@ export const VB_INITIAL = {
   gen: { shape: 'Sine' as VbShape, freq: 1000, amp: 1, offset: 0, duty: 50, filter: false, points: 1000, wave: 0, out: false },
   arb: WAVE_EDIT,
   ps: { out: psLimits(undefined).map((l) => ({ v: 0, i: l.i[0] })), on: false, tracking: false },
-  psRead: null,
+  psRead: null, psCount: 0,
   dig: DIG_INITIAL,
   digHeld: PIN_GROUPS.map(() => false),
   digLevels: null,
