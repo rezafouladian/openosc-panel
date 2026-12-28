@@ -74,11 +74,11 @@ export const zoomReadScope = (args: Args) => zoomCall<ZoomScopeRead>('LCI_MSO_Zo
 // A zoom read of the record the device holds (also after a Stop) with its ConfigID.
 export async function zoomCall<T>(method: 'LCI_MSO_ZoomReadScope' | 'LCI_MSO_ZoomReadPhosphor', args: Args): Promise<T> {
   const read = (id: number) => conns.scope!.call<T>(method, { InstrumentHandle: handles.scope, ConfigID: id, ...args });
-  const seen = ids.seen;
-  for (let k = 0; ids.config >= 0 && k <= AHEAD; k++) {
+  const { seen, config } = ids; // an event may tell the new ID while one is tried: that one then stands
+  for (let k = 0; config >= 0 && k <= AHEAD; k++) {
     try {
-      const z = await read(ids.config + k);
-      ids.config += k;
+      const z = await read(config + k);
+      if (ids.seen === seen) ids.config = config + k;
       return z;
     } catch (e) {
       if (!(e instanceof VbError && e.code === WRONG_ID)) throw e;

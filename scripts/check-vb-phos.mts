@@ -5,9 +5,14 @@ import { until } from './fake-device.mts';
 import { linkFakeVb } from './vb-fake-link.mts';
 import { packed } from './vb-fake-phos.mts';
 import { connect, disconnect, phosphor, phosphorOk, phosphorOn, scopeData, setTab, showHistory, zoomScope } from '../src/vb/io/index.ts';
+import type { VbConn } from '../src/vb/io/conn.ts';
+import { conns } from '../src/vb/io/core.ts';
+import { closeMonitor, openMonitor, zoomReadScope } from '../src/vb/io/deep.ts';
 import { hasPhosphor } from '../src/vb/model.ts';
 import { levelAt, lz4Block, MAX_COLS, phosphorArgs, readImage } from '../src/vb/phosphor.ts';
+import { ENUMS } from '../src/vb/schema.ts';
 import { useVb } from '../src/vb/store.ts';
+import { VbError } from '../src/vb/thrift.ts';
 
 const vb = useVb.getState;
 
@@ -34,6 +39,35 @@ assert.deepEqual([levelAt(img.ch[1].cells, 2, 255), levelAt(img.ch[1].cells, 2, 
 assert.equal(readImage({ ...read, RawSamples: packed(two.subarray(0, 700)) }), null, 'not whole columns');
 assert.equal(readImage({ ...read, RawSamples: bytes(255, 255, 255, 255, 0) }), null, 'a length past any image');
 assert.deepEqual([readImage({}), readImage({ ...read, CoercedSamplePeriod: 0 })], [null, null]);
+
+// The capture's ID found by trying the next one, just as its event tells it: counted once. Twice, it named a capture there
+// is not, and on a stopped scope no event puts that right: every zoom read refused (the device's FFT then stays on).
+{
+  let id = 5, tell: ((e: object) => void) | null = null;
+  const event = () => { const d = new DataView(new ArrayBuffer(24)); [4, 4, 1, 5, 4, id].forEach((v, i) => d.setUint32(i * 4, v, true)); return { Event: ENUMS.LCI_LCIEvent.DataReady, EventData: new Uint8Array(d.buffer) }; };
+  const told = async () => { await until(() => tell !== null, 'the monitor waits'); const t = tell!; tell = null; t(event()); await until(() => tell !== null, 'and again'); };
+  const monitor = { closed: false, call: (m: string) => (m === 'LCI_GetNextEvent' ? new Promise((ok) => { tell = ok; }) : Promise.resolve({ InstrumentHandleOut: 1, IsMonitor: true })) };
+  const scope = { call: async (m: string, a: { ConfigID: number }) => {
+    if (a.ConfigID !== id) throw new VbError(m, -375973, '');
+    if (id === 6) await told(); // the event comes while this answer is on its way
+    return {};
+  } };
+  conns.scope = scope as unknown as VbConn;
+  let alive = true;
+  await openMonitor(monitor as unknown as VbConn, () => alive);
+  await told();
+  await zoomReadScope({});
+  id = 6;
+  await zoomReadScope({});
+  // No more events: the same ID must do, at the first try.
+  const asked: number[] = [];
+  conns.scope = { call: async (_m: string, a: { ConfigID: number }) => { asked.push(a.ConfigID); return {}; } } as unknown as VbConn;
+  await zoomReadScope({});
+  assert.deepEqual(asked, [6], 'the ID counted once');
+  alive = false;
+  await closeMonitor();
+  conns.scope = null;
+}
 
 const args = (span: number, rate: number) => phosphorArgs({ t0: -span / 2, span }, rate, 'normal');
 assert.deepEqual([args(1e-5, 1.5e9).ZoomSamplePeriod, args(1e-5, 1.5e9).ZoomWindowSize, args(1e-5, 1.5e9).ZoomOffset, args(1e-5, 1.5e9).Gamma], [30, 30_000, 0, 3.972]);
