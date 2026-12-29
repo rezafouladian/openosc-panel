@@ -9,14 +9,14 @@ import { BusFold } from '../../views/BusFold';
 import { BusTable } from '../../views/BusTable';
 import { SerialControls, serialOptions } from '../../views/SerialDecode';
 import { SERIAL_DEFAULTS, type SerialBus } from '../../serialBus';
-import { asBusName, BUS_DEFAULTS, busLines, busTag, PAR_LINES, SPI_BITS, type VbBus, type VbI2c, type VbParallel, type VbSpi } from '../bus';
+import { asBusName, BUS_DEFAULTS, BUS_NAME_MAX, busLines, busTag, PAR_LINES, SPI_BITS, type VbBus, type VbI2c, type VbParallel, type VbSpi } from '../bus';
 import { pickMessage, scopeData, shownMessages } from '../io';
 import { setDeviceBus, setSerialBus } from '../io/buses';
 import { DIG_LINES, DIG_SRC, digLabel, trigSourceLabel } from '../model';
 import { kindAt, VB_SERIAL } from '../serial';
 import { useVb } from '../store';
-import { FIELD } from '../../views/ScopeFields';
-import { useCaptureLook } from './VbLines';
+import { NameField } from '../../views/NameField';
+import { useCaptureLook, useLineName } from './VbLines';
 import { NumField } from '../../views/NumField';
 import { ARROW } from './vbText';
 import { busCount } from './vbBus';
@@ -39,45 +39,30 @@ export function DecodeFold({ open, onToggle }: { open: boolean; onToggle: () => 
       <Select<Protocol> label={t('Protocol')} value={buses[slot]?.kind ?? own ?? 'off'} onChange={pick}
         options={[{ id: 'off', label: t('Off') }, ...serialOptions(VB_SERIAL), { id: 'i2c', label: 'I2C' }, { id: 'spi', label: 'SPI' }, { id: 'par', label: t('Parallel') }]} />
     }>
-      {tags[slot] && <Row label={t('Name')}><NameField key={slot} slot={slot} name={names[slot]} /></Row>}
+      {tags[slot] && <Row label={t('Name')}><NameField key={slot} label={t('Bus name')} value={names[slot]} max={BUS_NAME_MAX} clean={asBusName}
+        onCommit={(name) => get().set({ busNames: names.map((x, i) => (i === slot ? name : x)) })} /></Row>}
       {buses[slot] ? <DeviceControls b={buses[slot]} slot={slot} /> : serial[slot] && <OwnControls key={`${slot}${own}`} b={serial[slot]} slot={slot} />}
     </BusFold>
   );
 }
 
 function DeviceControls({ b, slot }: { b: VbBus; slot: number }) {
-  const on = useVb((s) => s.scope.dig.on), off = busLines(b).filter((k) => !on[k]), set = (p: Partial<VbBus>) => setDeviceBus(slot, { ...b, ...p } as VbBus);
+  const name = useLineName(), on = useVb((s) => s.scope.dig.on), off = busLines(b).filter((k) => !on[k]), set = (p: Partial<VbBus>) => setDeviceBus(slot, { ...b, ...p } as VbBus);
   return (
     <>
       {b.kind === 'spi' && <SpiControls b={b} set={set} />}
       {b.kind === 'i2c' && <I2cControls b={b} set={set} />}
       {b.kind === 'par' && <ParControls b={b} set={set} />}
-      {off.length > 0 && <Refusal className="text-xs" text={t('{lines} off: the device decodes only lines that are on.', { lines: off.map(digLabel).join(', ') })} />}
+      {off.length > 0 && <Refusal className="text-xs" text={t('{lines} off: the device decodes only lines that are on.', { lines: off.map(name).join(', ') })} />}
     </>
   );
 }
 
 // The panel's own (../serial.ts).
 function OwnControls({ b, slot }: { b: SerialBus; slot: number }) {
-  const channels = useVb((s) => s.info?.channels ?? 4), said = useVb((s) => (s.frameSeq + s.mathSeq >= -1 ? scopeData.decoded.find((d) => d.slot === slot)?.note : '')) ?? '';
-  const names = Array.from({ length: DIG_SRC + DIG_LINES }, (_, k) => (k >= channels && k < DIG_SRC ? '' : trigSourceLabel(k)));
+  const line = useLineName(), channels = useVb((s) => s.info?.channels ?? 4), said = useVb((s) => (s.frameSeq + s.mathSeq >= -1 ? scopeData.decoded.find((d) => d.slot === slot)?.note : '')) ?? '';
+  const names = Array.from({ length: DIG_SRC + DIG_LINES }, (_, k) => (k >= DIG_SRC ? line(k - DIG_SRC) : k < channels ? trigSourceLabel(k) : ''));
   return <SerialControls b={b} names={names} said={said} onChange={(x) => setSerialBus(slot, x)} />;
-}
-
-// The slot's name on the lanes, in the table and in the CSV: committed on Enter or on leaving the field, Escape puts it back.
-function NameField({ slot, name }: { slot: number; name: string }) {
-  const commit = (el: HTMLInputElement) => {
-    el.value = asBusName(el.value);
-    if (el.value !== name) get().set({ busNames: get().busNames.map((x, i) => (i === slot ? el.value : x)) });
-  };
-  return (
-    <input key={name} defaultValue={name} maxLength={16} aria-label={t('Bus name')} placeholder={t('none')} className={FIELD}
-      onBlur={(e) => commit(e.currentTarget)}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') e.currentTarget.value = name;
-        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
-      }} />
-  );
 }
 
 // The messages of the capture shown; stopped, a row finds its message.
@@ -95,9 +80,10 @@ function Messages() {
 }
 
 function LinePick({ label, value, onChange, count = DIG_LINES }: { label: string; value: number; onChange: (k: number) => void; count?: number }) {
+  const name = useLineName();
   return (
     <Row label={label}>
-      <Select label={label} value={value} onChange={onChange} options={Array.from({ length: count }, (_, k) => ({ id: k, label: digLabel(k) }))} />
+      <Select label={label} value={value} onChange={onChange} options={Array.from({ length: count }, (_, k) => ({ id: k, label: name(k) }))} />
     </Row>
   );
 }
@@ -148,7 +134,7 @@ function I2cControls({ b, set }: { b: VbI2c; set: (p: Partial<VbI2c>) => void })
 // A run of D lines (the device takes up to 32, not mixed with CLK), and which end is the most significant bit. A bus
 // set elsewhere on other lines shows them; a change makes it the run from its lowest to its highest line.
 function ParControls({ b, set }: { b: VbParallel; set: (p: Partial<VbParallel>) => void }) {
-  const lo = Math.min(...b.lines), hi = Math.max(...b.lines);
+  const name = useLineName(), lo = Math.min(...b.lines), hi = Math.max(...b.lines);
   const run = (a: number, z: number) => Array.from({ length: Math.abs(z - a) + 1 }, (_, i) => Math.min(a, z) + i);
   const msb = (b.order === 'MSBFirst') === (b.lines[0] === lo) ? lo : hi; // MSBFirst: the first listed
   const contiguous = b.lines.length === hi - lo + 1 && b.lines.every((k, i) => k === lo + i);
@@ -158,17 +144,17 @@ function ParControls({ b, set }: { b: VbParallel; set: (p: Partial<VbParallel>) 
       <LinePick label={t('To')} value={hi} count={PAR_LINES} onChange={(k) => set({ lines: run(lo, k), order: msb === lo ? 'MSBFirst' : 'LSBFirst' })} />
       <Row label={t('Most significant')}>
         <Seg size="xs" value={msb === lo ? 'lo' : 'hi'} onChange={(e) => set({ lines: run(lo, hi), order: e === 'lo' ? 'MSBFirst' : 'LSBFirst' })}
-          options={[{ id: 'hi', label: digLabel(hi) }, { id: 'lo', label: digLabel(lo) }]} />
+          options={[{ id: 'hi', label: digLabel(hi), title: name(hi) }, { id: 'lo', label: digLabel(lo), title: name(lo) }]} />
       </Row>
       <Row label={t('Clock')}>
         <Select label={t('Clock')} value={b.clk ?? -1} onChange={(k) => set({ clk: k < 0 ? null : k })}
-          options={[{ id: -1, label: t('None') }, ...Array.from({ length: DIG_LINES }, (_, k) => ({ id: k, label: digLabel(k) }))]} />
+          options={[{ id: -1, label: t('None') }, ...Array.from({ length: DIG_LINES }, (_, k) => ({ id: k, label: name(k) }))]} />
       </Row>
       {b.clk !== null && <Row label={t('Sample on')}>
         <Seg size="xs" value={b.clkEdge} onChange={(clkEdge) => set({ clkEdge })} options={(['Rising', 'Falling', 'Either'] as const).map((x) => ({ id: x, label: ARROW[x], title: t(x) }))} />
       </Row>}
       {!contiguous && <p className="text-xs text-muted">
-        {t('Set elsewhere on {lines}, most significant first.', { lines: (b.order === 'MSBFirst' ? b.lines : [...b.lines].reverse()).map(digLabel).join(', ') })}
+        {t('Set elsewhere on {lines}, most significant first.', { lines: (b.order === 'MSBFirst' ? b.lines : [...b.lines].reverse()).map(name).join(', ') })}
       </p>}
       <p className="text-xs text-muted">
         {b.clk === null ? t('{n}-bit values in hex, one at each change of the lines: lines that change a little apart show the values between.', { n: b.lines.length })

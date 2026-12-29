@@ -5,13 +5,13 @@ import { assert, near, passed } from './assert.mts';
 import { until } from './fake-device.mts';
 import { linkFakeVb } from './vb-fake-link.mts';
 
-const stored: Record<string, string> = { 'openosc-panel-vb-view': JSON.stringify({ busNames: ['  Flash   chip ', 7, 'x'.repeat(40)] }), 'openosc-panel-vb-logicrate': '{"rate":125000000}' };
+const stored: Record<string, string> = { 'openosc-panel-vb-view': JSON.stringify({ lineNames: ['  Chip   select ', null, 'y'.repeat(50), 'A, "B"'], busNames: ['  Flash   chip ', 7, 'x'.repeat(40)] }), 'openosc-panel-vb-logicrate': '{"rate":125000000}' };
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => stored[k] ?? null, setItem: (k: string, v: string) => { stored[k] = v; } } });
 const { messagesCsv } = await import('../src/busRows.ts');
 const { measureLine, measureLines } = await import('../src/lineMeas.ts');
-const { asBusName, BUS_DEFAULTS, busNamesOf, busTag } = await import('../src/vb/bus.ts');
+const { asBusName, asLineName, BUS_DEFAULTS, busNamesOf, busTag, lineNamesOf } = await import('../src/vb/bus.ts');
 const io = await import('../src/vb/io/index.ts');
-const { LOGIC_RATES, logicPeriod, logicRateOk } = await import('../src/vb/model.ts');
+const { digLabel, lineText, LOGIC_RATES, logicPeriod, logicRateOk, scopeCsv } = await import('../src/vb/model.ts');
 const { useVb } = await import('../src/vb/store.ts');
 const { vbLanes } = await import('../src/vb/views/vbBus.ts');
 const vb = useVb.getState, { scopeData } = io;
@@ -47,6 +47,16 @@ assert.equal(messagesCsv([row], () => 'a,"b"')![1], '0.000000000e+0,"a,""b""",,A
 assert.deepEqual(vb().busNames, ['Flash chip', '', 'x'.repeat(16), ''], 'kept over a reload, made good');
 assert.deepEqual(vbLanes({ buses: [BUS_DEFAULTS.spi, BUS_DEFAULTS.i2c, null, null], serial: vb().serial, names: vb().busNames }, null, []).map((l) => l.label), ['Flash chip', 'I2C 2']);
 
+// The lines' names: beside their numbers, one each for D0–D31 and CLK0–CLK1, a CSV column's too.
+assert.deepEqual([vb().lineNames.length, ...vb().lineNames.slice(0, 5)], [34, 'Chip select', '', 'y'.repeat(32), 'A, "B"', ''], 'kept over a reload, made good');
+assert.deepEqual([lineNamesOf({}), asLineName(' 5 µs  clock ')], [undefined, '5 µs clock']);
+assert.deepEqual([0, 1, 33].map((k) => lineText(vb().lineNames, k)), ['D0 Chip select', 'D1', 'CLK1']);
+assert.equal(lineText([], 32), digLabel(32), 'none typed');
+{
+  const lg = { lines: [0, 1, 3], stamps: Uint32Array.of(0, 5), lo: Uint32Array.of(0, 0), hi: Uint32Array.of(0, 0), t0: 0, dt: US };
+  assert.equal(scopeCsv([], lg, vb().units, vb().lineNames)![0], 'time (s),D0 Chip select,D1,"D3 A, ""B"""\n');
+}
+
 // ---------------------------------------------------------------- the sample rate
 assert.deepEqual([1e9, 15.26e3, 1e4, 2e9, NaN, null, '1'].map(logicRateOk), [true, true, false, false, false, false, false]);
 const { fake, target, close } = await linkFakeVb();
@@ -54,7 +64,7 @@ fake.dig.auto = false; fake.dig.rate = 250e6; // as NI's app leaves it
 await io.connect(target);
 io.setTab('scope');
 assert.deepEqual([fake.dig.auto, fake.dig.rate, vb().scope.dig.rate], [false, 125e6, 125e6], 'this browser\'s choice, not the last program\'s');
-assert.deepEqual(vb().busNames[0], 'Flash chip', 'a connection keeps the names');
+assert.deepEqual([vb().busNames[0], vb().lineNames[0]], ['Flash chip', 'Chip select'], 'a connection keeps the names');
 
 const setDig = (p: object) => vb().patch('scope', { dig: { ...vb().scope.dig, ...p } });
 const only = (...ks: number[]) => vb().scope.dig.on.map((_, k) => ks.includes(k));
@@ -111,7 +121,8 @@ fake.dig.rate = 250e6;
 setDig({ threshold: 1.5 });
 await until(() => vb().scope.dig.rate === 250e6, 'another program\'s rate');
 await io.disconnect();
-vb().set({ busNames: ['', 'Sensor', '', ''] });
+vb().set({ busNames: ['', 'Sensor', '', ''], lineNames: vb().lineNames.map((x, k) => (k === 33 ? 'Clock' : x)) });
+assert.equal(JSON.parse(stored['openosc-panel-vb-view']).lineNames[33], 'Clock');
 assert.deepEqual(JSON.parse(stored['openosc-panel-vb-view']).busNames, ['', 'Sensor', '', '']);
 await close();
 passed('check-vb-lines');

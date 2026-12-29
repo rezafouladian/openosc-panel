@@ -503,7 +503,7 @@ let statsFresh = false;
 
 // The last acquisition's whole record (model.ts scopeCsv).
 export function exportScopeCsv() {
-  const parts = scopeCsv(scopeData.traces, scopeData.logic, get().units);
+  const parts = scopeCsv(scopeData.traces, scopeData.logic, get().units, get().lineNames);
   if (parts) download(`virtualbench-scope-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));
 }
 

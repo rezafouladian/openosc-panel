@@ -9,7 +9,7 @@ import { plotShot, pngChannel, savePlotPng, type PngText } from '../../views/plo
 import { fftPngParts } from '../../views/ScopeFft';
 import { persistLine } from '../../views/ScopePersist';
 import * as vb from '../io';
-import { DIG_LINES, digLabel, dmmText } from '../model';
+import { DIG_LINES, dmmText, lineText } from '../model';
 import { useVb, type VbState } from '../store';
 import { vbFftCanvas, vbFftModel, vbFftNotes } from './VbFft';
 import { chText } from './vbText';
@@ -37,7 +37,7 @@ function pngLines(add: PngText, s: VbState, withFft: boolean) {
   s.scope.ch.forEach((ch, i) => { if (ch.on) notes.push(...pngChannel(add, i, `${tag(i)}${chText(i, ch, s.units[i])}`, meas.get(i), s.units[i])); });
   if (math) add([`${tag(vb.MATH_KEY)}${vbMathLabel(s)}`], ' ', c.math);
   const lines = Array.from({ length: DIG_LINES }, (_, k) => k).filter((k) => s.scope.dig.on[k]);
-  if (lines.length) add([...lines.map(digLabel), t('threshold {v}', { v: fmtVolt(s.scope.dig.threshold) })], ' ', c.dig);
+  if (lines.length) add([...lines.map((k) => lineText(s.lineNames, k)), t('threshold {v}', { v: fmtVolt(s.scope.dig.threshold) })], ' ', c.dig);
   const dmm = dmmText(s);
   if (dmm) add(['DMM', dmm], ' ', c.accent);
   if (!s.xy) shownRefs(refs, s.units).forEach((r, i) => r && add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], ' ', c.ch[i]));

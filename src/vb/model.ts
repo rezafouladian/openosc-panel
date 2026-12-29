@@ -199,6 +199,8 @@ export function readTraces(r: ScopeRead, seq: number): VbTrace[] {
 export const DIG_LINES = 34;
 export const digName = (k: number) => (k < 32 ? `mso/d${k}` : `mso/clk${k - 32}`);
 export const digLabel = (k: number) => (k < 32 ? `D${k}` : `CLK${k - 32}`);
+// With the name typed for it (bus.ts), the panel's own: the device has none.
+export const lineText = (names: readonly string[], k: number) => (names[k] ? `${digLabel(k)} ${names[k]}` : digLabel(k));
 export const DIG_MASK_QUERY = 'mso/d0:31,mso/clk0:1';
 export const DIG_GROUPS = [[0, 8], [8, 16], [16, 24], [24, 32], [32, 34]] as const; // [first, end) as the front panel groups them
 // The comparator threshold for every mso/ line (the device refuses outside); presets in lanes.ts.
@@ -303,7 +305,7 @@ export function readLogic(r: ScopeRead): VbLogic | null {
 }
 
 // The last acquisition as CSV parts (lanes.ts lanesCsv): time, each channel's volts or amperes, each line's level.
-export const scopeCsv = (tr: VbTrace[], lg: VbLogic | null, units: readonly Unit[]) => lanesCsv(tr, lg, digLabel, units);
+export const scopeCsv = (tr: VbTrace[], lg: VbLogic | null, units: readonly Unit[], names: readonly string[] = []) => lanesCsv(tr, lg, (k) => lineText(names, k), units);
 
 // ---------------------------------------------------------------- generator, supply
 type VbStdShape = 'Sine' | 'Square' | 'Triangle' | 'DC';

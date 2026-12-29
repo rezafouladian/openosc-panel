@@ -29,6 +29,7 @@ import { saveTekPng, tekShot } from './tekPng';
 import { TekMathFold, tekMath, tekMathLabel, tekMathMissing, TekMathPick } from './TekMath';
 import { MATH_COLOR } from '../../views/ScopeMath';
 import { offsetDrag } from '../../views/grab';
+import { NameField } from '../../views/NameField';
 import { asLabel, asSeen, bandwidths, DESKEW_MAX, digLabel, DIVS_Y, interpFor, LABEL_MAX, lineName, RECORD_LENGTHS, recordWindow, seenLevel, TDIVS, THRESHOLD, vdivs, viewWindow, zoomScales, type TekChannel, type TekCoupling, type TekScope } from '../model';
 import { patchTekChannel, patchTekDig, patchTekTrig, useTek, type TekState } from '../store';
 import { drawTekLogic } from './tekLogic';
@@ -320,7 +321,7 @@ function ChannelFold({ i, open, onToggle }: { i: number } & FoldProps) {
           <Select label={t('CH{n} bandwidth', { n: i + 1 })} value={bws.find((b) => b >= c.bw * 0.999) ?? full} options={bws.map((b) => ({ id: b, label: b === full ? t('Full') : `${b / 1e6} MHz` }))} onChange={(bw) => patchTekChannel(i, { bw })} />
         </Row>
         <ProbeRow i={i} c={c} unit={unit} />
-        <Row label={t('Label')}><LabelField name={t('CH{n} label', { n: i + 1 })} label={c.label} onCommit={(label) => patchTekChannel(i, { label })} /></Row>
+        <Row label={t('Label')}><NameField label={t('CH{n} label', { n: i + 1 })} value={c.label} max={LABEL_MAX} clean={asLabel} onCommit={(label) => patchTekChannel(i, { label })} /></Row>
         <Row label={t('Deskew')}>
           <SiField className={FIELD} label={t('CH{n} deskew', { n: i + 1 })} value={c.deskew} fmt={fmtTime} onCommit={typed('s', (v) => patchTekChannel(i, { deskew: clamp(v, -DESKEW_MAX, DESKEW_MAX) }))} />
         </Row>
@@ -342,22 +343,6 @@ function ProbeRow({ i, c, unit }: { i: number; c: TekChannel; unit: Unit }) {
   );
 }
 
-// A channel's or line's name, kept on the scope: committed on Enter or on leaving the field, Escape puts it back.
-function LabelField({ name, label, onCommit }: { name: string; label: string; onCommit: (label: string) => void }) {
-  const commit = (el: HTMLInputElement) => {
-    el.value = asLabel(el.value);
-    if (el.value !== label) onCommit(el.value);
-  };
-  return (
-    <input key={label} defaultValue={label} maxLength={LABEL_MAX} aria-label={name} placeholder={t('none')} className={FIELD}
-      onBlur={(e) => commit(e.currentTarget)}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') e.currentTarget.value = label;
-        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
-      }} />
-  );
-}
-
 // D0–D15 in the scope's two groups, each with its threshold (the MDO3000 has one a group; it is also the trigger
 // level of the group's lines).
 function DigitalFold({ open, onToggle }: FoldProps) {
@@ -374,7 +359,7 @@ function DigitalFold({ open, onToggle }: FoldProps) {
             <LineGroup name={`D${a}–${a + 7}`} a={a} b={a + 8} on={dig.on} label={(k) => lineName(dig, k)} short={String} onSet={setLines} />
             {dig.on.slice(a, a + 8).map((on, j) => on && (
               <Row key={j} label={t('{line} label', { line: digLabel(a + j) })}>
-                <LabelField name={t('{line} label', { line: digLabel(a + j) })} label={dig.labels[a + j]} onCommit={(v) => setLabel(a + j, v)} />
+                <NameField label={t('{line} label', { line: digLabel(a + j) })} value={dig.labels[a + j]} max={LABEL_MAX} clean={asLabel} onCommit={(v) => setLabel(a + j, v)} />
               </Row>
             ))}
             <ThresholdControls label={t('Threshold D{a}–D{b}', { a, b: a + 7 })} value={dig.thr[i]} min={THRESHOLD.min} max={THRESHOLD.max} onChange={(v) => setThr(i, v)} />

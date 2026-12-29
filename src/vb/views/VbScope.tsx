@@ -15,7 +15,9 @@ import { useCursorPointer, CURSOR_CLASS, hasT, SIDEWAYS } from '../../views/curs
 import { Fold } from '../../views/ScopeCapture';
 import * as vb from '../io';
 import { clampOf, DIG_GROUPS, DIG_SRC, digLabel, DIVS_X, EXT_SRC, hwProbe, isDigSrc, isLineSrc, logicPeriod, PATTERN_ANY, SLOPES, TDIVS, THRESHOLD, VDIVS, WIDTH } from '../model';
+import { asLineName, LINE_NAME_MAX } from '../bus';
 import { patchVbChannel, useVb, type VbScope as Scope, type VbTrig } from '../store';
+import { NameField } from '../../views/NameField';
 import { NumField } from '../../views/NumField';
 import { saveVbPng, vbShot } from './vbPng';
 import { ARROW, chText, vbCursorCells, fmtSps, tdivText, trigText } from './vbText';
@@ -32,7 +34,7 @@ import { usePicture } from '../../views/pip';
 import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, scopePicture, StateBadge, SweepPick, useFolds, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
 import { mathMissing, vbMath, VbMathFold, VbMathPick, vbMathLabel } from './VbMath';
 import { drawVbXy, VbXyControls } from './VbXy';
-import { LogicRate, rateText, VbLineRows } from './VbLines';
+import { LogicRate, rateText, useLineName, VbLineRows } from './VbLines';
 import { VbMeasPicker, VbMeasRows, VbMeasureButton } from './VbMeas';
 import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
 import { VbPhosphorChip } from './VbPhosphor';
@@ -265,7 +267,7 @@ function Lanes({ lines, buses }: { lines: number; buses: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useChangedDraw(() => {
     const s = get();
-    return { key: [s.frameSeq, s.mathSeq, s.scope, s.serial, s.cursors, s.cur, s.zoom, s.busPick, s.busNames, useDev.getState().theme, lines, buses],
+    return { key: [s.frameSeq, s.mathSeq, s.scope, s.serial, s.cursors, s.cur, s.zoom, s.busPick, s.busNames, s.lineNames, useDev.getState().theme, lines, buses],
       draw: () => canvas.current && drawLogic(canvas.current, s.scope, vb.scopeData, s) };
   }, [lines, buses]);
   const cursors = useVb((s) => s.cursors), time = hasT(cursors);
@@ -393,13 +395,19 @@ function ChannelFold({ i, open, onToggle }: { i: number } & FoldProps) {
 const patchDig = (p: Partial<Scope['dig']>) => patchScope({ dig: { ...get().scope.dig, ...p } });
 
 function DigitalFold({ open, onToggle }: FoldProps) {
-  const dig = useVb((s) => s.scope.dig);
+  const dig = useVb((s) => s.scope.dig), names = useVb((s) => s.lineNames), name = useLineName();
   const n = dig.on.filter(Boolean).length;
+  const setName = (line: number, v: string) => get().set({ lineNames: names.map((x, k) => (k === line ? v : x)) });
   const setLines = (lines: number[], v: boolean) => patchDig({ on: get().scope.dig.on.map((x, k) => (lines.includes(k) ? v : x)) });
   return (
     <Fold title={t('Digital')} color={DIG_COLOR} summary={n ? t('{n} lines · {v}', { n, v: fmtVolt(dig.threshold) }) + (dig.rate === null ? '' : ` · ${rateText(dig.rate)}`) : t('off')} {...{ open, onToggle }}>
       <div className="space-y-3">
-        {DIG_GROUPS.map(([a, b]) => <LineGroup key={a} name={groupName(a, b)} a={a} b={b} on={dig.on} label={digLabel} short={(k) => (k >= 32 ? `C${k - 32}` : String(k))} onSet={setLines} />)}
+        {DIG_GROUPS.map(([a, b]) => <LineGroup key={a} name={groupName(a, b)} a={a} b={b} on={dig.on} label={name} short={(k) => (k >= 32 ? `C${k - 32}` : String(k))} onSet={setLines} />)}
+        {dig.on.map((on, k) => on && (
+          <Row key={k} label={t('{line} label', { line: digLabel(k) })}>
+            <NameField label={t('{line} label', { line: digLabel(k) })} value={names[k]} max={LINE_NAME_MAX} clean={asLineName} onCommit={(v) => setName(k, v)} />
+          </Row>
+        ))}
         <ThresholdControls label={t('Threshold')} value={dig.threshold} min={THRESHOLD.min} max={THRESHOLD.max} onChange={(threshold) => patchDig({ threshold })} />
         <LogicRate />
       </div>
@@ -504,7 +512,7 @@ function SourceControls({ scope, set }: { scope: Scope; set: SetTrig }) {
 }
 
 const LineRow = ({ scope, set }: { scope: Scope; set: SetTrig }) =>
-  <TriggerLine label={t('Line')} line={scope.trig.src - DIG_SRC} on={scope.dig.on} name={digLabel} onChange={(k) => set({ src: DIG_SRC + k })} />;
+  <TriggerLine label={t('Line')} line={scope.trig.src - DIG_SRC} on={scope.dig.on} name={useLineName()} onChange={(k) => set({ src: DIG_SRC + k })} />;
 
 // A glitch: a pulse narrower than one logic sample, which the time/div sets (or the logic rate by hand), so the note says
 // how narrow; such a pulse falls between samples and never shows in the record.
@@ -554,6 +562,7 @@ function WidthControls({ trig, set }: { trig: VbTrig; set: SetTrig }) {
 
 // Each line's level: a click steps X → 1 → 0. Lines that are off count too.
 function PatternControls({ pattern, set }: { pattern: string; set: SetTrig }) {
+  const name = useLineName();
   return (
     <>
       <p className="text-xs text-muted">{t('Triggers as every line reaches its level: 1 high, 0 low, X either. Click a line to change it.')}</p>
@@ -561,7 +570,7 @@ function PatternControls({ pattern, set }: { pattern: string; set: SetTrig }) {
         <div key={a} className="flex items-center gap-2">
           <span className="w-20 shrink-0 font-mono text-[11px] text-muted">{groupName(a, b)}</span>
           <div className="flex flex-wrap gap-1">
-            {Array.from({ length: b - a }, (_, i) => <PatternLine key={a + i} pattern={pattern} at={a + i} name={digLabel(a + i)} short={a + i >= 32 ? `C${a + i - 32}` : String(a + i)} onSet={(p) => set({ pattern: p })} />)}
+            {Array.from({ length: b - a }, (_, i) => <PatternLine key={a + i} pattern={pattern} at={a + i} name={name(a + i)} short={a + i >= 32 ? `C${a + i - 32}` : String(a + i)} onSet={(p) => set({ pattern: p })} />)}
           </div>
         </div>
       ))}
