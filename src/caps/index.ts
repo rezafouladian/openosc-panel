@@ -45,7 +45,7 @@ export type Msg = { text: string; values?: Record<string, string | number> };
 export const msgText = (m: Msg | undefined) => (m ? t(m.text, m.values) : undefined);
 
 // The features a device may lack, each with the reason shown on its disabled control.
-export type Feature = 'ch2' | 'bode' | 'files' | 'cal' | 'qualTrig' | 'xy' | 'math' | 'arb' | 'shapes' | 'decoderSetup';
+export type Feature = 'ch2' | 'bode' | 'files' | 'cal' | 'qualTrig' | 'holdoff' | 'amp' | 'xy' | 'math' | 'arb' | 'shapes' | 'decoderSetup';
 
 // A part the caller only reaches once the device has it (its instrument is on): a missing one is a bug, not a limit.
 export function need<K extends 'gen' | 'dmm' | 'decoder'>(c: Caps, k: K): NonNullable<Caps[K]> {
@@ -70,6 +70,7 @@ export type Caps = {
     rollTb: number; // s/div: Roll (Auto, Edge, ACQ:ROLL on) from here
     vdivMv: number[]; // at the input, 1X
     probes: number[];
+    ampProbes: number[]; // CHAN<n>:UNIT AMP: a current channel's ratios, A per V; empty: voltage only, UNIT never sent
     depths: number[]; // ACQ:MDEP choices
     depthShared: boolean; // a depth is the whole budget, two inputs on share it (OpenOSC); false: samples a record
     trigTypes: Exclude<TrigType, 'VID'>[];
@@ -84,6 +85,7 @@ export type Caps = {
     view: boolean; // DISP:CONT? POSITION<n>
     swap: boolean; // SYST:SET? "display.swap_channels"
     calibration: boolean;
+    holdoff: boolean; // TRIG:HOLD
   };
   // null: the device has no such part; its instrument is off and nothing about it is sent or checked.
   gen: {

@@ -2,6 +2,7 @@
 // result and event types io/decoder.ts reads into the store, and how the events table shows and filters them.
 import { N_, t } from './i18n';
 import type { Caps } from './caps';
+import type { Unit } from './device';
 
 // The meter's decoder (io/decoder.ts readDecoder): `on` its DEC:STAT?, `res` its DEC:RES? (null: no result),
 // `table` the events of the last revision downloaded, `offAtMeter` the meter switched it off while shown.
@@ -148,15 +149,25 @@ export function decFields(prot: string, v: DecValues, crsfBaud = false): DecKey[
   return [...p.fields.filter((k) => !off[k]), ...lines, 'hystMode', ...(v.hystMode === 'MAN' ? ['hyst' as const] : [])];
 }
 
+// The channel a level is on, so its unit (OpenOSC decode_settings.cpp): a difference is CH1's, the hysteresis CH1's too
+// unless only CH2 is read.
+export function decLevelCh(k: DecKey, v: DecSetup): 0 | 1 {
+  if (k === 'thr2') return 1;
+  if (k === 'thr1' || k === 'rs485Thr' || k === 'canThr') return 0;
+  const src = { src: v.src, none: v.src, rs485: v.rs485Src, can: v.canSrc, both: 'CHAN1' }[decProtocol(v.prot)?.lines ?? 'both'];
+  return src === 'CHAN2' ? 1 : 0;
+}
+
 const DEC_STEP = { int: 1, volt: 1e-3, time: 1e-9, pct: 0.1 };
-const DEC_UNIT = { int: '', volt: ' V', time: ' s', pct: ' %' };
+const DEC_UNIT = { int: '', time: ' s', pct: ' %' };
 // Why the meter would refuse this value (-222 range/step, -221 the CAN FD rate below the nominal), else null.
-export function decRefusal(k: DecKey, v: number, cur: DecValues): string | null {
+export function decRefusal(k: DecKey, v: number, cur: DecValues, level: Unit = 'V'): string | null {
   const f: DecField = DEC_FIELDS[k];
   if (f.kind === 'choice') return null;
-  if (!Number.isFinite(v) || v < f.min || v > f.max) return t('{label}: {min} to {max}', { label: t(f.label), min: `${f.min}${DEC_UNIT[f.kind]}`, max: `${f.max}${DEC_UNIT[f.kind]}` });
+  const unit = f.kind === 'volt' ? ` ${level}` : DEC_UNIT[f.kind];
+  if (!Number.isFinite(v) || v < f.min || v > f.max) return t('{label}: {min} to {max}', { label: t(f.label), min: `${f.min}${unit}`, max: `${f.max}${unit}` });
   const steps = v / DEC_STEP[f.kind];
-  if (Math.abs(steps - Math.round(steps)) > 1e-6 * Math.max(1, Math.abs(steps))) return t('{label}: in steps of {step}', { label: t(f.label), step: `${DEC_STEP[f.kind]}${DEC_UNIT[f.kind]}` });
+  if (Math.abs(steps - Math.round(steps)) > 1e-6 * Math.max(1, Math.abs(steps))) return t('{label}: in steps of {step}', { label: t(f.label), step: `${DEC_STEP[f.kind]}${unit}` });
   if (k === 'fdRate' && v < +cur.canRate) return t("The FD data rate can't be below the bit rate ({rate})", { rate: cur.canRate });
   if (k === 'canRate' && v > +cur.fdRate) return t("The bit rate can't be above the FD data rate ({rate}): raise that first", { rate: cur.fdRate });
   return null;

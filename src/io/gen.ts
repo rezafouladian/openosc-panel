@@ -2,7 +2,7 @@
 import { ampDp, stepDp, bodeTimebase, SHAPES, vdiv, widestShape, type GenFunc, type Shape } from '../device';
 import { need, type GenCaps } from '../caps';
 import { mathScaleNear } from '../frame';
-import { GEN_PROGRAMS, type State } from '../store';
+import { currentRefusal, GEN_PROGRAMS, unitsOf, type State } from '../store';
 import { arbBlock, codesOf } from '../arb';
 import { ctl, fail, finite, get, link, on, onOff, remote, set } from './core';
 import { t } from '../i18n';
@@ -142,7 +142,8 @@ export function curveTracePlan(st: Pick<State, 'caps' | 'scope' | 'gen' | 'mathR
 // The generator isn't polled in Scope and genDiff sends only a change: read it first, so a shape changed on the
 // meter's keys still ends on the triangle. Output on/off is left as it is.
 export async function curveTrace() {
-  if (!get().caps.gen) return;
+  const { caps } = get();
+  if (!caps.gen || currentRefusal(unitsOf(get().scope.ch), caps.channels)) return;
   await readGen();
   const p = curveTracePlan(get());
   set({ xyAxes: p.xyAxes, math: p.math, mathAc: p.mathAc });

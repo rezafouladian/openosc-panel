@@ -1,6 +1,7 @@
 // The scope trigger panel: Edge and the qualified types (Pulse width, Runt, Rise/fall time, FW.qualTrig).
-import { decidesHigh, isBand, TRIG_TIME, TRIG_TYPES, type TrigType, type TrigWhen } from '../device';
-import { cmdOff, trigTypes, useDevice } from './screens';
+import { clsx } from 'clsx';
+import { decidesHigh, isBand, parseHoldoff, TRIG_TIME, type TrigType, type TrigWhen } from '../device';
+import { cmdOff, holdoffOff, trigTypes, useDevice } from './screens';
 import { fmtTime, fmtVolt, parseSI } from '../format';
 import { extent } from '../frame';
 import * as io from '../io';
@@ -13,22 +14,6 @@ type Scope = State['scope'];
 type SetScope = (p: Partial<Scope>) => void;
 const SWEEPS = [{ id: 'AUTO', label: 'Auto' }, { id: 'NORM', label: 'Normal' }, { id: 'SING', label: 'Single' }] as const;
 const WHEN_LABEL: Record<TrigWhen, string> = { ANY: N_('Any'), LESS: N_('< max'), GRE: N_('> min'), INS: N_('Inside'), OUTS: N_('Outside') };
-
-// One line for the top bar, the Trigger section and the PNG: "Runt ↑ CH1 1 V–2 V", "Pulse ↑ <50 µs CH1 2 V".
-export function trigText(tg: ScopeTrig): string {
-  if (tg.type === 'VID') return t('Video CH{n}', { n: tg.src }); // its settings live on the meter only
-  const found = TRIG_TYPES.find((x) => x.id === tg.type)?.label;
-  const name = tg.type === 'SLOP' ? (tg.slope === 'POS' ? t('Rise') : t('Fall')) : tg.type === 'EDGE' ? '' : found && t(found);
-  const arrow = tg.type === 'SLOP' ? '' : { POS: '↑', NEG: '↓', RFAL: '↕' }[tg.slope];
-  const level = isBand(tg.type) ? `${fmtVolt(tg.lvLow)}–${fmtVolt(tg.lvHigh)}` : fmtVolt(tg.level);
-  return [name, arrow, tg.type === 'EDGE' ? '' : condText(tg), `CH${tg.src}`, level].filter(Boolean).join(' ');
-}
-
-function condText(tg: ScopeTrig): string {
-  // The firmware orders a window's limits itself (measured 0.21.19), so show them ordered too.
-  const lo = fmtTime(Math.min(tg.tLow, tg.tUpp)), hi = fmtTime(Math.max(tg.tLow, tg.tUpp));
-  return { ANY: '', LESS: `<${fmtTime(tg.tUpp)}`, GRE: `>${fmtTime(tg.tLow)}`, INS: t('in {lo}–{hi}', { lo, hi }), OUTS: t('out {lo}–{hi}', { lo, hi }) }[tg.when];
-}
 
 function polarity(type: TrigType) {
   if (type === 'PULS' || type === 'RUNT') return { label: t('Polarity'), pos: t('⊓ Positive'), neg: t('⊔ Negative') };
@@ -63,6 +48,7 @@ export function TriggerBody({ s, set, say }: { s: Scope; set: SetScope; say: (m:
       {tg.type !== 'EDGE' && !video && <TimeCondition tg={tg} setT={setT} say={say} />}
       <Slider label={t('Position')} off={cmdOff(dev, 'TRIG:POS')} value={tg.pos} min={0} max={100} step={0.5} show={`${tg.pos.toFixed(1)} %`} onChange={(pos) => setT({ pos })} />
       <Toggle label={t('Noise reject')} on={tg.nrej} onChange={(nrej) => setT({ nrej })} disabled={!!cmdOff(dev, 'TRIG:EDGE:NREJ')} />
+      <Holdoff v={tg.hold} off={holdoffOff(dev)} onChange={(hold) => setT({ hold })} say={say} />
       <div className="flex gap-2">
         {!band && !video && <Trigger50 s={s} set={set} say={say} />}
         <Btn className="flex-1" title={t('Trigger mark to the middle of the screen (pretrigger 50 %)')} onClick={center}>{t('Center trigger')}</Btn>
@@ -85,7 +71,7 @@ function Trigger50({ s, set, say }: { s: Scope; set: SetScope; say: (m: string) 
 function LevelSlider({ s, v, label, onChange }: { s: Scope; v: number; label: string; onChange: (v: number) => void }) {
   return (
     <Slider label={label} value={v} {...levelRange(s)}
-      show={fmtVolt(v)} color={CH_COLOR[s.trig.src - 1]} onChange={onChange} />
+      show={fmtVolt(v, s.ch[s.trig.src - 1].unit)} color={CH_COLOR[s.trig.src - 1]} onChange={onChange} />
   );
 }
 
@@ -125,16 +111,31 @@ function TimeCondition({ tg, setT, say }: { tg: ScopeTrig; setT: (p: Partial<Sco
       {lower && <TimeField label={tg.when === 'GRE' ? t('Longer than') : t('Min')} v={tg.tLow} onCommit={commit('tLow')} />}
       {upper && <TimeField label={tg.when === 'LESS' ? t('Shorter than') : t('Max')} v={tg.tUpp} onCommit={commit('tUpp')} />}
       {(lower || upper) && Number.isFinite(srate) && srate > 0 && (
-        <p className="text-[11px] text-muted">{t('Resolution ≈ {res} (one sample at the current rate)', { res: fmtTime(1 / srate) })}</p>
+        <p className="text-[11px] text-muted">{t('Resolution ≈ {res} (one sample)', { res: fmtTime(1 / srate) })}</p>
       )}
     </div>
   );
 }
 
-function TimeField({ label, v, onCommit }: { label: string; v: number; onCommit: (text: string) => void }) {
+function Holdoff({ v, off, onChange, say }: { v: number; off?: string; onChange: (v: number) => void; say: (m: string) => void }) {
+  const commit = (text: string) => {
+    const s = parseHoldoff(text);
+    if (s === null) say(t('"{text}" is not a holdoff: type 100 µs to 10 s, or 0 for Off.', { text: text.trim() }));
+    else onChange(s);
+  };
+  return (
+    <div className={clsx('space-y-1', off && 'opacity-60')}>
+      <TimeField label={t('Holdoff')} v={v} fmt={(s) => (s ? fmtTime(s) : t('Off'))} disabled={!!off} onCommit={commit} />
+      <p className="text-[11px] text-muted">{off ?? t('Longer than a burst, shorter than the time between burst starts.')}</p>
+    </div>
+  );
+}
+
+type TimeFieldProps = { label: string; v: number; onCommit: (text: string) => void; fmt?: (v: number) => string; disabled?: boolean };
+function TimeField({ label, v, onCommit, fmt = fmtTime, disabled }: TimeFieldProps) {
   return (
     <Row label={label}>
-      <SiField label={label} value={v} fmt={fmtTime} onCommit={onCommit}
+      <SiField label={label} value={v} fmt={fmt} onCommit={onCommit} disabled={disabled}
         className="w-28 rounded-md border border-border bg-canvas px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-accent" />
     </Row>
   );

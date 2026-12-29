@@ -40,10 +40,10 @@ export function dbLevel(v: number | null, type: DbType, rel: number | null): num
   return v !== null && Number.isFinite(v) && v > 0 && ref !== null && ref > 0 ? 20 * Math.log10(v / ref) : null;
 }
 
-export function fmtVolt(v: number): string {
+export function fmtVolt(v: number, unit = 'V'): string {
   const a = Math.abs(v);
-  if (a !== 0 && a < 1) return `${+(v * 1e3).toPrecision(4)} mV`;
-  return `${+v.toPrecision(4)} V`;
+  if (a !== 0 && a < 1) return `${+(v * 1e3).toPrecision(4)} m${unit}`;
+  return `${+v.toPrecision(4)} ${unit}`;
 }
 
 // Charge text, signed, never finer than 1 mAh (owner: no sub-mAh digits; the meter shows four

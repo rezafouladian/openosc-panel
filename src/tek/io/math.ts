@@ -4,7 +4,7 @@ import { clamp } from '../../format';
 import { mathScaleNear, type Frame } from '../../frame';
 import type { Spectrum } from '../../fft';
 import { curveFrame, preamble, type Preamble } from '../model';
-import { exprChannels, fftOn, FFT_POINTS, mathFits, mathPosOf, mathScaleOf, mathSettled, mathUnitOf, opOf, scopeSpectrum, waveOn, type MathNow, type ScopeWindow, type TekMathSet } from '../math';
+import { exprChannels, fftOn, FFT_POINTS, mathFits, mathPosOf, mathScaleOf, mathSettled, traceUnitOf, opOf, scopeSpectrum, waveOn, type MathNow, type ScopeWindow, type TekMathSet } from '../math';
 import { useTek, type TekState } from '../store';
 import { QUERY_MS, type TekConn } from './conn';
 
@@ -79,7 +79,7 @@ async function fetchMath(c: TekConn, fft: boolean, now: MathPass, ask: (range: s
 
 // A new expression's trace starts at the scale and position the scope chose for it; from then on they are the panel's.
 function adopt(expr: string, p: Preamble) {
-  const { math, set } = get(), unit = mathUnitOf(p), of = `${mathScaleOf(p)} ${unit}`;
+  const { math, set } = get(), unit = traceUnitOf(p), of = `${mathScaleOf(p)} ${unit}`;
   if (math.own?.expr !== expr || scaledFor === of) return;
   scaledFor = of;
   set({ math: { ...math, own: { expr, unit }, scale: mathScaleNear(mathScaleOf(p)), offsetDiv: clamp(Math.round(mathPosOf(p) * 20) / 20, -4, 4) } });

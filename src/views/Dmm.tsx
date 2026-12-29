@@ -210,7 +210,7 @@ function ThermocouplePanel() {
       <div className="space-y-2">
         <Seg size="xs" className="w-full" value={tc ?? 'K'} options={(native ? TC_TYPES : TC_TYPES.slice(0, 1)).map((id) => ({ id, label: id }))} onChange={setThermocouple} />
         <JunctionField label={t('Manual junction °C')} value={cj} onCommit={(v) => patch('dmm', { cj: v })} />
-        <p className="text-[11px] text-muted">{t('Entering a value switches the meter to this manual junction. Back to the built-in sensor: MENU → Measurement → Junction source on the meter.')}</p>
+        <p className="text-[11px] text-muted">{t('A value here sets a manual junction. Back to the sensor: MENU → Measurement → Junction source on the meter.')}</p>
         {noTemp && <p role="alert" className="text-[11px] text-amber">{noTempHint(tc ?? 'K')}</p>}
       </div>
     </Panel>

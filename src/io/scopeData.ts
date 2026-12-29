@@ -1,14 +1,15 @@
 // The scope's data outside React: the frames shown, readouts, references, the record history and its subscription.
-import { avgThin, isPairOp, mathFrame, trigShift, type Frame, type Refs } from '../frame';
-import { measureWithMarks, phaseDelay, type Marks, type Meas, type MeasStat } from '../meas';
-import { mathSet, mathShown, type State, useDev } from '../store';
+import { avgThin, isPairOp, mathFrame, startScale, trigShift, type Frame, type Refs } from '../frame';
+import { measureWithMarks, phaseDelay, powerOf, type Marks, type Meas, type MeasStat } from '../meas';
+import { mathPerR, mathSet, mathShown, powerShown, type State, unitsOf, useDev } from '../store';
 import { get, set } from './core';
-import { isRolling } from '../device';
+import { isRolling, vdiv, type Unit } from '../device';
 import { newPersistence } from '../persist';
 import { refsFromCsv } from '../scopeCsv';
 
 // meas: the readouts per channel (null: off), the device's own (WAV:MEAS?, firmware ≥ 0.21.9) with the
 // browser's rise time and pulse widths, all the browser's before that. stats: theirs since the last reset (meas.ts addMeas).
+// units: the channels' units `frames` were asked for under (unitsKey).
 // fft: every sample of one channel's screen window, for the spectrum; null with FFT off.
 // math: CH1 op CH2 of `frames` (null: MATH not shown, or this pass's frames don't pair); its readouts are meas[2].
 // refs: the reference waveforms R1/R2 (view-only, never sent), kept for the page session, across reconnects.
@@ -20,7 +21,7 @@ import { refsFromCsv } from '../scopeCsv';
 // marks: where the browser measured `meas` (per channel, as meas), replaced with it: the markers of the focused readout.
 export type Rec = { samples: number; interval: number; origin0: number }; // a record's geometry
 export const scopeData = {
-  frames: [] as Frame[], math: null as Frame | null, meas: [null, null, null] as (Meas | null)[], marks: [null, null, null] as (Marks | null)[], stats: new Map<string, MeasStat>(), fft: null as Frame | null, version: 0,
+  frames: [] as Frame[], units: 'VV', math: null as Frame | null, meas: [null, null, null] as (Meas | null)[], marks: [null, null, null] as (Marks | null)[], stats: new Map<string, MeasStat>(), fft: null as Frame | null, version: 0,
   refs: [null, null] as Refs, record: null as (Rec & { seq: number }) | null, overview: null as { seq: number; key: string; frames: Frame[] } | null,
   persist: newPersistence(),
   history: [] as Frame[][], hist: null as { frames: Frame[]; math: Frame | null; meas: (Meas | null)[]; marks: (Marks | null)[] } | null,
@@ -42,14 +43,15 @@ export function freezeRef(ch: 0 | 1) {
   const old = scopeData.hist?.frames.find((x) => x.ch === ch), live = scopeData.frames.find((x) => x.ch === ch);
   const f = old ?? (live && trigRelative(live)); // a history frame is trigger-relative already
   if (!f) return false;
-  scopeData.refs = withRef(ch, { ...f, volts: f.volts.slice(), lo: f.lo?.slice(), hi: f.hi?.slice() });
+  scopeData.refs = withRef(ch, { ...f, unit: scopeData.units[ch] as Unit, volts: f.volts.slice(), lo: f.lo?.slice(), hi: f.hi?.slice() });
   return true;
 }
 
 // ponytail: 100 is a starting value (owner, 2026-12-12), no picker; the bench decides (how far back it reaches).
 const HISTORY_N = 100;
 // What a frame is (not where it's drawn: V/div, timebase, trigger keep the history, drawn on the current scale).
-const historyKey = () => { const st = get(); return JSON.stringify([st.scope.ch.map((c) => c.on), st.xy, mathShown(st) && [st.math.op, st.mathIn, st.mathPts, st.mathAc]]); };
+export const unitsKey = () => unitsOf(get().scope.ch).join('');
+const historyKey = () => { const st = get(); return JSON.stringify([st.scope.ch.map((c) => c.on), unitsKey(), st.xy, mathShown(st) && [st.math.op, st.mathIn, st.mathPts, st.mathAc]]); };
 let historyKeyNow = '';
 
 export function clearHistory() {
@@ -77,8 +79,15 @@ export function mathOf(frames: Frame[]) {
   return m;
 }
 // MATH's readouts are clipped when a channel it uses is, or a ratio went off scale.
-export const mathClipped = (math: Frame, clipped: (ch: 0 | 1) => boolean | undefined) =>
+const mathClipped = (math: Frame, clipped: (ch: 0 | 1) => boolean | undefined) =>
   !!math.off || (isPairOp(get().math.op) ? !!(clipped(0) || clipped(1)) : !!clipped(math.ch));
+
+// MATH's readouts from the browser, with P, S and PF of the frames it was made of while it is a power.
+export function mathReadouts(math: Frame, frames: Frame[], clipped: (ch: 0 | 1) => boolean | undefined) {
+  const { meas, marks } = measureWithMarks(math), st = get(), power = powerShown(st) ? powerOf(frames, unitsOf(st.scope.ch)) : null;
+  // The mean of a power is P: over the screen's cut cycles it would read a second, slightly different one.
+  return { meas: { ...meas, clipped: mathClipped(math, clipped), ...power, ...(power?.p && { mean: power.p }) }, marks };
+}
 
 // A history record with its MATH and the browser's readouts, measured once, never in the statistics.
 function historyEntry(frames: Frame[]) {
@@ -87,11 +96,7 @@ function historyEntry(frames: Frame[]) {
   const a = frames.find((f) => f.ch === 0), b = frames.find((f) => f.ch === 1);
   for (const f of frames) ({ meas: meas[f.ch], marks: marks[f.ch] } = measureWithMarks(f));
   if (a && b) Object.assign(meas[1]!, phaseDelay(a, b));
-  if (math) {
-    const m = measureWithMarks(math);
-    meas[2] = { ...m.meas, clipped: mathClipped(math, (ch) => meas[ch]?.clipped) };
-    marks[2] = m.marks;
-  }
+  if (math) ({ meas: meas[2], marks: marks[2] } = mathReadouts(math, frames, (ch) => meas[ch]?.clipped));
   return { frames, math, meas, marks };
 }
 
@@ -124,6 +129,19 @@ export function loadRefCsv(text: string): { error: string } | { skipped: boolean
 
 // X-Y and MATH read samples, not PEAK pairs; MATH's readouts follow its operation.
 export const traceKey = () => { const st = get(); return { ...st.scope, sweep: '', xy: st.xy, math: mathShown(st) && [st.math.op, st.mathIn, st.mathPts, st.mathAc] }; };
+
+// MATH's settings changed so that its values jump: the scale nearest one that puts the result about where the input
+// sits, the position back at 0.
+export function startMath(p: Partial<State['math']>, more: Partial<Pick<State, 'mathR' | 'mathIn'>> = {}) {
+  const st = { ...get(), ...more, math: { ...get().math, ...p } }, { op } = st.math, v = st.scope.ch.map(vdiv);
+  set({ ...more, math: { ...st.math, ...startScale(op, v[isPairOp(op) ? 0 : st.mathIn], v[1], st.scope.tb, mathPerR(st) ? st.mathR : 1) } });
+}
+// A channel MATH uses changed its type, here or on the meter.
+useDev.subscribe((s, was) => {
+  if (s.math.op === 'OFF' || s.scope.ch === was.scope.ch) return;
+  const now = unitsOf(s.scope.ch), old = unitsOf(was.scope.ch);
+  if (isPairOp(s.math.op) ? now.join() !== old.join() : now[s.mathIn] !== old[s.mathIn]) startMath({});
+});
 
 // A history frame is shown only while it can step (historyOn), in the Trace (Run, Single, Roll, the meter's keys end it).
 useDev.subscribe((s) => {

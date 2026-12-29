@@ -135,7 +135,7 @@ function PresetNotes({ preset, maxPts }: { preset: string; maxPts: number }) {
       {p?.filled && (
         <p className="flex gap-1.5 text-[11px] text-muted">
           <Info size={13} className="shrink-0" />
-          {t("A filled picture: the output swings top to bottom on every point. Use {points} points and about 100 kS/s (faster, the output can't follow and only the outline's middle shows), then about one period on the scope (2 ms/div).", { points: maxPts })}
+          {t('For a filled picture use {points} points, about 100 kS/s, and 2 ms/div on the scope.', { points: maxPts })}
         </p>
       )}
     </>

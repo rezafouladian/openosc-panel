@@ -67,7 +67,7 @@ export function sigrokSession(frames: Frame[]) {
   // Order matters: the reader makes the analog channels at `total analog`; an analog<k> before it fails the file.
   const meta = [
     '[global]', 'sigrok version=0.5.2', '', '[device 1]', `samplerate=${rate}`, `total analog=${frames.length}`,
-    ...frames.map((f, k) => `analog${k + 1}=CH${f.ch + 1}`), '',
+    ...frames.map((f, k) => `analog${k + 1}=CH${f.ch + 1}${f.unit === 'A' ? '_A' : ''}`), '',
   ].join('\n');
   const enc = new TextEncoder();
   return zipStore([

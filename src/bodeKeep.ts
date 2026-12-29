@@ -36,16 +36,18 @@ export function bodeKeep<S extends BodeKept>(o: {
       o.fail(t('Bode references and the last sweep could not be stored: they last until the page is reloaded.'));
     }
   };
-  // A sweep began: its result is no longer a restored one. It ended: kept, if it has a point. A lost link may clear
-  // the result in the same step (the VirtualBench's), so then the points it had just before.
+  // A sweep's first change of the result: no longer a restored one. It ended: kept, if it has a point and is not the one
+  // kept already (a sweep refused before its first point leaves it as it was). A lost link may clear the result in the
+  // same step (the VirtualBench's), so then the points it had just before.
   const swept = (s: S, prev: S) => {
-    const key = o.swept(s), now = o.live(s, key);
-    if (now.running) {
+    const key = o.swept(s), now = o.live(s, key), was = o.live(prev, key);
+    if (now.running && now.pts !== was.pts && s.bodeRestored[key]) {
       const { [key]: _, ...rest } = s.bodeRestored;
       return set({ bodeRestored: rest });
     }
-    const { pts, ran, r } = now.pts.length ? now : o.live(prev, key);
-    if (!pts.length) return;
+    if (now.running || !was.running) return;
+    const { pts, ran, r } = now.pts.length ? now : was;
+    if (!pts.length || pts === s.bodeSaved.last[key]?.pts) return;
     const last: LastSweep = { pts, ...(ran ? { ran } : {}), time: Date.now(), ...(r ? { r } : {}) };
     set({ bodeSaved: { ...s.bodeSaved, last: { ...s.bodeSaved.last, [key]: last } } });
   };
@@ -84,7 +86,7 @@ export function bodeKeep<S extends BodeKept>(o: {
       set({ bodeSaved: parseSaved(raw) });
       o.store.subscribe((s, prev) => {
         if (s.bodeSaved !== prev.bodeSaved) write(s);
-        if (o.live(s, o.swept(s)).running !== o.live(prev, o.swept(s)).running) swept(s, prev);
+        swept(s, prev);
       });
     },
   };

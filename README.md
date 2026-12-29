@@ -324,8 +324,8 @@ After a Disconnect, **Reconnect** takes you back to the same meter without the d
   0.23.7 adds more decoder protocols and the Wi-Fi signal level. 0.23.28 adds scope calibration and HD
   mean, 0.23.30 faster and more precise Bode sweeps and the current loop, 0.24 the newest decoders (SWD, I³C,
   SMBus, DCF77 and more).
-- On the device: USB on in *Settings → Files & USB*, and performance profile 200/100 (faster
-  profiles switch USB off).
+- On the device: USB on in *Settings → Files & USB*. From OpenOSC 0.24.5 any performance profile
+  works; older firmware needs 200/100 (its faster profiles switch USB off).
 - **USB:** Chrome, Edge, Opera or Firefox 151+ on desktop. Safari and iOS have no Web Serial.
 - **Wi-Fi:** the Wireless Module and **OpenOSC 0.22.19 or newer** on both the meter and the
   module. Any browser, phones and tablets included.

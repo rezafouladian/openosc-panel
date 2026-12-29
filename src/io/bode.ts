@@ -4,13 +4,13 @@ import { t } from '../i18n';
 import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, MEM_DEPTHS, reconnectMs, slopeOf, TRIG_READ_TYPES } from '../device';
 import { need, qualTrig, type GenCaps } from '../caps';
 import { bodeTone } from '../bodeMath';
-import { extent, type Frame } from '../frame';
+import { extent, type Frame, type Units } from '../frame';
 import { sleep } from '../link';
-import type { State } from '../store';
+import { currentRefusal, type State, unitsOf } from '../store';
 import { ctl, errText, fail, get, link, nearest, num, on, onOff, serves, set, slowLink } from './core';
 import { filesIdle } from './files';
 import { readGen, SHAPE_CMD, toSine } from './gen';
-import { byKey, QUAL_Q, readScopeReplies, SETTINGS_Q, STATUS_Q } from './scopeSettings';
+import { byKey, holdQ, QUAL_Q, readScopeReplies, readUnits, SETTINGS_Q, STATUS_Q, unitQ } from './scopeSettings';
 import { fetchChannel, forgetWav, wavRun } from './scope';
 import { adapter } from './adapter';
 
@@ -37,8 +37,10 @@ export const pointCmds = (f: number, tb: number, lastTb?: number) => [`SOUR:FREQ
 // The scope's own readback list plus run state: a new scope setting is read here too, but still needs
 // its own line in scopeRestore.
 const SAVE_Q = { ...SETTINGS_Q, swe: STATUS_Q.swe, stat: STATUS_Q.stat };
-// mode: TRIG:MODE?, read on FW.qualTrig only ('' before).
-export type Saved = Record<keyof typeof SAVE_Q, string> & { mode: string };
+// mode: TRIG:MODE?, read on FW.qualTrig only ('' before); hold: TRIG:HOLD?, on FW.holdoff.
+export type Saved = Record<keyof typeof SAVE_Q, string> & { mode: string; hold: string; units: Units };
+// Every fresh record would wait the holdoff out. One the meter didn't report is left alone: it couldn't be put back.
+export const clearHold = (s: Saved) => (num(s.hold) > 0 ? ['TRIG:HOLD 0'] : []);
 
 // Puts the scope back as it was before the sweep. Values the device didn't report are skipped.
 export function scopeRestore(s: Saved): string[] {
@@ -60,6 +62,7 @@ export function scopeRestore(s: Saved): string[] {
     ...val('TIM:SCAL', s.tb), ...val('TIM:OFFS', s.hoff),
     `TRIG:EDGE:SOUR CHAN${s.src.endsWith('2') ? 2 : 1}`,
     `TRIG:EDGE:SLOP ${slopeOf(s.slope)}`, `TRIG:EDGE:NREJ ${onOff(on(s.nrej))}`,
+    ...(num(s.hold) > 0 ? [`TRIG:HOLD ${num(s.hold)}`] : []),
     // The raw level after the channels are back (it is in ADC codes), still in Edge; the type last, so the
     // band's other level, untouched in Edge, keeps its codes and so its voltage.
     ...val('TRIG:EDGE:LEV', s.lev), ...((TRIG_READ_TYPES as string[]).includes(s.mode.toUpperCase()) ? [`TRIG:MODE ${s.mode.toUpperCase()}`] : []),
@@ -313,12 +316,13 @@ export async function readSaved(qual: boolean): Promise<Saved> {
   let head = ['WAV:SEQ?'];
   if (get().caps.scope.grouped) {
     const r = await readScopeReplies(true, head); // grouped: run state is in ACQ:STAT?
-    if (r?.settings) return { ...r.settings, swe: r.status.swe, stat: r.status.stat, mode: r.qual?.type ?? '' };
+    if (r?.settings) return { ...r.settings, swe: r.status.swe, stat: r.status.stat, mode: r.qual?.type ?? '', hold: r.hold, units: readUnits(r.units) };
     head = []; // that read failed, but its WAV:SEQ? still holds the record; a second would wait ≤ 1 s for a newer one
   }
-  const save = Object.values(SAVE_Q);
-  const vals = (await link.texts([...head, ...save, ...(qual ? [QUAL_Q.type] : [])])).slice(head.length);
-  return { ...byKey(SAVE_Q, vals), mode: qual ? vals[save.length] : '' };
+  const save = Object.values(SAVE_Q), units = unitQ();
+  const vals = (await link.texts([...head, ...save, ...units, ...(qual ? [QUAL_Q.type] : []), ...holdQ()])).slice(head.length);
+  const rest = vals.slice(save.length + units.length);
+  return { ...byKey(SAVE_Q, vals), units: readUnits(vals.slice(save.length)), mode: qual ? rest[0] : '', hold: rest[+qual] ?? '' };
 }
 
 function startError(max: number): string | null {
@@ -326,6 +330,8 @@ function startError(max: number): string | null {
   if (!serves('DS1052')) return t('Bode needs the scope profile.');
   if (b.running) return t('Bode: a sweep is already running.'); // also after a lost link, until it has wound down
   if (lease) return t('Bode: close the Files dialog first.');
+  const current = currentRefusal(unitsOf(get().scope.ch), get().caps.channels);
+  if (current) return t('Bode: {problem}', { problem: current });
   const bad = bodeRangeError(b.start, Math.min(b.stop, max));
   return bad && t('Bode: {problem}', { problem: bad });
 }
@@ -343,15 +349,20 @@ export async function bodeSweep() {
   opened = link.opens;
   const into = resultOf(); // the tabs stay locked while the lease is held
   const ran = { start: freqs[0], stop: freqs[freqs.length - 1], n: freqs.length, ppd: b.custom ? null : b.ppd };
-  get().patch('bode', { running: true, progress: 0, at: null, [into]: [], ran: { ...b.ran, [into]: ran } });
+  get().patch('bode', { running: true, progress: 0, at: null });
   let restore: string[] = [];
   let skipped = 0;
   const serial = get().idn?.serial;
+  let end: () => void | Promise<void> = () => endSweep(g0, gen, restore, serial);
   toneOn = caps.tone;
   try {
     await filesIdle(); // Files just closed: a listing may still page
     const qual = qualTrig(caps);
     const saved = await readSaved(qual);
+    // Changed on the meter since the last settings read: nothing sent yet, and the last result stays.
+    const current = currentRefusal(saved.units, caps.channels);
+    if (current) { end = letGo; return fail(t('Bode: {problem}', { problem: current })); }
+    get().patch('bode', { [into]: [], ran: { ...b.ran, [into]: ran } });
     restore = scopeRestore(saved);
     // Both channels start at 1 V/div (× probe), not where the scope was left: on the same signal they then
     // range alike (different ranges disagree by up to 0.5 dB on a ZT703S), and from there a small signal
@@ -361,7 +372,7 @@ export async function bodeSweep() {
     forgetWav();
     // From AWG a first SOUR:FREQ would set AWG's rate (-221 with no table): toSine leaves it first.
     const sine = toSine(g0.shape, gen, freqs[0]);
-    const setup = () => [...sine, 'OUTP ON', ...sweepScope(qual), `CHAN1:SCAL ${vdiv[0]}`, `CHAN2:SCAL ${vdiv[1]}`];
+    const setup = () => [...sine, 'OUTP ON', ...clearHold(saved), ...sweepScope(qual), `CHAN1:SCAL ${vdiv[0]}`, `CHAN2:SCAL ${vdiv[1]}`];
     await send(setup(), t('setup refused'));
     for (let k = 0; k < freqs.length && sweeping(); k++) {
       get().patch('bode', { at: freqs[k] });
@@ -373,7 +384,7 @@ export async function bodeSweep() {
   } catch (e) {
     if (ours()) fail(t('Bode sweep stopped: {err}', { err: errText(e) }));
   } finally {
-    await endSweep(g0, gen, restore, serial);
+    await end();
   }
   if (skipped && ours()) fail(t('Bode: {n} point(s) skipped: no clean CH1/CH2 frame pair, or the range never settled.', { n: skipped }));
 }
@@ -388,6 +399,9 @@ async function endSweep(g0: State['gen'], gen: GenCaps, restore: string[], seria
     await putScopeBack(restore, wait());
     await readGen();
   }
+  letGo();
+}
+function letGo() {
   get().patch('bode', { running: false, stopping: false });
   if (get().lease === 'bode') set({ lease: null }); // already gone with a lost connection
 }

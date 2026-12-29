@@ -1,19 +1,19 @@
 import { clsx } from 'clsx';
 import { AudioWaveform, ChevronDown, Eraser, Info, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Sparkles, Waves, Zap, ZoomIn } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { REDUCTIONS, type Reduction, HALVED_NOTE, interleaveBlockers, isRolling, vdiv } from '../device';
-import { ch2Off, cmdOff, genHalved, interleaveNote, interleaveOff, memDepths, probeChoices, samplesShown, scopeChannels, stepAt, useDevice, vdivSteps } from './screens';
+import { REDUCTIONS, type Reduction, HALVED_NOTE, interleaveBlockers, isRolling, perDivText, probeText, vdiv } from '../device';
+import { ampOff, ch2Off, cmdOff, genHalved, interleaveNote, interleaveOff, memDepths, probeChoices, samplesShown, scopeChannels, stepAt, typeChange, useDevice, vdivSteps } from './screens';
 import { approxFreq, type MeasKey } from '../meas';
-import { mathUnit, timeWindow, type Refs } from '../frame';
+import { refFits, timeWindow, type Refs } from '../frame';
 import { fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
 import { N_, t } from '../i18n';
-import { mathSet, mathShown, patchCh, useDev, type Channel, type CursorMode, type State } from '../store';
+import { mathSet, mathShown, mathUnitOf, patchCh, useDev, type Channel, type CursorMode, type State } from '../store';
 import { colors } from '../theme';
 import { Btn, CH_COLOR, Columns, M, Menu, MenuItem, Panel, Row, Seg, Select, Slider, Stepper, Toggle, SIDE, SPLIT, useChangedDraw, useToast } from '../ui';
 import { CaptureButtons, ChannelSwitch, Coupling, Fold, HorizontalFold, KEYS_HELP, statTone, TriggerFold, useFold, useScopeKeys } from './ScopeCapture';
 import { fftPngText, SpectrumPanel, SpectrumReadout } from './ScopeFft';
-import { trigText } from './ScopeTrigger';
+import { trigText } from './trigText';
 import { MeasPicker, MeasTable, useFrameTick } from './ScopeMeas';
 import { OFFSET_STEP, offsetRange } from './plotHandles';
 import { MATH_COLOR, MathControls, MathFold, mathLabel } from './ScopeMath';
@@ -130,13 +130,13 @@ function PlotHeader({ s, srate, halved }: { s: State['scope']; srate: number; ha
   const tdiv = useDev(tdivText), zoomed = useDev((st) => io.heldZoom(st) !== null), back = useDev((st) => st.scopeHistory);
   const rollTb = useDevice().scope.rollTb;
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between px-3 py-1.5 font-mono text-[11px] text-muted">
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between gap-3 px-3 py-1.5 font-mono text-[11px] text-muted">
       <span>
         <span className={clsx(zoomed && 'text-accent')}>{tdiv}</span> · {fmtSps(srate)}{halved && <span className="text-amber" title={t(HALVED_NOTE)}> {t('(GEN: max /2)')}</span>} · {t('{n}K pts', { n: (s.mdepth / 1024).toFixed(0) })}
         {!back && !isRolling(s, rollTb) && s.mdepth / srate > 1 && <CaptureAge />}
         {back > 0 && <span className="text-accent"> · {t('history −{n}', { n: back })}</span>}
       </span>
-      <span>T {trigText(s.trig)}</span>
+      <span>T {trigText(s)}</span>
     </div>
   );
 }
@@ -157,15 +157,15 @@ function ChannelLabels({ s, xy, refs }: { s: State['scope']; xy: boolean; refs: 
   useFrameTick(); // the Auto tags follow the frames
   const m = useDev((st) => st.math), shown = useDev(mathShown), math = shown ? m : null;
   const r = useDev((st) => st.mathR), mathIn = useDev((st) => st.mathIn), mathPts = useDev((st) => st.mathPts), mathAc = useDev((st) => st.mathAc), axes = useDev((st) => st.xyAxes);
-  const ms = { math: m, mathR: r, mathIn, mathPts, mathAc }, labels = xy ? xyLabels({ scope: s, xyAxes: axes, ...ms }, shown) : null;
+  const ms = { math: m, mathR: r, mathIn, mathPts, mathAc, scope: s }, labels = xy ? xyLabels({ xyAxes: axes, ...ms }, shown) : null;
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex gap-4 px-3 py-1.5 font-mono text-[11px]">
       {labels?.map((l) => <span key={l.ch} style={{ color: l.ch === 'math' ? MATH_COLOR : CH_COLOR[l.ch] }}>{l.text}</span>)}
       {!xy && s.ch.map((c, i) => c.on && (
-        <span key={i} style={{ color: CH_COLOR[i] }}>CH{i + 1} {fmtVolt(vdiv(c))}/div {c.coup} ×{c.probe}{reductionTag(s, i)}</span>
+        <span key={i} style={{ color: CH_COLOR[i] }}>CH{i + 1} {perDivText(c)} {c.coup} {probeText(c.probe, c.unit)}{reductionTag(s, i)}</span>
       ))}
       {!xy && math && <span style={{ color: MATH_COLOR }}>{mathLabel(ms)}</span>}
-      {!xy && refs.map((r, i) => r && <span key={`r${i}`} className="opacity-60" style={{ color: CH_COLOR[i] }} title={t("Reference on CH{n}'s scale", { n: i + 1 })}>R{i + 1}</span>)}
+      {!xy && refs.map((r, i) => r && <span key={`r${i}`} className="opacity-60" style={{ color: CH_COLOR[i] }} title={t("Reference on CH{n}'s scale", { n: i + 1 })}>R{i + 1}{!refFits(r, s.ch) && ` ${t('(in {unit}, not drawn)', { unit: r.unit ?? 'V' })}`}</span>)}
       {!xy && <PersistChip />}
     </div>
   );
@@ -307,17 +307,34 @@ function ForceAuto({ waiting, auto }: { waiting: boolean; auto: () => Promise<vo
   );
 }
 
-function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: Partial<Channel>) => void }) {
-  const dev = useDevice(), color = CH_COLOR[i], probes = probeChoices(dev), steps = vdivSteps(dev);
+// Usable while the channel is off: a Current channel blocks Bode and calibration even then.
+function ChannelType({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: Partial<Channel>) => void }) {
+  const dev = useDevice(), off = ampOff(dev, i);
   return (
-    <div className={clsx('space-y-3', !c.on && 'pointer-events-none opacity-40')}>
-      <Stepper label={t("Volts/div")} value={stepAt(steps, c.vdivMv)} count={steps.length} display={fmtVolt(vdiv(c))} color={color} onChange={(k) => onChange({ vdivMv: steps[k] })} />
-      {/* Screen position; the meter takes ±4 div of analog offset around its own view shift (shiftDiv). */}
-      <Slider label={c.shiftDiv ? t('Position (meter view {shift})', { shift: `${c.shiftDiv > 0 ? '+' : ''}${c.shiftDiv.toFixed(2)}` }) : t('Position')} value={c.offsetDiv}
-        {...offsetRange(c)} step={OFFSET_STEP} reset={c.shiftDiv} show={`${c.offsetDiv.toFixed(2)} div`} color={color} onChange={(offsetDiv) => onChange({ offsetDiv })} />
-      <Row label={t("Probe")}>
-        <Select label={t('CH{n} probe', { n: i + 1 })} off={cmdOff(dev, 'CHAN1:PROB')} value={c.probe} options={probes.map((p) => ({ id: p, label: `×${p}` }))} onChange={(probe) => onChange({ probe })} />
+    <div className="space-y-1">
+      <Row label={t('Type')}>
+        <Seg size="xs" value={c.unit} onChange={(unit) => unit !== c.unit && onChange(typeChange(dev, c, unit))}
+          options={[{ id: 'V', label: t('Voltage'), disabled: !!off, title: off }, { id: 'A', label: t('Current'), disabled: !!off, title: off }]} />
       </Row>
+      {(off || c.unit === 'A') && <p className="text-[11px] text-muted">{off ?? t('Only a clamp isolates, and only this channel.')}</p>}
+    </div>
+  );
+}
+
+function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: Partial<Channel>) => void }) {
+  const dev = useDevice(), color = CH_COLOR[i], probes = probeChoices(dev, c.unit), steps = vdivSteps(dev), amps = c.unit === 'A';
+  return (
+    <div className="space-y-3">
+      <ChannelType i={i} c={c} onChange={onChange} />
+      <div className={clsx('space-y-3', !c.on && 'pointer-events-none opacity-40')}>
+        <Stepper label={amps ? t('Amps/div') : t("Volts/div")} value={stepAt(steps, c.vdivMv)} count={steps.length} display={fmtVolt(vdiv(c), c.unit)} color={color} onChange={(k) => onChange({ vdivMv: steps[k] })} />
+        {/* Screen position; the meter takes ±4 div of analog offset around its own view shift (shiftDiv). */}
+        <Slider label={c.shiftDiv ? t('Position (meter view {shift})', { shift: `${c.shiftDiv > 0 ? '+' : ''}${c.shiftDiv.toFixed(2)}` }) : t('Position')} value={c.offsetDiv}
+          {...offsetRange(c)} step={OFFSET_STEP} reset={c.shiftDiv} show={`${c.offsetDiv.toFixed(2)} div`} color={color} onChange={(offsetDiv) => onChange({ offsetDiv })} />
+        <Row label={t("Probe")}>
+          <Select label={t('CH{n} probe', { n: i + 1 })} off={cmdOff(dev, 'CHAN1:PROB')} value={c.probe} options={probes.map((p) => ({ id: p, label: probeText(p, c.unit) }))} onChange={(probe) => onChange({ probe })} />
+        </Row>
+      </div>
     </div>
   );
 }
@@ -333,7 +350,7 @@ function Sidebar({ s, set, say }: {
     <aside className={`space-y-2 ${SIDE}`}>
       {([0, 1] as const).map((i) => {
         const c = s.ch[i];
-        const summary = c.on ? `${fmtVolt(vdiv(c))}/div · ${c.coup} · ×${c.probe} · ${c.offsetDiv.toFixed(2)} div` : t('off');
+        const summary = c.on ? `${perDivText(c)} · ${c.coup} · ${probeText(c.probe, c.unit)} · ${c.offsetDiv.toFixed(2)} div` : t('off');
         return (
           <Fold key={i} title={`CH${i + 1}`} color={CH_COLOR[i]} lead={<ChannelSwitch i={i} />} tail={<Coupling i={i} />} summary={summary} {...folds[i]}>
             <ChannelBody i={i} c={c} onChange={(p) => patchCh(i, p)} />
@@ -386,7 +403,7 @@ const REDUCTION_LABEL: Record<Reduction, string> = { PEAK: N_('Peak'), MEAN: N_(
 function Samples({ value, set }: { value: Reduction; set: (p: Partial<State['scope']>) => void }) {
   return <>
     <Row label={t('Samples')}><Seg size="xs" value={value} options={REDUCTIONS.map((id) => ({ id, label: t(REDUCTION_LABEL[id]) }))} onChange={(reduction) => set({ reduction })} /></Row>
-    <p className="text-[11px] text-muted">{t('HD mean averages each column; Auto picks HD or Peak per channel. Both skip the fast preview read.')}</p>
+    <p className="text-[11px] text-muted">{t('HD mean averages each column; Auto picks HD or Peak per channel.')}</p>
   </>;
 }
 
@@ -401,7 +418,7 @@ function cursorCells(mode: CursorMode, c: Cur, s: State['scope'], zoom: State['z
   const dt = Math.abs((c.b - c.a) * timeWindow(s, io.scopeData.frames[0], zoom, rollTb).span);
   const cells: { key: string; l: string; v: number; unit: string }[] = [];
   if (hasT(mode)) cells.push({ key: 'dt', l: 'ΔT', v: dt, unit: 's' }, { key: '1dt', l: '1/ΔT', v: dt ? 1 / dt : NaN, unit: 'Hz' });
-  if (hasV(mode)) s.ch.forEach((ch, i) => ch.on && cells.push({ key: `dv${i}`, l: `ΔV CH${i + 1}`, v: Math.abs(c.yb - c.ya) * 8 * vdiv(ch), unit: 'V' }));
+  if (hasV(mode)) s.ch.forEach((ch, i) => ch.on && cells.push({ key: `dv${i}`, l: `${ch.unit === 'A' ? 'ΔI' : 'ΔV'} CH${i + 1}`, v: Math.abs(c.yb - c.ya) * 8 * vdiv(ch), unit: ch.unit }));
   return cells;
 }
 
@@ -425,7 +442,7 @@ function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDr
       <div className="grid gap-y-2.5 font-mono text-xs">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1"><MeasTable /></div>
-          <Btn onClick={onPick} title={t('Choose the readouts shown here (all of them, with their current values)')}><ListChecks size={13} /> {t('Measure')}</Btn>
+          <Btn onClick={onPick} title={t('Choose the readouts shown here')}><ListChecks size={13} /> {t('Measure')}</Btn>
           <Btn onClick={io.resetMeasStats} title={t('Restart min, max, mean, σ and n (a setting change does it too)')}><RotateCcw size={13} /> {t('Reset')}</Btn>
         </div>
         {fft && <SpectrumReadout />}
@@ -493,7 +510,7 @@ function useDrawLoop(ref: CanvasRef, cur: React.RefObject<Cur>, xyAt: React.RefO
     return {
       key: [io.scopeData.frames, hist, p, io.scopeData.meas, io.scopeData.refs, io.scopeData.math, math, st.math, st.mathR, st.mathIn, st.mathPts, st.mathAc, st.scope, zoom, st.cursors, st.xy, st.xyStyle, st.xyAxes, xyAt.current, st.scopeInterp, st.theme, persist, io.scopeData.persist.version, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio],
       draw: () => {
-        draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: hist ? hist.math : io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? { style: st.xyStyle, axes: st.xyAxes, math: math ? { ...mathSet(st), scale: st.math.scale, offsetDiv: st.math.offsetDiv, unit: mathUnit(st.math.op, st.math.perR) } : null, pointer: xyAt.current } : null, zoom, st.scopeInterp, io.scopeData.record?.samples ?? 0, persist, hist?.frames ?? null, st.caps.scope.rollTb, mark, !!st.caps.commands);
+        draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: hist ? hist.math : io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? { style: st.xyStyle, axes: st.xyAxes, math: math ? { ...mathSet(st), scale: st.math.scale, offsetDiv: st.math.offsetDiv, unit: mathUnitOf(st) } : null, pointer: xyAt.current } : null, zoom, st.scopeInterp, io.scopeData.record?.samples ?? 0, persist, hist?.frames ?? null, st.caps.scope.rollTb, mark, !!st.caps.commands);
         if (xyLine.current) xyLine.current.textContent = xyReadout();
       },
     };
@@ -513,22 +530,22 @@ function pngRows(withFft: boolean, cur: Cur, cursors: CursorMode) {
   const add = (parts: string[], sep: string, color: string) => { rows.push({ parts, sep, color }); };
   add([
     tdivText(useDev.getState()), fmtSps(scopeStatus.srate), t('{n}K pts', { n: (s.mdepth / 1024).toFixed(0) }),
-    t('trigger {trig}', { trig: trigText(s.trig) }),
+    t('trigger {trig}', { trig: trigText(s) }),
   ], ' · ', colors().muted);
   const st = useDev.getState(), xyText = xy ? xyLabels(st, mathShown(st)) : [];
   s.ch.forEach((c, i) => {
     if (!c.on) return;
-    const m = io.shownMeas()[i];
-    const parts = [xyText.find((l) => l.ch === i)?.text ?? `CH${i + 1} ${fmtVolt(vdiv(c))}/div ${c.coup} ×${c.probe}${reductionTag(s, i)}`];
+    const m = io.shownMeas()[i], name = c.unit === 'A' ? t('Ipp') : t('Vpp');
+    const parts = [xyText.find((l) => l.ch === i)?.text ?? `CH${i + 1} ${perDivText(c)} ${c.coup} ${probeText(c.probe, c.unit)}${reductionTag(s, i)}`];
     if (m) {
-      parts.push(t('Freq {value}', { value: `${approxFreq(m.src) ? '≈ ' : ''}${fmtStable(m.freq, 'Hz', 5).text}` }), t('Vpp {value}', { value: fmtStable(m.vpp, 'V', 4).text }));
-      if (m.clipped) notes.push(t('CH{n} clipped: Vpp reads low. Raise volts/div or move the trace.', { n: i + 1 }));
+      parts.push(t('Freq {value}', { value: `${approxFreq(m.src) ? '≈ ' : ''}${fmtStable(m.freq, 'Hz', 5).text}` }), `${name} ${fmtStable(m.vpp, c.unit, 4).text}`);
+      if (m.clipped) notes.push(t('CH{n} clipped: {name} reads low. Raise its scale or move the trace.', { n: i + 1, name }));
     }
     add(parts, '   ', colors().ch[i]);
   });
   const mathText = xy ? xyText.find((l) => l.ch === 'math')?.text : mathShown(st) && mathLabel(st);
   if (mathText) add([mathText], ' ', colors().math);
-  if (!xy) io.scopeData.refs.forEach((r, i) => r && add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], ' ', colors().ch[i]));
+  if (!xy) io.scopeData.refs.forEach((r, i) => r && refFits(r, s.ch) && add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], ' ', colors().ch[i]));
   if (st.scopeHistory) add([t('history −{back} / {n}: an earlier frame the panel fetched, readouts from its points', { back: st.scopeHistory, n: io.scopeData.history.length })], ' ', colors().accent);
   const persist = !xy && persistShown(st) ? persistPngText() : null;
   if (persist) add([persist], ' ', colors().muted);

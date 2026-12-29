@@ -14,11 +14,11 @@ import { decDiff } from '../src/io/decoder.ts';
 import { TIMEBASES } from '../src/device.ts';
 import { useDev, type State } from '../src/store.ts';
 import { FW, fwHas, openoscCaps, type Model } from '../src/caps/openosc.ts';
-import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, distinct, fakePort, fakeSerial, grouped } from './fake-device.mts';
+import { ACQ_SETT_FIELDS, ACQ_SETT_FIELDS_0246, ACQ_STAT_FIELDS, distinct, fakePort, fakeSerial, grouped } from './fake-device.mts';
 
 const FILE = new URL('./trace.snapshot.txt', import.meta.url);
 const BOARDS: Model[] = ['ZT702S', 'ZT703S', 'ZT706S'];
-const LEVELS = ['0.21.9', '0.22.12', '0.23.31'];
+const LEVELS = ['0.21.9', '0.22.12', '0.23.31', '0.24.6'];
 const CAP: Record<Model, string> = {
   ZT702S: 'CHAN=1,REC=32768,GEN=PIN,DMM=9999,INTL=NONE',
   ZT703S: 'CHAN=2,REC=524288,GEN=DAC,DMM=25000,INTL=SEL,PAR=1,UPL=1,INST=1,DATA=WAVE;ENV;VIEW;MEAS;SPEC;BODE;DEC;CONT;MENU;LOOKS;BODECTL;TONE,CAL=ZERO;GAIN;INT',
@@ -37,7 +37,7 @@ async function session(model: Model, fw: string, mode: 'scope' | 'dmm' | 'gen'):
     if (c === 'SYST:CAP?') return `MODEL=${model},FW=${fw},${CAP[model]}`;
     if (c === 'SOUR:VOLT?') return model === 'ZT706S' ? '3e+0' : 'NAN';
     if (c === 'SYST:ERR?') return '0,"No error"';
-    if (c === 'ACQ:STAT?' || c === 'ACQ:SETT?') return grouped(c === 'ACQ:STAT?' ? ACQ_STAT_FIELDS : ACQ_SETT_FIELDS, () => '0');
+    if (c === 'ACQ:STAT?' || c === 'ACQ:SETT?') return grouped(c === 'ACQ:STAT?' ? ACQ_STAT_FIELDS : fwHas(fw, 'ampUnit') ? ACQ_SETT_FIELDS_0246 : ACQ_SETT_FIELDS, () => '0');
     return c.includes('?') ? '0' : null;
   });
   fakeSerial(dev.port);

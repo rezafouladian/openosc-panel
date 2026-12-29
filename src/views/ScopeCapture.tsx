@@ -8,7 +8,8 @@ import { clamp, fmtTime } from '../format';
 import * as io from '../io';
 import { patchCh, useDev, type ScopeFold } from '../store';
 import { Btn, CH_COLOR, Seg, Slider, Stepper, typingIn } from '../ui';
-import { TriggerBody, trigText } from './ScopeTrigger';
+import { TriggerBody } from './ScopeTrigger';
+import { trigText } from './trigText';
 import { N_, t } from '../i18n';
 
 const setScope = (p: Partial<ReturnType<typeof useDev.getState>['scope']>) => useDev.getState().patch('scope', p);
@@ -79,7 +80,7 @@ export function ChannelSwitch({ i }: { i: 0 | 1 }) {
       title={none ?? (last ? t('The last enabled channel cannot be switched off') : c.on ? t('Switch off') : t('Switch on'))}
       className="flex shrink-0 items-center disabled:cursor-not-allowed"
     >
-      <span className={clsx('flex h-5 w-9 items-center justify-center rounded font-mono text-[11px] font-bold', c.on ? 'text-on-channel' : 'text-on-border')} style={{ background: c.on ? CH_COLOR[i] : 'var(--color-border)' }}>
+      <span className={clsx('flex h-5 min-w-9 px-1 items-center justify-center rounded font-mono text-[11px] font-bold', c.on ? 'text-on-channel' : 'text-on-border')} style={{ background: c.on ? CH_COLOR[i] : 'var(--color-border)' }}>
         {c.on ? t('ON') : t('OFF')}
       </span>
     </button>
@@ -111,7 +112,7 @@ export function TriggerFold({ say }: { say: (m: string) => void }) {
   const s = useDev((st) => st.scope);
   const ch2 = ch2Off(useDevice());
   return (
-    <Fold title={t("Trigger")} summary={`${trigText(s.trig)} · ${t(SWEEP_LABEL[s.sweep])}`} {...useFold('trig')}
+    <Fold title={t("Trigger")} summary={`${trigText(s)} · ${t(SWEEP_LABEL[s.sweep])}`} {...useFold('trig')}
       tail={<Seg size="xs" value={s.trig.src} options={[{ id: 1, label: 'CH1', disabled: !s.ch[0].on }, { id: 2, label: 'CH2', disabled: !s.ch[1].on, title: ch2 }]} onChange={(src) => setScope({ trig: { ...s.trig, src } })} />}
     >
       <TriggerBody s={s} set={setScope} say={say} />

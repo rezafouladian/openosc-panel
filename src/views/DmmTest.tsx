@@ -35,7 +35,7 @@ function Unsupported({ func }: { func: DmmFunc }) {
   return (
     <Panel title={t('Test')}>
       <p className="text-sm">
-        {t("Pass/Fail judges resistance, diode and capacitance parts. {name} isn't offered: voltage and current read 0 both without a signal and without anything connected, so a part can't be told from open probes.", { name: dmmLabel(func) })}
+        {t("{name} has no Pass/Fail: open probes read 0 too, so a part can't be told from none. Pick another function:", { name: dmmLabel(func) })}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         {TEST_FUNCS.map((f) => <Btn key={f} onClick={() => setDmmFunc(f)}>{dmmLabel(f)}</Btn>)}

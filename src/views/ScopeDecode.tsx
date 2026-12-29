@@ -4,7 +4,8 @@
 import { clsx } from 'clsx';
 import { Download, Keyboard } from 'lucide-react';
 import { useState } from 'react';
-import { DEC_FIELDS, DEC_GROUPS, decDetails, decFields, decMatch, decProtocol, decRefusal, eventValue, asciiText, ws2812Led, type DecEvent, type DecField, type DecKey, type DecRes } from '../decoder';
+import { DEC_FIELDS, DEC_GROUPS, decDetails, decFields, decLevelCh, decMatch, decProtocol, decRefusal, eventValue, asciiText, ws2812Led, type DecEvent, type DecField, type DecKey, type DecRes } from '../decoder';
+import type { Unit } from '../device';
 import { decFieldOptions, decoderOffText, decoderSetup, decProtocolChoices, useDevice, type Device } from './screens';
 import { fmtDuration, fmtTime, parseSI } from '../format';
 import * as io from '../io';
@@ -88,21 +89,22 @@ function Setup() {
 }
 
 const UNIT: Partial<Record<DecKey, string>> = { baud: 'Bd', linBaud: 'Bd', crsfBaud: 'Bd', canRate: 'bit/s', fdRate: 'bit/s' };
-const fmtOf = (f: DecField & { kind: 'int' | 'volt' | 'time' | 'pct' }) =>
-  f.kind === 'volt' ? (v: number) => `${v.toFixed(3)} V` : f.kind === 'time' ? fmtTime : f.kind === 'pct' ? (v: number) => `${v.toFixed(1)} %` : (v: number) => String(v);
-const unitOf = (k: DecKey, f: DecField) => (f.kind === 'volt' ? 'V' : f.kind === 'time' ? 's' : f.kind === 'pct' ? '%' : UNIT[k] ?? '');
+const fmtOf = (f: DecField & { kind: 'int' | 'volt' | 'time' | 'pct' }, level: Unit) =>
+  f.kind === 'volt' ? (v: number) => `${v.toFixed(3)} ${level}` : f.kind === 'time' ? fmtTime : f.kind === 'pct' ? (v: number) => `${v.toFixed(1)} %` : (v: number) => String(v);
+const unitOf = (k: DecKey, f: DecField, level: Unit) => (f.kind === 'volt' ? level : f.kind === 'time' ? 's' : f.kind === 'pct' ? '%' : UNIT[k] ?? '');
 
 // Only the settings in force for the protocol. Keywords are buttons or lists; a typed number is checked
 // against the meter's range and step before it is sent (a refusal is said here, nothing goes out).
 function Settings() {
-  const dec = useDev((s) => s.dec);
+  const dec = useDev((s) => s.dec), ch = useDev((s) => s.scope.ch);
+  const levelOf = (k: DecKey) => ch[decLevelCh(k, dec)].unit;
   const dev = useDevice();
   const [note, setNote] = useState<string | null>(null);
   const crsf = !!dev.decoder?.crsfBaud, p = decProtocol(dec.prot, crsf);
   const set = (k: DecKey, v: string | number) => { setNote(null); useDev.getState().patch('dec', { [k]: v }); };
   const commit = (k: DecKey, f: DecField) => (text: string) => {
-    const v = parseSI(text, unitOf(k, f));
-    const why = v === null ? t('"{text}" is not a number', { text: text.trim() }) : decRefusal(k, v, useDev.getState().dec);
+    const v = parseSI(text, unitOf(k, f, levelOf(k)));
+    const why = v === null ? t('"{text}" is not a number', { text: text.trim() }) : decRefusal(k, v, useDev.getState().dec, levelOf(k));
     if (why) setNote(why);
     else set(k, v!);
   };
@@ -116,7 +118,7 @@ function Settings() {
               ? f.options.length <= 5
                 ? <Seg size="xs" value={String(dec[k])} options={[...decFieldOptions(dev, f)]} onChange={(v) => set(k, v)} />
                 : <Select label={label} value={String(dec[k])} options={[...decFieldOptions(dev, f)]} onChange={(v) => set(k, v)} />
-              : <SiField label={label} value={+dec[k]} fmt={fmtOf(f)} onCommit={commit(k, f)}
+              : <SiField label={label} value={+dec[k]} fmt={fmtOf(f, levelOf(k))} onCommit={commit(k, f)}
                   className="w-28 rounded-md border border-border bg-canvas px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-accent" />}
           </Row>
         );
@@ -145,7 +147,7 @@ function Log() {
         {uartLike && <Toggle on={st ? st.fdl : fdl} disabled={!!st} onChange={setFdl} label={t('PROFIBUS telegrams (split and check FDL frames)')} />}
         {st && <LogStatus st={st} />}
         {(st ?? last) && <Where folder={(st ?? last)!.folder} names={(st ?? last)!.names} running={!!st} />}
-        <p className="text-muted">{t('For a long log: keep this tab open and in front on the Decoder, turn off PC sleep, prefer USB, and press Stop before closing the tab (the open hour is written only then).')}</p>
+        <p className="text-muted">{t('Long log: keep this tab in front, PC sleep off, USB if you can. Press Stop before closing, or the last hour is lost.')}</p>
       </div>
     </Panel>
   );
@@ -185,6 +187,7 @@ const STATUS: Record<string, string> = {
   unsupported: N_('The meter cannot decode this capture.'),
   timing: N_('The bit rate is out of range at this sample rate: change Time/div.'),
   ac_coupled: N_('A source channel is AC coupled: RS-485, DMX512 and Modbus RTU need DC (coupling at the right).'),
+  probe_types: N_('CH1 and CH2 need the same Type, Voltage or Current: set it in Trace.'),
 };
 
 function message(d: State['decoder'], dev: Device): string | null {

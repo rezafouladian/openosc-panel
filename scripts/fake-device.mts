@@ -157,6 +157,50 @@ export const ACQ_SETT_FIELDS = [
   'CHAN2:DISP', 'CHAN2:COUP', 'CHAN2:PROB', 'CHAN2:SCAL', 'CHAN2:OFFS',
   'TRIG:MODE', 'TRIG:WHEN', 'TRIG:TIME:LOW', 'TRIG:TIME:UPP', 'TRIG:LEV:LOW', 'TRIG:LEV:HIGH',
 ];
+// 0.24.6 appends each channel's unit (v0.24.6 SettingFields); the holdoff is not among them.
+export const ACQ_SETT_FIELDS_0246 = [...ACQ_SETT_FIELDS, 'CHAN1:UNIT', 'CHAN2:UNIT'];
+// CHAN<n>:UNIT (v0.24.6 ScopeRequest::setProbeKind): a ratio both types have stays, else the new type's first; the step at
+// the input stays. PROB and SCAL off the type's list: -222, nothing changed. `cfg` holds the answers; `set` is also the
+// meter's own menu.
+const RATIOS: Record<string, number[]> = { VOLT: [1, 10, 20, 50, 100, 200, 500, 1000, 10000], AMP: [10, 100, 1000] };
+const INPUT_V = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
+export function fakeUnits(cfg: Record<string, string>) {
+  const u = { err: null as string | null, errs: [] as string[] };
+  const set = (c: string) => {
+    const [, n, what, arg] = /^CHAN([12]):(UNIT|PROB|SCAL) (\S+)$/.exec(c) ?? [];
+    if (!n) return false;
+    const q = (w: string) => `CHAN${n}:${w}?`, unit = cfg[q('UNIT')], probe = +cfg[q('PROB')], input = +cfg[q('SCAL')] / probe;
+    let next: Record<string, string> | null = null;
+    if (what === 'UNIT' && arg in RATIOS) { const p = RATIOS[arg].includes(probe) ? probe : RATIOS[arg][0]; next = { UNIT: arg, PROB: `${p}`, SCAL: `${input * p}` }; }
+    if (what === 'PROB' && RATIOS[unit].includes(+arg)) next = { PROB: arg, SCAL: `${input * +arg}` };
+    if (what === 'SCAL' && INPUT_V.some((v) => Math.abs((v * probe) / +arg - 1) < 1e-6)) next = { SCAL: arg };
+    for (const [k, v] of Object.entries(next ?? {})) cfg[q(k)] = v;
+    u.err = next ? '0,"No error"' : '-222,"Data out of range"';
+    if (!next) u.errs.push(c);
+    return true;
+  };
+  const answer = (c: string): Answer | undefined => {
+    if (c === 'SYST:ERR?' && u.err) { const e = u.err; u.err = null; return e; }
+    return set(c) ? null : undefined;
+  };
+  return { u, set, answer };
+}
+// TRIG:HOLD (v0.24.7 scpi/scope.cpp): seconds, 0 off, else 100 µs to 10 s after rounding to 1 µs, or -222; AUToscale
+// clears it. `answer` returns undefined for anything else; SYST:ERR? only after a TRIG:HOLD command.
+export function fakeHoldoff() {
+  const h = { s: 0, nan: false, err: null as string | null };
+  const answer = (c: string): Answer | undefined => {
+    if (c === 'AUToscale') { h.s = 0; h.err = '0,"No error"'; return null; }
+    if (c === 'TRIG:HOLD?') return h.nan ? 'NAN' : h.s.toExponential(11);
+    if (c === 'SYST:ERR?' && h.err) { const e = h.err; h.err = null; return e; }
+    if (!c.startsWith('TRIG:HOLD ')) return undefined;
+    const v = +c.slice(10), us = Math.round(v * 1e6), ok = v === 0 || (us >= 100 && us <= 10_000_000);
+    if (ok) h.s = us / 1e6;
+    h.err = ok ? '0,"No error"' : '-222,"Data out of range"';
+    return null;
+  };
+  return { h, answer };
+}
 // One grouped reply from the device's own answers to the single queries.
 export const grouped = (fields: string[], ask: (q: string) => string | undefined) => fields.map((f) => ask(`${f}?`) ?? 'NAN').join('|');
 

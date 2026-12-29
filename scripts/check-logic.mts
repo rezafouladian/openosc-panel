@@ -3,31 +3,32 @@
 import { assert, near, passed } from './assert.mts';
 import { readdirSync, readFileSync } from 'node:fs';
 import { mock } from 'node:test';
-import { angleWidth, servoDuty, servoWidth, widthAngle, genHalvesScope, bodeEta, bodePlan, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, bodeMaxHz, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, interleaveBlockers, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, SHAPES, type TrigType } from '../src/device.ts';
+import { angleWidth, servoDuty, servoWidth, widthAngle, genHalvesScope, bodeEta, bodePlan, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, bodeMaxHz, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, interleaveBlockers, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, SHAPES, type TrigType, perDivText, probeText, type Unit, parseHoldoff } from '../src/device.ts';
 import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
-import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocol, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
+import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocol, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led, decLevelCh, type DecKey } from '../src/decoder.ts';
 import { nearest, dbLevel, dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addMeas, approxFreq, hasMarks, measure, measureWithMarks, phaseDelay, type MeasKey, type MeasStat } from '../src/meas.ts';
+import { addMeas, approxFreq, hasMarks, measure, measureWithMarks, phaseDelay, type MeasKey, type MeasStat, powerOf } from '../src/meas.ts';
 import { dropMark, measMarkOf } from '../src/scopeAnalysis.ts';
 import { drawMeasMarks } from '../src/views/measMarks.ts';
 import { addStat, emptyStats, fitLevels, histogram, spanAtLeast, stdDev, windowExtent, heldIdx, fitTrendZoom, stepTrendZoom } from '../src/stats.ts';
 import { harmonics, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, peakIn, peakNear, spectrum, spectrumOf, type FftWindow, type Thd } from '../src/fft.ts';
-import { CH_MATH_OFF, chMath, followsView, AutoChoice, autoInputs, shownAs, pointTime, triggered, avgThin, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, OFF_SCALE, type MathOp, type MathSet, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame } from '../src/frame.ts';
+import { CH_MATH_OFF, chMath, followsView, AutoChoice, autoInputs, shownAs, pointTime, triggered, avgThin, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, OFF_SCALE, type MathOp, type MathSet, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame, refFits, type Units } from '../src/frame.ts';
 import { bodeResults, impedance, normalise, rHint, zResonance, bodeTone, unwrapPhase, wrap180, type ZPt } from '../src/bodeMath.ts';
 import { NO_SAVED, parseSaved, refFromCsv, savedJson, type BodeSaved } from '../src/bodeRefs.ts';
 import { bodeKept } from '../src/bodeSaved.ts';
 import { refsFromCsv, scopeCsv } from '../src/scopeCsv.ts';
 import { errorToast } from '../src/io/errors.ts';
-import { loadRefCsv, scopeData } from '../src/io/scopeData.ts';
+import { loadRefCsv, scopeData, mathReadouts, startMath } from '../src/io/scopeData.ts';
 import { parseFrame, parseMeas } from '../src/io/scope.ts';
+import { trigText } from '../src/views/trigText.ts';
 import { scopeDiff, trigDiff } from '../src/io/scopeSettings.ts';
 import { screenWindow } from '../src/io/scopeZoom.ts';
-import { genRestore, parseTone, pointCmds, frameSpan, rerange, scopeRestore, sweepScope, toneSpans } from '../src/io/bode.ts';
+import { clearHold, genRestore, type Saved, parseTone, pointCmds, frameSpan, rerange, scopeRestore, sweepScope, toneSpans } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
 import { endpointTenths, loopValue, mappedText, parseLoopSet, parseOptions, percentShown, percentText, type LoopSet } from '../src/loop.ts';
 import { curveTracePlan, genDiff, parseGen } from '../src/io/gen.ts';
 import { arbBlock, codesOf, fromTrace, parseArbCsv, PRESETS, presetTable, rateError } from '../src/arb.ts';
-import { initialTheme, mathBlocker, MEAS_MAX, MEAS_PICKS, resolveTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
+import { currentRefusal, initialTheme, mathBlocker, mathSet, mathShown, mathUnitOf, MEAS_MAX, MEAS_PICKS, powerBlocker, powerShown, resolveTheme, THEMES, unsavedData, useDev, type State } from '../src/store.ts';
 import { loadPrefs, parsePrefs } from '../src/prefs.ts';
 import { create } from 'zustand';
 import type { Persist } from '../src/device.ts';
@@ -41,7 +42,7 @@ import { addRecord, clearPersistence, colourize, newPersistence, PERSIST_COLS, P
 import { dragPatch, plotHandles } from '../src/views/plotHandles.ts';
 import { wrap } from '../src/views/png.ts';
 import { cellText, sweepCells, sweepCsv, zCells, zCsv } from '../src/views/bodeText.ts';
-import { shownMeasPicks, stepAt, timebaseSteps, toggleMeasPick } from '../src/views/screens.ts';
+import { shownMeasPicks, stepAt, timebaseSteps, toggleMeasPick, typeChange } from '../src/views/screens.ts';
 import { capsModel, fwAtLeast, fwHas, genMaxHz, MODELS, ONE_INPUT, openoscCaps, probesFor, SQUARE_ONLY } from '../src/caps/openosc.ts';
 // A board's record with no firmware level read: the uncapped limits (genMaxHz without dacCap).
 const C = (m: 'ZT702S' | 'ZT703S' | 'ZT706S') => openoscCaps(m, undefined), G = (m: 'ZT702S' | 'ZT703S' | 'ZT706S') => C(m).gen;
@@ -811,8 +812,13 @@ assert.deepEqual(unwrapPhase([42]), [42]);
   const edge = meanNear(bx, by, ax, ay, 80, 50, 40 - 2 * code * 10, 5)!;
   assert.ok(Math.abs(edge.y) < code / 4, `pointer on the band's top edge: mean ${edge.y.toFixed(3)} V, a code is ${code}`);
   assert.deepEqual([xyRatio(0.62, 4.8e-3, 1e-4).toFixed(1), Number.isNaN(xyRatio(0.2, 5e-5, 1e-4))], ['129.2', true], 'V ÷ A; under one ADC step of current: NaN');
-  assert.deepEqual([mathUnit('SUB', false), mathUnit('MUL', false), mathUnit('SUB', true), mathUnit('MUL', true), mathUnit('ADD', true)], ['V', 'V²', 'A', 'W', 'A'], 'units with and without ÷ R');
-  assert.deepEqual(['DIV', 'INT', 'DIFF', 'AVG'].map((op) => mathUnit(op as MathOp, true)), ['', 'V·s', 'V/s', 'V'], '÷ R only for + − ×: the others keep their unit');
+  // Units by the channels' types, ÷ R off and on: it applies to two voltages only, however long it was left on.
+  const OPS: MathOp[] = ['ADD', 'SUB', 'MUL', 'DIV', 'INT', 'DIFF', 'AVG'];
+  const table = (units: Units, perR: boolean, input: 0 | 1 = 0) => OPS.map((op) => mathUnit(op, perR, units, input) || '×').join(' ');
+  assert.deepEqual([table(['V', 'V'], false), table(['V', 'V'], true)], ['V V V² × V·s V/s V', 'A A W × V·s V/s V'], 'two voltages');
+  assert.deepEqual([table(['A', 'A'], false), table(['A', 'A'], true)], Array(2).fill('A A A² × A·s A/s A'), 'two currents: ÷ R changes nothing');
+  assert.deepEqual([table(['V', 'A'], false), table(['V', 'A'], true, 1)].map((r) => r.split(' ').slice(2).join(' ')), ['W Ω V·s V/s V', 'W Ω A·s A/s A'], 'V and A: power, resistance, the input\'s own');
+  assert.equal(mathUnit('DIV', false, ['A', 'V'], 0), 'S', 'A ÷ V');
   // ÷: off scale under half a CH2 code (the meter's rule), sign from CH1 × CH2 (CH1's at 0), 0 ÷ 0 = 0.
   const sc = { yinc: 0.04, zero: 0, yref: 0 }, ch1 = frame(0, 5, 1e-6, () => 1), ch2v = [0.5, 0.01, -0.01, 0, 0];
   const ch2 = { ...frame(1, 5, 1e-6, (_, i) => ch2v[i]), scale: sc }, zero = { ...ch1, volts: Float32Array.from([1, 1, 1, 1, 0]) };
@@ -883,6 +889,91 @@ assert.deepEqual(unwrapPhase([42]), [42]);
   assert.deepEqual([xyAvg[31], xyAvg[32]], [0.25, 0.5], 'X-Y moving average without win: averaged from recDt');
   // X-Y: a one-channel MATH from the pair's input.
   near(xySource(pair, 'MATH', chs, { ...ms('AVG', 1, 1, 2), scale: 1, offsetDiv: 0 })!.v[0], 1, 1e-9, 'X-Y MATH of CH2 alone');
+}
+
+// --- Power of a voltage and a current channel: whole cycles of generated 8-bit samples, at many phases on screen
+{
+  const N = 6000, W = 2 * Math.PI;
+  const adc = (ch: 0 | 1, scale: number, f: (x: number) => number): Frame => { // x: 0…1 across the screen; 25 codes a division
+    const yinc = scale / 25;
+    return { ch, seq: 1, xinc: 1e-6, xorig: 0, scale: { yinc, zero: 0, yref: 128 }, volts: Float32Array.from({ length: N }, (_, i) => Math.max(-128, Math.min(127, Math.round(f(i / N) / yinc))) * yinc) };
+  };
+  const sine = (rms: number, cyc: number, deg: number) => (x: number) => rms * Math.SQRT2 * Math.sin(W * cyc * x + (deg * Math.PI) / 180);
+  const VA = ['V', 'A'] as const, AV = ['A', 'V'] as const, phases = Array.from({ length: 24 }, (_, k) => k * 15);
+  const power = (cyc: number, at: number, lag: number, sign = 1) => powerOf([adc(0, 5, sine(10, cyc, at)), adc(1, 0.5, sine(sign, cyc, at - lag))], VA);
+  const close = (r: ReturnType<typeof powerOf>, p: number, s: number, pf: number, what: string) => {
+    near(r.p, p, 0.015 * Math.abs(s), `${what}: P`); near(r.s, s, 0.015 * s, `${what}: S`); near(r.pf, pf, 0.015, `${what}: PF`);
+  };
+  for (const at of phases) {
+    close(power(5, at, 0), 10, 10, 1, `in phase, from ${at}°`);
+    close(power(2.4, at, 60), 5, 10, 0.5, `60° lag, 2.4 cycles from ${at}°`);
+    close(power(5, at, 0, -1), -10, 10, -1, `clamp reversed, from ${at}°`);
+    const duty = 0.25, pulses = powerOf([adc(0, 5, () => 12), adc(1, 0.5, (x) => ((x * 3.6 + at / 360) % 1 < duty ? 1.9 : 0))], VA);
+    near(pulses.p, 12 * 1.9 * duty, 0.015 * 12 * 1.9 * duty, `DC supply, pulsed current from ${at}°`);
+  }
+  // 1.4 cycles, each channel crossing upwards once: nothing to measure over. Seen from 90°: rising at 270° of the cycle.
+  assert.deepEqual(power(1.4, 90, 0), { p: NaN, s: NaN, pf: NaN }, 'no whole cycle');
+  const pair = [adc(0, 0.5, sine(1, 5, -60)), adc(1, 5, sine(10, 5, 0))];
+  close(powerOf(pair, AV), 5, 10, 0.5, 'CH1 the current');
+  close(powerOf([adc(0, 2, () => 5), adc(1, 1, () => 2)], VA), 10, 10, 1, 'DC');
+  const off = powerOf([adc(0, 5, sine(10, 5, 0)), adc(1, 0.5, (x) => 0.05 + 0.02 * Math.sin(999 * x))], VA);
+  assert.deepEqual([Number.isNaN(off.pf), Number.isFinite(off.p)], [true, true], 'load off: 2.5 steps of offset and noise, no PF');
+  assert.deepEqual([off.weak, powerOf([adc(0, 200, sine(10, 5, 0)), adc(1, 0.5, sine(1, 5, 0))], VA).weak, power(5, 0, 0).weak, power(1.4, 90, 0).weak], [1, 0, undefined, undefined], 'the channel to blame for no PF');
+  assert.deepEqual(powerOf([pair[0], { ...pair[1], seq: 2 }], AV), { p: NaN, s: NaN, pf: NaN }, 'two records: none');
+}
+
+// --- Channel types: ratio texts, MATH with a current, Bode and curve tracer refusals, decoder levels
+{
+  const keep = useDev.getState(), g = useDev.getState, caps = openoscCaps('ZT703S', '0.24.6');
+  assert.deepEqual([probeText(10, 'V'), ...[10, 100, 1000].map((p) => probeText(p, 'A')), perDivText({ vdivMv: 200, probe: 10, unit: 'A' })], ['×10', '100 mV/A', '10 mV/A', '1 mV/A', '2 A/div']);
+  assert.deepEqual([typeChange(caps, { probe: 100 }, 'A'), typeChange(caps, { probe: 20 }, 'A'), typeChange(caps, { probe: 1 }, 'A'), typeChange(caps, { probe: 1000 }, 'V')],
+    [{ unit: 'A', probe: 100, probeWas: 100 }, { unit: 'A', probe: 10, probeWas: 20 }, { unit: 'A', probe: 10, probeWas: 1 }, { unit: 'V', probe: 1000, probeWas: 1000 }], 'a shared ratio stays, else the first');
+  const there = typeChange(caps, { probe: 1 }, 'A'), back = typeChange(caps, { ...there, probe: 100 }, 'V');
+  assert.deepEqual([back.probe, typeChange(caps, back, 'A').probe], [1, 100], '×1 → 10 mV/A → ×1 → 10 mV/A');
+  const types = (a: Unit, b: Unit) => g().patch('scope', { ch: g().scope.ch.map((c, i) => ({ ...c, on: true, unit: [a, b][i], probe: [a, b][i] === 'A' ? 10 : 1, vdivMv: i ? 200 : 1000 })) as State['scope']['ch'] });
+  useDev.setState({ caps, link: 'disconnected', mathIn: 0, mathR: 100, mathAc: true, math: { op: 'OFF', scale: 1, offsetDiv: 0, perR: false } });
+  types('V', 'V');
+  startMath({ op: 'MUL', perR: true });
+  assert.deepEqual([g().math.scale, mathSet(g()).r, mathUnitOf(g()), mathSet(g()).ac, powerShown(g())], [0.002, 100, 'W', false, false], 'V × V ÷ R: 0.2 V² ÷ 100 Ω, a power without AC');
+  assert.equal(powerBlocker(g()), 'Set one channel to Current, the other to Voltage', 'V × V: what P needs');
+  g().patch('math', { offsetDiv: 2 });
+  types('V', 'A');
+  assert.equal(powerBlocker(g()), null, 'V and A: P can be turned on');
+  assert.deepEqual([g().math.scale, g().math.offsetDiv, mathSet(g()).r, mathUnitOf(g()), mathSet(g()).ac, powerShown(g()), g().mathAc, g().math.perR], [2, 0, 1, 'W', false, true, true, true],
+    'CH2 to Current: 1 V × 2 A a division from the middle, no ÷ R, no AC; both choices kept');
+  // The mean of a power with AC left on is the real power (AC would take it out).
+  const one = (ch: 0 | 1, v: number): Frame => frame(ch, 64, 1e-6, () => v);
+  near(measure(mathFrame([one(0, 5), one(1, 2)], mathSet(g()))!).mean, 10, 1e-5, 'mean of a power, AC saved');
+  // Over 2.4 cycles the screen's own mean is off: Mean and P say the same.
+  const wave = (ch: 0 | 1, a: number): Frame => frame(ch, 1000, 1e-6, (_, i) => a * Math.sin((2 * Math.PI * 2.4 * i) / 1000)), cut = [wave(0, 5), wave(1, 2)], product = mathFrame(cut, mathSet(g()))!;
+  const both = mathReadouts(product, cut, () => false).meas;
+  assert.ok(Math.abs(measure(product).mean - both.p!) > 0.05 && both.mean === both.p, `one mean of a power: ${both.mean}, ${both.p}`);
+  const why = (op: MathOp) => mathBlocker(g(), op);
+  assert.deepEqual([why('ADD'), why('SUB'), why('MUL'), why('DIV')], [...Array(2).fill("V and A can't be added"), null, null], 'V ± A blocked in the menu');
+  g().patch('math', { op: 'SUB' });
+  assert.deepEqual([mathShown(g()), powerShown(g())], [false, false], 'and in force');
+  types('A', 'A');
+  assert.deepEqual([mathShown(g()), mathUnitOf(g()), mathSet(g()).ac], [true, 'A', true], 'two currents: shown again, AC back');
+  startMath({ op: 'INT' }, { mathIn: 1 });
+  g().patch('math', { offsetDiv: 1 });
+  types('V', 'A');
+  assert.equal(g().math.offsetDiv, 1, 'a type MATH does not use: its scale stays');
+  // currentRefusal: on or off, a missing CH2 aside.
+  assert.deepEqual([currentRefusal(['V', 'V'], 2), currentRefusal(['V', 'A'], 1), currentRefusal(['V', 'A'], 2)], [null, null, 'CH2 is set to Current: set it to Voltage on the Oscilloscope tab.']);
+  // The channel of a decoder level (OpenOSC decode_settings.cpp).
+  const lv = (k: DecKey, p: Partial<typeof DEC_DEFAULTS>) => decLevelCh(k, { ...DEC_DEFAULTS, ...p });
+  assert.deepEqual([lv('thr1', { src: 'CHAN2' }), lv('thr2', {})], [0, 1], 'CH1 and CH2 levels');
+  assert.deepEqual([lv('thr', { prot: 'UART', src: 'CHAN1' }), lv('thr', { prot: 'UART', src: 'CHAN2' }), lv('hyst', { prot: 'UART', src: 'CHAN2' }), lv('hyst', { prot: 'I2C', src: 'CHAN2' })], [0, 1, 1, 0], 'one line: its source; two lines: CH1\'s hysteresis');
+  assert.deepEqual([lv('canThr', { prot: 'CAN', canSrc: 'CHAN2' }), lv('hyst', { prot: 'CAN', canSrc: 'DIFF' }), lv('hyst', { prot: 'CAN', canSrc: 'CHAN2' }), lv('hyst', { prot: 'RS485', rs485Src: 'DIFF' })], [0, 0, 1, 0], 'a difference is CH1\'s');
+  assert.match(decRefusal('thr1', 1e9, DEC_DEFAULTS, 'A')!, / A to .* A$/, 'a refused level names A');
+  useDev.setState({ scope: keep.scope, math: keep.math, mathIn: keep.mathIn, mathR: keep.mathR, mathAc: keep.mathAc, caps: keep.caps, link: keep.link });
+}
+
+// --- One MAJOR.MINOR.PATCH in VERSION, the same as package.json's (the footer shows VERSION: it once went out empty)
+{
+  const file = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+  assert.match(file('VERSION'), /^\d+\.\d+\.\d+\n?$/, 'VERSION is one version number');
+  assert.equal(file('VERSION').trim(), JSON.parse(file('package.json')).version, 'VERSION and package.json agree');
 }
 
 // --- Curve trace plan: both channels DC on one V/div and probe sized for the sweep, a triangle at 20 Hz, ~4 periods
@@ -1494,15 +1585,30 @@ assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the
   assert.deepEqual([rerange([offset].map(frameSpan), [1], [1]), rerange([offset].map(frameSpan), [0.04], [1])], [[0.04], [0.04]]);
 }
 
+// --- trigger holdoff: typed values, and the trigger line that names it
+{
+  const typed: [string, number | null][] = [
+    ['25ms', 0.025], ['100 µs', 1e-4], ['99.6us', 1e-4], ['10 s', 10], ['10', 10], ['1.2345678ms', 0.001235], ['0', 0], ['0 s', 0], ['off', 0], [' OFF ', 0],
+    ['50us', null], ['99.4us', null], ['11 s', null], ['-1ms', null], ['1ns', null], ['abc', null], ['', null],
+  ];
+  for (const [text, want] of typed) assert.equal(parseHoldoff(text), want, `holdoff "${text}"`);
+  const { trig: tg, ch } = useDev.getState().scope;
+  assert.equal(trigText({ ch, trig: { ...tg, hold: 0 } }), '↑ CH1 0 V', 'off: nothing added');
+  assert.equal(trigText({ ch, trig: { ...tg, hold: 0.025 } }), '↑ CH1 0 V · holdoff 25 ms');
+  assert.equal(trigText({ ch, trig: { ...tg, type: 'VID', hold: 2 } }), 'Video CH1 · holdoff 2 s', 'Video too');
+  const amps = [ch[0], { ...ch[1], unit: 'A' as const }] as typeof ch;
+  assert.deepEqual([trigText({ ch: amps, trig: { ...tg, src: 2, level: 0.5 } }), trigText({ ch: amps, trig: { ...tg, src: 1, level: 0.5 } })], ['↑ CH2 500 mA', '↑ CH1 500 mV'], 'a level in the source channel\'s unit');
+}
+
 // --- Bode restore covers everything the sweep touches on the scope -------------------------
 {
   const head = (c: string) => c.split(' ')[0];
-  const touched = new Set([...sweepScope(true), ...pointCmds(1000, 1e-3), 'CHAN1:SCAL 1', 'CHAN2:SCAL 1'].map(head).filter((h) => !h.startsWith('SOUR') && h !== 'RUN'));
+  const touched = new Set([...clearHold({ hold: '5' } as Saved), ...sweepScope(true), ...pointCmds(1000, 1e-3), 'CHAN1:SCAL 1', 'CHAN2:SCAL 1'].map(head).filter((h) => !h.startsWith('SOUR') && h !== 'RUN'));
   assert.deepEqual(pointCmds(1000, 1e-3, 1e-3), ['SOUR:FREQ 1000'], 'an unchanged timebase is not sent again');
   const saved = {
     tb: '0.001', hoff: '0', swe: 'NORMal', stat: 'STOP', src: 'CHAN2', d1: '1', d2: '0',
     s1: '0.5', s2: '2', o1: '0.1', o2: '-0.4', p1: '10', p2: '1', c1: 'DC', c2: 'GND', roll: '1', mdep: '2.58048e+5',
-    slope: 'NEG', nrej: '1', lev: '1.44375e+0', mode: 'RUNT', pos: '0', int: 'AUTO',
+    slope: 'NEG', nrej: '1', lev: '1.44375e+0', mode: 'RUNT', pos: '0', int: 'AUTO', hold: '1.23456700000e+0',
   };
   const restore = scopeRestore(saved);
   // ACQ:MDEP? is the planned length: 258 048 sent back would select 512K (measured), so snap it.
@@ -1515,6 +1621,8 @@ assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the
   const two = (mdep: string) => scopeRestore({ ...saved, d2: '1', mdep }).find((c) => c.startsWith('ACQ:MDEP'));
   assert.deepEqual([two('3.2768e+4'), two('1.26976e+5'), two('2.58048e+5')], ['ACQ:MDEP 32768', 'ACQ:MDEP 131072', 'ACQ:MDEP 262144']);
   for (const h of touched) assert.ok(restore.some((c) => head(c) === h), `restore misses ${h}`);
+  assert.ok(restore.includes('TRIG:HOLD 1.234567'), 'the holdoff to the microsecond');
+  for (const hold of ['', '0', 'NAN']) assert.ok(![...clearHold({ ...saved, hold }), ...scopeRestore({ ...saved, hold })].some((c) => c.startsWith('TRIG:HOLD')), `holdoff "${hold}": left alone`);
   assert.ok(restore.includes('TRIG:SWE NORM') && restore.includes('TRIG:EDGE:SOUR CHAN2') && restore.at(-1) === 'STOP', restore.join('; '));
   assert.ok(scopeRestore({ ...saved, swe: 'SINGle', stat: 'WAIT' }).at(-1) === 'SING', 'single is restored with SING');
   assert.ok(!scopeRestore({ ...saved, s1: '' }).some((c) => c.startsWith('CHAN1:SCAL')), 'missing value is skipped');
@@ -2062,7 +2170,15 @@ for (const [func, v, over, top, want] of [
   useDev.setState({ caps });
   scopeData.refs = [null, null];
 
+  // A current channel's column names its unit, and the reference keeps it: drawn on a channel of the same type only.
+  const mixed = scopeCsv([{ ...c1, unit: 'V' }, { ...c2, unit: 'A' }]), [v1, a2] = ref(mixed), typed = (a: Unit, b: Unit) => [{ unit: a }, { unit: b }];
+  assert.equal(mixed.split('\n')[0], 'time_s,CH1_V,CH2_A');
+  assert.deepEqual([v1?.unit, a2?.unit], ['V', 'A'], 'round trip of both units');
+  assert.deepEqual([refFits(v1!, typed('V', 'A')), refFits(a2!, typed('V', 'A')), refFits(a2!, typed('V', 'V')), refFits(c1, typed('A', 'V'))], [true, true, false, false], 'a reference in the other unit (none: V) is not drawn');
+
   for (const [csv, what] of [
+    ['time_s,CH1_V,CH1_A\n0,1,1\n1,2,2\n', 'one channel twice'],
+    ['time_s,CH1_W\n0,1\n1,2\n', 'an unknown unit'],
     ['time,CH1_V\n0,1\n1,2\n', 'foreign header'],
     ['time_s,CH3_V\n0,1\n1,2\n', 'unknown channel column'],
     ['time_s\n0\n1\n', 'no channel column'],
@@ -2178,7 +2294,7 @@ for (const [func, v, over, top, want] of [
 {
   const base = useDev.getState().scope;
   type Sc = typeof base;
-  const ch = (p: Partial<Sc['ch'][0]> = {}) => ({ on: true, coup: 'DC' as const, probe: 1, vdivMv: 1000, offsetDiv: 0, shiftDiv: 0, ...p });
+  const ch = (p: Partial<Sc['ch'][0]> = {}) => ({ on: true, coup: 'DC' as const, unit: 'V' as const, probe: 1, vdivMv: 1000, offsetDiv: 0, shiftDiv: 0, ...p });
   const sc = (c0 = {}, c1 = {}, trig: Partial<Sc['trig']> = {}): Sc => ({
     ...base, ch: [ch(c0), ch({ on: false, ...c1 })],
     trig: { ...base.trig, type: 'EDGE', src: 1, slope: 'POS', level: 0, pos: 50, lvLow: -1, lvHigh: 1, ...trig },
@@ -2355,8 +2471,13 @@ for (const [func, v, over, top, want] of [
   bodeKept.restore('zPoints');
   assert.deepEqual([st().bode.zPoints, st().bode.ran.zPoints, st().bodeR, st().bodeRestored.zPoints], [three, ran, 220, kept?.time], 'restore: points, plan, R and the time tag');
   st().patch('bode', { running: true });
+  const { last } = st().bodeSaved;
+  st().patch('bode', { running: false }); // refused on the meter's answer, before its first point
+  assert.deepEqual([st().bodeRestored.zPoints, st().bodeSaved.last === last], [kept?.time, true], 'a refused sweep: the restored result keeps its tag, not saved as new');
+  st().patch('bode', { running: true });
+  st().patch('bode', { zPoints: [] });
   assert.equal(st().bodeRestored.zPoints, undefined, 'a new sweep clears the tag');
-  st().patch('bode', { running: false, zPoints: [] });
+  st().patch('bode', { running: false });
   assert.deepEqual(st().bodeSaved.last.zPoints?.pts, three, 'a sweep ending with no point keeps the earlier one');
   st().patch('bode', { running: true });
   bodeKept.restore('zPoints');

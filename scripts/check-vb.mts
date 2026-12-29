@@ -1655,10 +1655,15 @@ await until(() => vb().stat === 'STOP' && fake.acq.state === 0, 'leaving the sco
   bodeKept.normalise(0);
   assert.equal(vb().bodeNorm, 0);
   const first = vb().bodeSaved.last.points!;
+  // Stopped before its first point: the result shown and the one kept stay as they were.
+  const refused = vbBodeSweep();
+  vbBodeStop();
+  await refused;
+  assert.ok(vb().bode.points === pts && vb().bodeSaved.last.points === first, 'a sweep without a point leaves the last result');
   // Stop: the point in progress ends, the rest are left out, and everything goes back.
   vb().set({ bode: { ...vb().bode, start: 100, stop: 100_000, ppd: 20 } });
   const stopping = vbBodeSweep();
-  await until(() => vb().bode.points.length >= 2, 'two points');
+  await until(() => vb().bode.points !== pts && vb().bode.points.length >= 2, 'two points');
   vbBodeStop();
   await stopping;
   assert.ok(vb().bode.points.length < 30 && !vb().bode.running, `stopped after ${vb().bode.points.length} of 61 points`);
@@ -1671,6 +1676,7 @@ await until(() => vb().stat === 'STOP' && fake.acq.state === 0, 'leaving the sco
   assert.deepEqual([vb().bode.inp, vb().bode.out, vb().bode.start], [0, 2, 100], 'the settings stay');
   vb().set({ bode: { ...vb().bode, inp: 1, out: 3 } });
   const again = vbBodeSweep();
+  await until(() => vb().bode.points !== pts, 'the new sweep\'s start');
   assert.deepEqual([vb().bodeRestored, vb().bode.points], [{}, []], 'a new sweep: no longer the restored one');
   bodeKept.restore('points');
   assert.deepEqual(vb().bode.points, [], 'no restore while a sweep runs');

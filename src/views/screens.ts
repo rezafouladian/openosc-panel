@@ -1,11 +1,12 @@
 // What each view offers on the connected device: disabled controls with their reason, hidden items and offered
 // lists, all from the capability record. Pure, so check-screens can record them for every fixture device.
-import { bodeEta, bodeMaxHz, dmmFormatter, genHalvesScope, TRIG_TYPES, type DmmFunc, type LinkKind, type Mode, type Shape, type Workspace } from '../device';
+import { bodeEta, bodeMaxHz, dmmFormatter, genHalvesScope, TRIG_TYPES, type DmmFunc, type LinkKind, type Mode, type Shape, type Unit, type Workspace } from '../device';
 import { fmtHz } from '../format';
 import { decOptions, decProtocols, type DecField } from '../decoder';
 import type { IrFormat } from '../arbPatterns';
 import { N_, t } from '../i18n';
-import { MEAS_MAX, MEAS_PICKS, useDev, type MeasPick, type State } from '../store';
+import { currentRefusal, MEAS_MAX, MEAS_PICKS, unitsOf, useDev, type Channel, type MeasPick, type State } from '../store';
+import { POWER_KEYS } from '../meas';
 import { allowOf, msgText, need, NOT_REPORTED, type Caps, type Feature } from '../caps';
 import { derivedOff, modeOff, twoInputs } from '../caps/derive';
 
@@ -31,7 +32,9 @@ export function workspaceOff(d: Device, id: Workspace) {
 }
 export const modeTabOff = (d: Device, m: Mode) => msgText(modeOff(d, m) ?? undefined) ?? null;
 export const filesOff = (d: Device) => (d.files ? null : why(d, 'files', N_('This device has no files')));
-export const calOff = (d: Device) => (d.scope.calibration ? null : why(d, 'cal', N_('This device has no scope calibration')));
+type Chans = State['scope']['ch'];
+export const curveOff = (d: Device, ch: Chans) => currentRefusal(unitsOf(ch), d.channels);
+export const calOff = (d: Device, ch: Chans) => (d.scope.calibration ? curveOff(d, ch) : why(d, 'cal', N_('This device has no scope calibration')));
 
 // Scope: channels, lists, acquisition
 export const ch2Off = (d: Device) => msgText(twoInputs(d) ?? undefined);
@@ -46,7 +49,14 @@ export function toggleMeasPick(d: Device, picks: MeasPick[], p: MeasPick): MeasP
   const kept = picks.filter((x) => !ownPick(d)(x)).slice(0, Math.max(0, MEAS_MAX - next.length));
   return MEAS_PICKS.filter((x) => next.includes(x) || kept.includes(x));
 }
-export const probeChoices = (d: Device) => d.scope.probes;
+export const probeChoices = (d: Device, unit: Unit) => (unit === 'A' ? d.scope.ampProbes : d.scope.probes);
+export const ampOff = (d: Device, i: 0 | 1) => (i && ch2Off(d)) || (d.scope.ampProbes.length ? undefined : why(d, 'amp', N_('This device has no current channels')));
+// The ratio this type had before, so ×1 → Current → Voltage is ×1 again; else the meter's own rule
+// (ScopeRequest::setProbeKind): one both types have stays, or the new type's first.
+export function typeChange(d: Device, c: Pick<Channel, 'probe' | 'probeWas'>, unit: Unit) {
+  const list = probeChoices(d, unit);
+  return { unit, probe: [c.probeWas, c.probe].find((p) => p && list.includes(p)) ?? list[0], probeWas: c.probe };
+}
 export const vdivSteps = (d: Device) => d.scope.vdivMv;
 // The time/div steps offered (s/div); in X-Y only those the meter's X-Y takes.
 export const timebaseSteps = (d: Device, xy: boolean) => (xy ? d.scope.timebases.filter((tb) => tb <= d.scope.xyMaxTb) : d.scope.timebases);
@@ -65,6 +75,7 @@ export const interleaveNote = (d: Device) => msgText(d.scope.interleaveNote)!;
 // Every trigger type, those the device lacks off with the reason (Edge is always on).
 export const trigTypes = (d: Device) =>
   TRIG_TYPES.map((o) => ({ ...o, off: d.scope.trigTypes.includes(o.id as never) ? undefined : why(d, 'qualTrig', N_('This device has no such trigger')) }));
+export const holdoffOff = (d: Device) => (d.scope.holdoff ? undefined : why(d, 'holdoff', N_('This device has no trigger holdoff')));
 export function xyOff(d: Device, ch: Ch) {
   const off = derivedOff(d).xy;
   if (off) return msgText(off)!;
@@ -78,16 +89,25 @@ export const MEAS_GROUPS = [
   { l: N_('Amplitude'), kinds: ['vpp', 'max', 'min', 'amp', 'top', 'base', 'mean', 'rms', 'acRms'] },
   { l: N_('Timing'), kinds: ['freq', 'period', 'fc', 'duty', 'edges', 'rise', 'pwid', 'nwid'] },
   { l: N_('CH2 vs CH1'), kinds: ['phase', 'delay'] },
+  { l: N_('Power'), kinds: ['p', 's', 'pf'] },
 ] as const satisfies readonly { l: string; kinds: readonly MeasKind[] }[];
+export const isPower = (k: string) => (POWER_KEYS as readonly string[]).includes(k);
+// Why a source's readout is off; null when the source never has it.
+function tileOff(d: Device, k: MeasKind, own: boolean, powerWhy: string | null): string | undefined | null {
+  if (own) return (isPower(k) && (ampOff(d, 0) || powerWhy)) || undefined;
+  return k === 'phase' || k === 'delay' ? measKindOff(d, false) ?? null : null;
+}
 // A source's tiles by group: the readouts it has, plus phase/delay off with the reason on a one-input device.
-export const measGroups = (d: Device, src: 0 | 1 | 2) =>
-  MEAS_GROUPS.map((g) => ({
-    l: g.l,
-    tiles: g.kinds.flatMap((k) => {
-      const p = `${src}:${k}` as MeasPick, own = MEAS_PICKS.includes(p), off = own ? undefined : measKindOff(d, false);
-      return own || off ? [{ k, p, off }] : [];
-    }),
-  })).filter((g) => g.tiles.length);
+// `powerWhy`: why P, S and PF can't be turned on (store powerBlocker). `why`: a wholly off group's reason, shown as text
+// (a touch screen shows no tooltip).
+export const measGroups = (d: Device, src: 0 | 1 | 2, powerWhy: string | null) =>
+  MEAS_GROUPS.map((g) => {
+    const tiles = g.kinds.flatMap((k) => {
+      const p = `${src}:${k}` as MeasPick, off = tileOff(d, k, MEAS_PICKS.includes(p), powerWhy);
+      return off === null ? [] : [{ k, p, off }];
+    });
+    return { l: g.l, tiles, why: tiles.every((x) => x.off) ? tiles[0]?.off : undefined };
+  }).filter((g) => g.tiles.length);
 
 // Decoder
 export const decoderSetup = (d: Device) => !!d.decoder?.setup;

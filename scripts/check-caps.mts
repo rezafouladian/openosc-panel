@@ -47,7 +47,7 @@ import { derivedOff, modeOff } from '../src/caps/derive.ts';
   assert.deepEqual(Object.entries(z702.gen.maxHz).filter(([, v]) => v), [['SQU', 5_000_000]], '702: square only, to 5 MHz');
   assert.deepEqual([z702.gen.level, z702.gen.minHz, z702.gen.duty.step, z702.gen.arb, z702.dmm.counts], ['fixed', 0.1, 0.5, null, 9999]);
   assert.deepEqual([z702.session.oneSession, z702.gen.ack, z702.gen.halvesScope], [true, false, false]);
-  assert.deepEqual(Object.keys(z702.why).sort(), ['arb', 'bode', 'ch2', 'shapes']);
+  assert.deepEqual(Object.keys(z702.why).sort(), ['amp', 'arb', 'bode', 'ch2', 'holdoff', 'shapes']);
   assert.equal(msgText(z702.why.ch2), 'The ZT702S has one input');
   assert.equal(msgText(z702.scope.interleaveNote), 'The ZT702S has one input: no interleave.');
 
@@ -56,7 +56,7 @@ import { derivedOff, modeOff } from '../src/caps/derive.ts';
   assert.deepEqual([z703.gen.maxHz.SIN, z703.gen.maxHz.POS, z703.gen.maxHz.SQU], [223_214, 223_214, 1_000_000], '703 on 0.21.8+: DAC shapes capped by the slow profile');
   assert.deepEqual(z703.scope.probes, [1, 10, 20, 50, 100, 200, 500, 1000, 10000]);
   assert.deepEqual(z703.scope.trigTypes, ['EDGE', 'PULS', 'RUNT', 'SLOP']);
-  assert.deepEqual(Object.keys(z703.why), [], '703 on 0.23.31: nothing off');
+  assert.deepEqual([z703.why, openoscCaps('ZT703S', '0.24.6').why].map(Object.keys), [['holdoff', 'amp'], []], '703: only current channels and the holdoff off on 0.23.31, nothing on 0.24.6');
   assert.deepEqual([z703.decoder.crsfBaud, z703.gen.program], [false, false], '0.23.31: no CRSF baud, no generator program');
   const gd32 = (rec: string) => openoscCaps('ZT703S', '0.24.3', `MODEL=ZT703S,FW=0.24.3,CHAN=2${rec},GEN=DAC`).scope.depths;
   assert.deepEqual([gd32(',REC=262144'), gd32(',REC=524288'), gd32('')], [[65536, 131072, 262144], MEM_DEPTHS, MEM_DEPTHS], 'depths up to SYST:CAP? REC, the board list without it');
@@ -100,14 +100,18 @@ import { derivedOff, modeOff } from '../src/caps/derive.ts';
   assert.deepEqual(old.scope.trigTypes, ['EDGE'], '0.21.9: Edge only (qualified from 0.21.19)');
   assert.deepEqual([old.scope.frames, old.scope.grouped, old.scope.mean, old.scope.view, old.dmm.prefix, old.decoder.setup, old.signal, old.tone],
     [true, false, false, false, false, false, false, false]);
-  assert.deepEqual(Object.keys(old.why).sort(), ['arb', 'cal', 'decoderSetup', 'qualTrig']);
+  assert.deepEqual(Object.keys(old.why).sort(), ['amp', 'arb', 'cal', 'decoderSetup', 'holdoff', 'qualTrig']);
+  const h = (v: string) => { const c = openoscCaps('ZT703S', v); return [c.scope.holdoff, msgText(c.why.holdoff)]; };
+  assert.deepEqual([h('0.24.5'), h('0.24.6')], [[false, 'Needs OpenOSC 0.24.6 or newer'], [true, undefined]], 'holdoff from 0.24.6');
+  const a = (v: string) => { const c = openoscCaps('ZT703S', v); return [c.scope.ampProbes, msgText(c.why.amp)]; };
+  assert.deepEqual([a('0.24.5'), a('0.24.6')], [[[], 'Needs OpenOSC 0.24.6 or newer'], [[10, 100, 1000], undefined]], 'current channels from 0.24.6: 100, 10 and 1 mV/A');
   assert.equal(msgText(old.why.qualTrig), 'Needs OpenOSC 0.21.19 or newer');
   assert.equal(msgText(old.why.arb), 'The arbitrary waveform needs OpenOSC 0.22.12 or newer');
 
   assert.deepEqual([openoscCaps('ZT703S', '0.22.12').dmm.valueText, openoscCaps('ZT703S', '0.22.11').dmm.valueText, openoscCaps('ZT703S', undefined).dmm.valueText], [true, false, false], 'R/C per value from 0.22.12');
   const mid = openoscCaps('ZT706S', '0.22.12');
   assert.deepEqual([mid.scope.grouped, mid.scope.view, mid.dmm.nativeTc, mid.dmm.warn, mid.dmm.loop, mid.decoder.setup, mid.decoder.irRc], [true, false, true, false, false, true, false]);
-  assert.deepEqual(Object.keys(mid.why), ['cal'], '0.22.12: only calibration off');
+  assert.deepEqual(Object.keys(mid.why).sort(), ['amp', 'cal', 'holdoff'], '0.22.12: only current channels, calibration and holdoff off');
 
   const ancient = openoscCaps('ZT703S', '0.20.9');
   assert.deepEqual([ancient.scope.frames, ancient.scope.trigTypes], [false, ['EDGE']]);

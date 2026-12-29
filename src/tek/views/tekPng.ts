@@ -41,7 +41,7 @@ function sources(add: PngText, s: TekState) {
   const notes = s.scope.ch.flatMap((ch, i) => (ch.on ? pngChannel(add, i, `${tag(i)}${chLabel(i, ch, s.info?.bandwidth ?? 1e9)}`, meas.get(i)) : []));
   if (math) add([`${tag(MATH_KEY)}${tekMathLabel(s)}`], ' ', c.math);
   const dig = s.scope.dig, lines = dig.on.flatMap((on, k) => (on ? [k] : []));
-  if (lines.length) add([...lines.map((k) => lineName(dig, k)), t('threshold {v}', { v: [...new Set(dig.thr.map(fmtVolt))].join(' / ') })], ' ', c.dig);
+  if (lines.length) add([...lines.map((k) => lineName(dig, k)), t('threshold {v}', { v: [...new Set(dig.thr.map((v) => fmtVolt(v)))].join(' / ') })], ' ', c.dig);
   const dvm = dvmText(s);
   if (dvm) add(['DVM', dvm], ' ', c.ch[s.dvm.src]);
   return notes;

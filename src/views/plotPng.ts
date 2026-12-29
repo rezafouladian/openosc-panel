@@ -20,6 +20,6 @@ export const savePlotPng = ({ plots, rows }: PlotShot, name: string) => { if (pl
 
 // Channel i's line, its settings (`label`) with its frequency and Vpp; returns its notes (clipped).
 export function pngChannel(add: PngText, i: number, label: string, m: Meas | undefined): string[] {
-  add([label, ...(m ? [t('Freq {value}', { value: fmtStable(m.freq, 'Hz', 5).text }), t('Vpp {value}', { value: fmtStable(m.vpp, 'V', 4).text })] : [])], '   ', colors().ch[i]);
-  return m?.clipped ? [t('CH{n} clipped: Vpp reads low. Raise volts/div or move the trace.', { n: i + 1 })] : [];
+  add([label, ...(m ? [t('Freq {value}', { value: fmtStable(m.freq, 'Hz', 5).text }), `${t('Vpp')} ${fmtStable(m.vpp, 'V', 4).text}`] : [])], '   ', colors().ch[i]);
+  return m?.clipped ? [t('CH{n} clipped: {name} reads low. Raise its scale or move the trace.', { n: i + 1, name: t('Vpp') })] : [];
 }

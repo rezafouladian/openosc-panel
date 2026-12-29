@@ -25,7 +25,7 @@ export function PickedRows({ srcs, meas, picks, stats, focus }: Readouts & { sta
 }
 
 export function MeasureButton({ onClick }: { onClick: () => void }) {
-  return <Btn onClick={onClick} title={t('Choose the readouts shown here (all of them, with their current values)')}><ListChecks size={13} /> {t('Measure')}</Btn>;
+  return <Btn onClick={onClick} title={t('Choose the readouts shown here')}><ListChecks size={13} /> {t('Measure')}</Btn>;
 }
 
 // A source the ADC clipped in this capture (CH1, M…): its levels stay out of the statistics (meas.ts addMeas).

@@ -120,7 +120,7 @@ function opened(ws: WebSocket) {
       if (error) reject(error); else resolve();
     };
     const ok = () => done();
-    const refused = () => done(new Error(t('the Wireless Module refused Wi-Fi SCPI: another wireless client holds it, or Wi-Fi SCPI is off in Settings → Wireless Module. After a lost connection the module needs up to 30 s: try again then')));
+    const refused = () => done(new Error(t('the Wireless Module refused Wi-Fi SCPI: another client holds it, or it is off in Settings → Wireless Module. After a lost connection, try again in 30 s')));
     const silent = () => done(new Error(t('no answer from the Wireless Module. Wake it in Settings → Wireless Module → Power (it sleeps when idle) and check it is on this network')));
     const timer = setTimeout(silent, WS_OPEN_MS);
     ws.addEventListener('open', ok);

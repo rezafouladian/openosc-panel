@@ -63,6 +63,10 @@ try {
   assert.deepEqual(one('metadata').toString().split('\n').slice(4), ['samplerate=326797', 'total analog=1', 'analog1=CH2', '']);
   assert.deepEqual(floats(one('analog-1-1-1')), ch2.volts, 'CH2 samples as analog 1');
 
+  // --- a current channel is named by its unit
+  const amps = readBack('amps.sr', [{ ...ch1, unit: 'V' }, { ...ch2, unit: 'A' }]);
+  assert.deepEqual(amps('metadata').toString().split('\n').slice(6), ['analog1=CH1', 'analog2=CH2_A', '']);
+
   // --- a record slower than 1 Sa/s still states 1 Hz: the reader refuses 0
   const slow = readBack('slow.sr', [{ ...ch2, xinc: 3 }]);
   assert.ok(slow('metadata').toString().includes('\nsamplerate=1\n'), 'rate floor 1 Hz');

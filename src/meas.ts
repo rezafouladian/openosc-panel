@@ -4,7 +4,7 @@
 // the browser computes. NaN = not measured. pt: the measured frame's time per point, what a width is
 // precise to (a PEAK column holding an edge reads 50 % wherever in it the edge is). src: EDGE/SPEC/CNT/CNT? from the device, HOST when computed here.
 // phase, delay: CH2 against CH1 (phaseDelay), only on CH2's.
-import { extent, type Frame } from './frame';
+import { extent, xyPair, type Frame, type Units } from './frame';
 import { wrap180 } from './bodeMath';
 import { addRun, emptyRun, type RunStats } from './stats';
 
@@ -12,7 +12,10 @@ export type Meas = {
   freq: number; period: number; vpp: number; amp: number; top: number; base: number; max: number; min: number;
   mean: number; rms: number; acRms: number; duty: number; edges: number; rise: number; pwid: number; nwid: number;
   pt: number; clipped: boolean; src: string; phase: number; delay: number;
-};
+} & Partial<Power>; // MATH's, while it is a power
+export const POWER_KEYS = ['p', 's', 'pf'] as const; // W, VA, their ratio
+export type PowerKey = (typeof POWER_KEYS)[number];
+type Power = Record<PowerKey, number> & { weak?: 0 | 1 }; // weak: the channel too small for a PF
 
 // Where a readout was measured, on its frame's time axis (s, as xorig) and in its volts: rise from its 10 % to its
 // 90 % crossing (v0/v1 those levels), a width over the first complete pulse of its level (v0 = v1 = 50 %). null:
@@ -38,8 +41,8 @@ export type MeasStat = { run: RunStats; skipped: number };
 const CLIP_SAFE: ReadonlySet<keyof Meas> = new Set(['freq', 'period', 'duty', 'edges']);
 
 export function addMeas(stats: Map<string, MeasStat>, ch: number, m: Meas) {
-  for (const k of MEAS_KEYS) {
-    const id = `${ch}:${k}`, s = stats.get(id) ?? { run: emptyRun(), skipped: 0 }, v = m[k];
+  for (const k of m.p === undefined ? MEAS_KEYS : [...MEAS_KEYS, ...POWER_KEYS]) {
+    const id = `${ch}:${k}`, s = stats.get(id) ?? { run: emptyRun(), skipped: 0 }, v = m[k]!;
     const ok = Number.isFinite(v) && (!m.clipped || CLIP_SAFE.has(k));
     stats.set(id, ok ? { run: addRun(s.run, v), skipped: s.skipped } : { run: s.run, skipped: s.skipped + 1 });
   }
@@ -107,10 +110,15 @@ function frameWidths(f: Frame, mn: number, mx: number) {
   return l ? { ...pulseWidths(f.volts, l.mid, l.hyst), mid: l.mid } : { pos: NaN, neg: NaN, first: [null, null], mid: NaN };
 }
 
-// Rising 50 % crossings in seconds, interpolated; null for a flat trace.
-function riseTimes(f: Frame): number[] | null {
+// The samples just past each rising 50 % crossing of `mid`; null for a flat trace.
+function rises(f: Frame): { mid: number; at: number[] } | null {
   const { mn, mx } = extent(f.volts), l = edgeLevel(f, mn, mx);
-  return l && risingEdges(f.volts, l.mid, l.hyst).map((i) => f.xorig + crossing(f.volts, i, l.mid, true) * f.xinc);
+  return l && { mid: l.mid, at: risingEdges(f.volts, l.mid, l.hyst) };
+}
+// In seconds, interpolated.
+function riseTimes(f: Frame): number[] | null {
+  const r = rises(f);
+  return r && r.at.map((i) => f.xorig + crossing(f.volts, i, r.mid, true) * f.xinc);
 }
 
 // CH2 (`b`) against CH1 (`a`): delay = mean of (nearest b rise − a rise), positive when b is later; phase =
@@ -163,6 +171,35 @@ function inFrame([a, b]: [number, number], kept: number[] | null): [number, numb
   if (!kept) return [a, b];
   const i = Math.floor(a), j = Math.ceil(b), by = kept[i] - i;
   return kept[j] - j === by ? [a + by, b + by] : null;
+}
+
+// The whole cycles of a trace: from its first to its last rising 50 % crossing, half-open. null under two crossings;
+// 'flat' without edges at all.
+function cycles(f: Frame): [number, number] | 'flat' | null {
+  const r = rises(f);
+  if (!r) return 'flat';
+  return r.at.length > 1 ? [r.at[0], r.at.at(-1)!] : null;
+}
+
+// ponytail: a guess (a flat trace carries ±3 codes, a clamp a zero offset): tune it on the bench with the load off.
+const PF_MIN_CODES = 4;
+// Real power, apparent power and power factor of a voltage and a current channel, over the voltage's whole cycles, else
+// the current's, else the screen when both are DC. NaN without a whole cycle: part of one gave P up to 13 % off.
+export function powerOf(frames: Frame[], units: Units): Power {
+  const none = { p: NaN, s: NaN, pf: NaN }, pair = xyPair(frames);
+  if (!pair) return none;
+  const [v, a] = units[0] === 'V' ? pair : [pair[1], pair[0]], cv = cycles(v), ca = cycles(a);
+  const span = Array.isArray(cv) ? cv : Array.isArray(ca) ? ca : cv && ca ? [0, v.volts.length] : null;
+  if (!span) return none;
+  let sum = 0, v2 = 0, a2 = 0;
+  for (let i = span[0]; i < span[1]; i++) {
+    const x = v.volts[i], y = a.volts[i];
+    sum += x * y; v2 += x * x; a2 += y * y;
+  }
+  const n = span[1] - span[0], vr = Math.sqrt(v2 / n), ar = Math.sqrt(a2 / n), p = sum / n, s = vr * ar;
+  const seen = (rms: number, f: Frame) => rms > 0 && rms >= PF_MIN_CODES * (f.scale?.yinc ?? 0);
+  const small = !seen(ar, a) ? a : !seen(vr, v) ? v : null;
+  return small ? { p, s, pf: NaN, weak: small.ch } : { p, s, pf: p / s };
 }
 
 export const measure = (f: Frame): Meas => measureWithMarks(f).meas;

@@ -1,8 +1,8 @@
 import type { CSSProperties } from 'react';
-import type { MeasKey } from '../meas';
+import type { MeasKey, PowerKey } from '../meas';
 
 // One 24×24 stroke sketch per readout (lucide's line style): a waveform with the measured part as a bar or bracket.
-const ICONS: Record<MeasKey | 'fc', string> = {
+const ICONS: Record<MeasKey | PowerKey | 'fc', string> = {
   vpp: 'M2 12q2.5-10 5 0t5 0t5 0M20.5 7v10M19 7h3M19 17h3',
   max: 'M2 15q2.5-10 5 0t5 0t5 0t5 0M2 5h20',
   min: 'M2 9q2.5 10 5 0t5 0t5 0t5 0M2 19h20',
@@ -22,9 +22,12 @@ const ICONS: Record<MeasKey | 'fc', string> = {
   nwid: 'M2 6h6v9h8V6h6M8 19h8M8 18v2M16 18v2',
   phase: 'M2 12q3-10 6 0t6 0t6 0M6 12q3-10 6 0t6 0',
   delay: 'M2 9h5V3h15M2 21h13v-6h7M7 12h8M13 10l2 2-2 2',
+  p: 'M13 2 5 14h6l-1 8 8-12h-6z',
+  s: 'M3 20 20 6v14zM16 20v-4h4',
+  pf: 'M3 20h18M3 20 18 6M10 20a8 8 0 0 0-2-5',
 };
 
-export function MeasIcon({ k, style }: { k: MeasKey | 'fc'; style?: CSSProperties }) {
+export function MeasIcon({ k, style }: { k: MeasKey | PowerKey | 'fc'; style?: CSSProperties }) {
   return (
     <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden style={style}>
       <path d={ICONS[k]} />

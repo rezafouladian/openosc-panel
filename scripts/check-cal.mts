@@ -5,6 +5,7 @@ import { assert, passed } from './assert.mts';
 import { cellKey, frameMean, gainBefore, parseCalGain, parseCalStat, refRange, spanCodes, spanFits, type GainResult, type ZeroResult } from '../src/cal.ts';
 import { link } from '../src/io/core.ts';
 import { calCancel, calCheck, calProceed, calSave, closeCal, openCal, startGain, startZero } from '../src/io/index.ts';
+import { openoscCaps } from '../src/caps/openosc.ts';
 import { useDev } from '../src/store.ts';
 import { enc, fakeCal, fakePort, until, asMeter } from './fake-device.mts';
 
@@ -47,8 +48,9 @@ const scope: Record<string, string> = {
   'TIM:SCAL': '1', 'TIM:OFFS': '0', 'TRIG:EDGE:SOUR': 'CHAN1', 'TRIG:EDGE:SLOP': 'POS', 'TRIG:EDGE:LEV': '0.5', 'TRIG:EDGE:NREJ': '0',
   'TRIG:POS': '50', 'ACQ:MDEP': '65536', 'ACQ:ROLL': '0', 'ACQ:INT': '0', 'CHAN1:DISP': '1', 'CHAN1:COUP': 'AC', 'CHAN1:PROB': '1',
   'CHAN1:SCAL': '0.5', 'CHAN1:OFFS': '0.25', 'CHAN2:DISP': '0', 'CHAN2:COUP': 'DC', 'CHAN2:PROB': '1', 'CHAN2:SCAL': '1', 'CHAN2:OFFS': '0',
-  'TRIG:SWE': 'NORM', 'TRIG:STAT': 'STOP',
+  'TRIG:SWE': 'NORM', 'TRIG:STAT': 'STOP', 'TRIG:HOLD': '0',
 };
+const holdAtRead: string[] = []; // the holdoff each record was read under
 const level = [3.297, 0.0031]; // volts at each tip
 let zeroErr = 0; // the input's own offset: in every reading, absent from the preamble
 let seq = 0, src = 1, during = 0;
@@ -62,7 +64,7 @@ const data = () => {
 const scopeAnswer = (cmd: string): string | Uint8Array | null => {
   if (cmd.startsWith('WAV:') && cal.c.state !== 'IDLE') during++; // no waveform read while a run holds the scope
   if (cmd === 'SYST:ERR?') return '0,"No error"';
-  if (cmd === 'WAV:PRE?') { seq++; return `0,0,1000,1,1e-6,0,0,${yinc(src)},${+scope[`CHAN${src}:OFFS`] / yinc(src)},128`; }
+  if (cmd === 'WAV:PRE?') { seq++; holdAtRead.push(scope['TRIG:HOLD']); return `0,0,1000,1,1e-6,0,0,${yinc(src)},${+scope[`CHAN${src}:OFFS`] / yinc(src)},128`; }
   if (cmd === 'WAV:SEQ?') return String(seq);
   if (cmd === 'WAV:DATA?') return data();
   if (cmd.startsWith('WAV:SOUR ')) { src = cmd.endsWith('2') ? 2 : 1; return null; }
@@ -122,6 +124,24 @@ await until(() => st().cal.run?.step === 'GROUND', 'skip: asks for the ground', 
 calCheck(false);
 await until(() => !st().cal.run, 'skip: done', 8000);
 assert.ok((gain(0, 1000) as { after: null }).after === null && !('error' in gain(0, 1000)!), 'skipped check: saved, no after number');
+
+// A 5 s trigger holdoff (0.24.6) is off while the check reads, and back after it.
+assert.ok(!dev.written.some((c) => c.startsWith('TRIG:HOLD')), '0.23.28: no holdoff command or query');
+useDev.setState({ caps: openoscCaps('ZT703S', '0.24.6') });
+scope['TRIG:HOLD'] = '5';
+holdAtRead.length = 0;
+startGain(0, 1000, 3.3);
+await until(() => st().cal.run?.step === 'WAIT', 'holdoff: waits', 4000);
+calProceed();
+await until(() => st().cal.run?.step === 'REVIEW', 'holdoff: review', 4000);
+await calSave();
+await until(() => st().cal.run?.step === 'GROUND', 'holdoff: asks for the ground', 8000);
+calCheck(false);
+await until(() => !st().cal.run, 'holdoff: done', 8000);
+assert.ok(holdAtRead.length > 0 && holdAtRead.every((h) => h === '0'), `read without the holdoff: ${holdAtRead.join()}`);
+assert.equal(scope['TRIG:HOLD'], '5', 'the holdoff put back');
+scope['TRIG:HOLD'] = '0';
+useDev.setState({ caps: openoscCaps('ZT703S', '0.23.28') });
 
 // Off the code window: the meter's -222 in the cell, nothing run.
 const run0 = cal.c.run;

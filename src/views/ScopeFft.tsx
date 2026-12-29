@@ -4,7 +4,7 @@
 // SpectrumBody, FftCells, FftViewControls.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import uPlot from 'uplot';
-import { LINK_LABEL, vdiv } from '../device';
+import { LINK_LABEL, type Unit, vdiv } from '../device';
 import { ch2Off, useDevice } from './screens';
 import { clamp, fmtHz, fmtStable, fmtTime, fmtVolt } from '../format';
 import { extent, type Frame } from '../frame';
@@ -22,19 +22,29 @@ const SCALES: { id: FftScale; label: string }[] = [{ id: 'DBV', label: 'dBV' }, 
 const DBU_REF = Math.sqrt(0.6); // 0 dBu: 1 mW into 600 Ω
 
 // Per level scale: a bin's peak volts → the shown value, the plot's range and its gridlines.
-// fs: full scale in volts (±4 div).
+// fs: full scale in the channel's unit (±4 div).
 type Level = {
   name: string; lines: number; range: (fs: number) => [top: number, bottom: number]; tick: (v: number) => string;
   value: (amp: number, fs: number) => number; text: (v: number) => string; delta: (d: number) => string;
 };
 const db = (ratio: number) => 20 * Math.log10(ratio + 1e-12);
 const dbText = (unit: string, digits = 1) => (v: number) => `${v.toFixed(digits)} ${unit}`;
+function linear(unit: Unit, name: string): Level {
+  const text = (v: number) => fmtVolt(v, unit);
+  return { name, lines: 4, range: (fs) => [fs, 0], tick: text, value: (a) => a, text, delta: text };
+}
 const LEVEL: Record<FftScale, Level> = {
   DBV: { name: N_('dBV rms'), lines: 5, range: () => [20, -80], tick: dbText('dBV', 0), value: (a) => db(a / Math.SQRT2), text: dbText('dBV'), delta: dbText('dB') },
   DBU: { name: N_('dBu rms'), lines: 5, range: () => [20, -80], tick: dbText('dBu', 0), value: (a) => db(a / Math.SQRT2 / DBU_REF), text: dbText('dBu'), delta: dbText('dB') },
   DBFS: { name: N_('dBFS (0 = ±4 div)'), lines: 5, range: () => [0, -100], tick: dbText('dBFS', 0), value: (a, fs) => db(a / fs), text: dbText('dBFS'), delta: dbText('dB') },
-  LIN: { name: N_('V peak'), lines: 4, range: (fs) => [fs, 0], tick: fmtVolt, value: (a) => a, text: fmtVolt, delta: fmtVolt },
+  LIN: linear('V', N_('V peak')),
 };
+const LIN_AMPS = linear('A', N_('A peak'));
+// dBV and dBu name volts: a current channel shows dBFS instead, as on the meter. The saved choice stays.
+function levelOf(scale: FftScale, unit: Unit) {
+  if (unit === 'V') return LEVEL[scale];
+  return scale === 'LIN' ? LIN_AMPS : LEVEL.DBFS;
+}
 
 const count = (n: number) => n.toLocaleString('en-US');
 const NOTE: Record<FftNote, string> = {
@@ -88,18 +98,18 @@ function thdOf(f: Frame, hz: number) {
 // holds many bins (frequencies rough to a point, no THD); tag: where and at what cost it was made, for the caption.
 export type ExtSpectrum = { sp: Spectrum | null; samples: number; window: string; rect: boolean; coarse: boolean; tag: string; wait: string };
 
-// The view's settings, and what it analyses: channel `ch` (0-based), its latest frame, its volts/div.
+// The view's settings, and what it analyses: channel `ch` (0-based), its latest frame, its V (or A)/div and unit.
 export type FftView = Pick<State, 'fftWin' | 'fftScale' | 'fftSpan' | 'fftMarkers' | 'fftHarm'>;
-type FftInput = FftView & { ch: number; f: Frame | null; vd: number; ext?: ExtSpectrum | null };
+type FftInput = FftView & { ch: number; f: Frame | null; vd: number; unit?: Unit; ext?: ExtSpectrum | null };
 
-export function fftModel({ ch, f, vd, fftWin, fftScale, fftSpan, fftMarkers, fftHarm, ext = null }: FftInput) {
+export function fftModel({ ch, f, vd, unit = 'V', fftWin, fftScale, fftSpan, fftMarkers, fftHarm, ext = null }: FftInput) {
   const own = f ? analyse(f, fftWin, !ext) : { sp: null, swing: 0 }, sp = ext ? ext.sp : own.sp, swing = own.swing;
   const win: FftWindow = ext ? (ext.rect ? 'RECT' : 'HANN') : fftWin; // what the readouts' roughness goes by
   const read = (hz: number) => (sp && fftMarkers ? peakNear(sp, hz, sp.resHz) : null);
   const peak = sp ? findPeak(sp, vd, win) : null;
   if (peak && ext?.coarse) Object.assign(peak, { approxHz: true, approxLevel: true }); // a bucket's largest bin: not refined between bins
   return {
-    ch, f, sp, swing, vd, win, ext, level: LEVEL[fftScale], markers: fftMarkers, harm: fftHarm,
+    ch, f, sp, swing, vd, unit, win, ext, level: levelOf(fftScale, unit), markers: fftMarkers, harm: fftHarm,
     spanHz: sp ? fftSpanHz(sp, fftSpan) : NaN, peak,
     thd: f && peak?.withheld === null && !ext?.coarse ? thdOf(f, peak.hz) : null,
     a: read(marks.a), b: read(marks.b),
@@ -112,7 +122,7 @@ type Model = FftModel;
 function model() {
   const st = useDev.getState(), { fftSrc, scope } = st;
   const ch = scope.ch[fftSrc].on ? fftSrc : ((1 - fftSrc) as 0 | 1); // as io reads: the enabled channel
-  return fftModel({ ...st, ch, f: io.scopeData.fft?.ch === ch ? io.scopeData.fft : null, vd: vdiv(scope.ch[ch]) });
+  return fftModel({ ...st, ch, f: io.scopeData.fft?.ch === ch ? io.scopeData.fft : null, vd: vdiv(scope.ch[ch]), unit: scope.ch[ch].unit });
 }
 
 // New data and marker moves arrive outside React: look once a frame, re-render on a change.
@@ -131,7 +141,7 @@ function useSpectrum() {
   useSyncExternalStore(everyFrame, snapshot);
   // The settings the model reads, as one value that changes only when one of them does.
   useDev((s) => [s.theme, s.fftSrc, s.fftWin, s.fftScale, s.fftSpan, s.fftMarkers, s.fftHarm,
-    ...s.scope.ch.map((c) => `${c.on} ${c.vdivMv} ${c.probe}`)].join());
+    ...s.scope.ch.map((c) => `${c.on} ${c.vdivMv} ${c.probe} ${c.unit}`)].join());
   return model();
 }
 
@@ -306,12 +316,12 @@ function Controls({ shown }: { shown: 0 | 1 }) {
 }
 
 // Each counted harmonic over the fundamental; "—" past the frequency limit. Muted while THD is withheld.
-function HarmonicsTable({ thd }: { thd: Thd | null }) {
+function HarmonicsTable({ thd, unit }: { thd: Thd | null; unit: Unit }) {
   const rows = Array.from({ length: THD_MAX_H - 1 }, (_, i) => i + 2);
   const rel = (h: number) => thd?.rel[h] ?? NaN;
   return (
     <div className={`flex flex-wrap gap-x-4 gap-y-0.5 border-t border-border px-3 py-1.5 font-mono text-[11px] ${thd && !thd.why ? 'text-fg' : 'text-muted'}`}>
-      <span><b className="text-fft">H1</b> {thd ? `${hzText('h1', thd.hz)} · ${fmtVolt(thd.rms)} rms` : '—'}</span>
+      <span><b className="text-fft">H1</b> {thd ? `${hzText('h1', thd.hz)} · ${fmtVolt(thd.rms, unit)} rms` : '—'}</span>
       {rows.map((h) => (
         <span key={h}><b className="text-fft">H{h}</b> {Number.isNaN(rel(h)) ? '—' : `${pctText(100 * rel(h))} · ${db(rel(h)).toFixed(1)} dBc`}</span>
       ))}
@@ -388,7 +398,7 @@ export function SpectrumBody({ m, controls, notes: shown, about, canvas }: { m: 
       )}
       <p className="px-3 pt-1 font-mono text-[11px] text-fft">{caption(m).join(' · ')}</p>
       <SpectrumChart m={m} canvas={canvas} />
-      {m.harm && <HarmonicsTable thd={m.thd} />}
+      {m.harm && <HarmonicsTable thd={m.thd} unit={m.unit} />}
       <details className="border-t border-border px-3 py-1.5 text-[11px] text-muted">
         <summary className="cursor-pointer select-none">{t('About this FFT')}</summary>
         <ul className="mt-1 list-disc space-y-1 pl-4">

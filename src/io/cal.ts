@@ -8,7 +8,7 @@ import type { Frame } from '../frame';
 import { fmtVolt } from '../format';
 import { t } from '../i18n';
 import { sleep } from '../link';
-import { putScopeBack, readSaved, scopeRestore, seqAtLeast, untilRecord, wait, type Saved } from './bode';
+import { clearHold, putScopeBack, readSaved, scopeRestore, seqAtLeast, untilRecord, wait, type Saved } from './bode';
 import { ctl, errText, fail, get, link, num, on, set } from './core';
 import { fetchChannel, forgetWav } from './scope';
 
@@ -126,7 +126,7 @@ async function onScope<T>(setup: (s: Saved) => string[], body: (s: Saved) => Pro
     restore = scopeRestore(saved);
     forgetWav();
     const depth = get().caps.scope.depths[0] / 2;
-    const cmds = [...(qual ? ['TRIG:MODE EDGE'] : []), ...chans().map((i) => `CHAN${i + 1}:DISP ON`), ...setup(saved),
+    const cmds = [...clearHold(saved), ...(qual ? ['TRIG:MODE EDGE'] : []), ...chans().map((i) => `CHAN${i + 1}:DISP ON`), ...setup(saved),
       'ACQ:ROLL OFF', `ACQ:MDEP ${depth}`, 'TIM:SCAL 0.001', 'TIM:OFFS 0', 'TRIG:SWE AUTO', 'RUN'];
     return (await ctl(cmds, wait(), true)) ? null : await body(saved);
   } catch {

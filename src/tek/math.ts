@@ -79,7 +79,7 @@ export const mathPosOf = (p: Preamble) => p.yoff / CODES;
 const near = (a: number, b: number) => Math.abs(a - b) <= 2e-3 * Math.abs(b);
 // The scope's units as the panel writes them ('' none: a ratio, or one it does not know).
 const UNIT: Record<string, string> = { VV: 'V²', Vs: 'V·s', 'V/V': '', '?': '' };
-export const mathUnitOf = (p: Preamble) => UNIT[p.yunit] ?? p.yunit;
+export const traceUnitOf = (p: Preamble) => UNIT[p.yunit] ?? p.yunit;
 
 // now: the record's points and sample rate, and MATH's scale as the scope answers it.
 export type MathNow = { points: number; rate: number; scale: number };

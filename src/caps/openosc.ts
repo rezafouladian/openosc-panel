@@ -26,9 +26,11 @@ export function fwAtLeast(fw: string | undefined, min: string): boolean {
 // buzz: SYST:WIRE:BUZZ, the Wireless Module's buzzer (0.23.19); -221 without one, so it is sent quietly.
 // loop: the DMM's 4-20 mA current loop, CONF:LOOP / RES? code 14 and SYST:DMM:CONT LOOP* (0.23.30, bve#276).
 // genProgram: SOUR:FUNC:MODE?, the ZT703S generator's sweep/burst program (0.24.0; ZT706S -241).
-// crsfBaud: DEC:CRSF:BAUD (bve 003eec10, after 0.24.3; 0.24.4 assumed, check the tag when it ships).
+// crsfBaud: DEC:CRSF:BAUD (0.24.4).
+// holdoff: TRIG:HOLD, not in ACQ:SETT? (0.24.6).
+// ampUnit: CHAN<n>:UNIT, a current probe's channel reads in A; both units end ACQ:SETT? (0.24.6).
 // Decoder protocols have no level: every one is offered and one the meter lacks is refused (-224).
-export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7', rcDec: '0.23.20', cal: '0.23.28', mean: '0.23.28', buzz: '0.23.19', loop: '0.23.30', genProgram: '0.24.0', crsfBaud: '0.24.4' } as const;
+export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7', rcDec: '0.23.20', cal: '0.23.28', mean: '0.23.28', buzz: '0.23.19', loop: '0.23.30', genProgram: '0.24.0', crsfBaud: '0.24.4', holdoff: '0.24.6', ampUnit: '0.24.6' } as const;
 type FwFeature = keyof typeof FW;
 // Below the minimum or unreadable: no gated feature at all.
 export const fwHas = (fw: string | undefined, f: FwFeature) => fwAtLeast(fw, FW.min) && fwAtLeast(fw, FW[f]);
@@ -97,6 +99,7 @@ const NO_BODE = 'Bode needs a sine generator and CH2: the ZT702S has neither';
 // Probe ratios the firmware takes (CHANn:PROB); 20 and 200 from the 0.22 level (acquisition/probe_attenuation.hpp).
 const PROBES = [1, 10, 50, 100, 500, 1000, 10000];
 const PROBES_V022 = [1, 10, 20, 50, 100, 200, 500, 1000, 10000];
+const AMP_PROBES = [10, 100, 1000]; // 100, 10, 1 mV/A
 export const probesFor = (fw: string | undefined) => (fwHas(fw, 'v022') ? PROBES_V022 : PROBES);
 
 // ZT703S from 0.21.8: on the 200 MHz profile (the only one with USB) a DAC update takes ≥ 32 timer
@@ -124,6 +127,8 @@ function reasons(m: Board, has: Has): Partial<Record<Feature, Msg>> {
   off('files', has('desktop'), msg(N_('Files: needs firmware {fw}'), { fw: FW.desktop }));
   off('cal', has('cal'), msg(N_('Scope calibration: needs firmware {fw}'), { fw: FW.cal }));
   off('qualTrig', has('qualTrig'), msg(N_('Needs OpenOSC {fw} or newer'), { fw: FW.qualTrig }));
+  off('holdoff', has('holdoff'), msg(N_('Needs OpenOSC {fw} or newer'), { fw: FW.holdoff }));
+  off('amp', has('ampUnit'), msg(N_('Needs OpenOSC {fw} or newer'), { fw: FW.ampUnit }));
   off('xy', has('desktop'), msg(N_('X-Y needs firmware 0.21.9 or newer (both channels from one acquisition)')));
   off('math', has('desktop'), msg(N_('MATH needs firmware 0.21.9 or newer (both channels from one acquisition)')));
   off('arb', !!m.arb && has('v022'), msg(!m.arb ? SQUARE_ONLY : `The arbitrary waveform needs OpenOSC ${FW.v022} or newer`));
@@ -149,6 +154,7 @@ const scopeOf = (model: Model, m: Board, fw: string | undefined, has: Has, capRe
   xyMaxTb: 100e-3, // firmware trace_move.hpp MaximumTimebaseNs: Roll starts above
   vdivMv: VDIV_MV,
   probes: probesFor(fw),
+  ampProbes: has('ampUnit') ? AMP_PROBES : [],
   depths: depthsUpTo(m.depths, capReply), depthShared: true, coups: ['DC', 'AC'], slopes: ['POS', 'NEG'],
   trigTypes: has('qualTrig') ? TRIG_TYPES.map((x) => x.id) : ['EDGE'],
   interleave: m.interleave,
@@ -160,6 +166,7 @@ const scopeOf = (model: Model, m: Board, fw: string | undefined, has: Has, capRe
   view: has('v023'),
   swap: has('v023') && m.channels === 2,
   calibration: has('cal'),
+  holdoff: has('holdoff'),
 });
 
 function genOf(model: Model, m: Board, fw: string | undefined): Caps['gen'] {

@@ -14,8 +14,8 @@ import { decLogTick } from './declog';
 import { alive, ctl, download, downloadCsv, errText, fail, get, link, now, num, slowLink, on, remote, set } from './core';
 import { clamp } from '../format';
 import { LIVE_PTS, heldZoom, nap, resetZoom, screenWindow } from './scopeZoom';
-import { captureOf, interleaveState, readScopeReplies, scopeDiff, settingsOf, sweepOf, type StatusReply } from './scopeSettings';
-import { clearHistory, keepRecord, mathClipped, mathOf, scopeData, traceKey } from './scopeData';
+import { captureOf, interleaveState, readScopeReplies, readUnits, scopeDiff, settingsOf, sweepOf, type StatusReply, unitQ } from './scopeSettings';
+import { clearHistory, keepRecord, mathOf, mathReadouts, scopeData, traceKey, unitsKey } from './scopeData';
 import { adapter } from './adapter';
 
 type Scope = State['scope'];
@@ -114,7 +114,7 @@ async function readScope(force = false, settings = true, lease = false) {
   const r = await readScopeReplies(settings, lease ? ['WAV:SEQ?'] : []);
   if (!r) return;
   const swe = r.status.swe.toUpperCase();
-  if (r.settings) remote('scope', { ...settingsOf(r.settings, r.qual, r.view), sweep: sweepOf(swe) }, force);
+  if (r.settings) remote('scope', { ...settingsOf(r, r.settings), sweep: sweepOf(swe) }, force);
   else if (swe !== 'NAN') remote('scope', { sweep: sweepOf(swe) }, force);
   applyStatus(r.status, swe);
 }
@@ -258,6 +258,9 @@ export function geoKey() {
 // How long a fresh record can take: its own duration, or the screen at the timebase now set (a
 // change not yet applied leaves the old record's geometry, e.g. 10 ms/div → 1 s/div).
 const recordMs = (geo: Geo) => 1000 * Math.max(geo.samples * geo.interval, 10 * get().scope.tb);
+// Past the firmware's own wait for one (waitFrame, 0.23.13: 1 s + the record + the larger of 1 s and a quarter of
+// it, then NAN): giving up first costs a resync.
+const freshMs = (record: number) => 1500 + record + Math.max(1000, record / 4);
 
 // Both channels of one acquisition in one block (firmware ≥ 0.21.9). `view` (0.22.7): WAV:VIEW? sends `pts`
 // min/max pairs in the same format but releases the record once staged, so the meter keeps capturing while
@@ -275,7 +278,7 @@ async function fetchFrame(geo: Geo, pts: number, mode: PointMode, view = false, 
   const windowOf = (f: Frame) => screenWindow(geo.samples, geo.interval, origin0(f), s, zoom);
   const placed = (f: Frame[]) => { const v = f.length ? windowOf(f[0]) : w; return v.first === w.first && v.end === w.end; };
   const m = bucketMode(mode, strideOf(w.end - w.first, pts));
-  const timeout = 1500 + recordMs(geo); // a fresh record: the firmware waits 1 s + its duration
+  const timeout = freshMs(recordMs(geo));
   const n = early ? WIRELESS_VIEWS : 1;
   const read = view ? Array<string>(n).fill(`WAV:VIEW? ${pts}`) : [`WAV:POIN ${pts}`, ...modeCmd(m), ...Array<string>(n).fill('WAV:FRAM?')];
   // The geometry is the record's, not the settings': a Single after a stopped record shown at another
@@ -353,13 +356,6 @@ function channelMeas(f: Frame, reply: string) {
   return { marks, meas: dev ? { ...dev, rise: host.rise, pwid: host.pwid, nwid: host.nwid, pt: host.pt } : host };
 }
 
-// MATH of this pass's frames (publish): the browser's readouts, clipped as mathClipped says.
-function mathMeas(clipped: (ch: 0 | 1) => boolean | undefined) {
-  if (!scopeData.math) return { meas: null, marks: null };
-  const m = measureWithMarks(scopeData.math);
-  return { meas: { ...m.meas, clipped: mathClipped(scopeData.math, clipped) }, marks: m.marks };
-}
-
 // The device's screen readouts over the window just fetched (WAV:STAR/STOP still set, the frame
 // still leased), so the numbers match the device's own footer, with the browser's rise time and pulse
 // widths; older firmware: all the browser's.
@@ -391,7 +387,7 @@ async function measureLive(got: Frame[], readUnder: string) {
     // A clip on CH1 moves its edges too: CH2's phase and delay stay out of the statistics, still shown.
     addMeas(stats, f.ch, f.ch === 1 && ms[a]?.clipped ? { ...ms[k], phase: NaN, delay: NaN } : ms[k]);
   });
-  const math = mathMeas((ch) => meas[ch]?.clipped);
+  const math = scopeData.math ? mathReadouts(scopeData.math, scopeData.frames, (ch) => meas[ch]?.clipped) : { meas: null, marks: null }; // of this pass (publish)
   meas[2] = math.meas;
   marks[2] = math.marks;
   if (math.meas && !skip && stats === scopeData.stats) addMeas(stats, 2, math.meas);
@@ -403,6 +399,7 @@ export type Live = {
   ready: boolean; lastSeq: number; seen: number; missed: number; winN: number; winT: number; viewN: number;
   geo: Geo | null; measDue: number; how: string; preview: boolean; fftCh: number; fftDue: number;
   decoder: boolean; // the last pass was the Decoder workspace's
+  units: string; // unitsKey() when this pass's frames were asked for
   logStatusAt: number; // a decoder log: the next scope status read (each holds a record, which pauses capture)
 };
 
@@ -428,7 +425,7 @@ export async function scopeLoop(id: number) {
   clearHistory();
   set({ decoder: null });
   forgetWav();
-  const st: Live = { ready: false, lastSeq: NaN, seen: 0, missed: 0, winN: 0, winT: now(), viewN: 0, geo: null, measDue: 0, how: '', preview: false, fftCh: -1, fftDue: 0, decoder: false, logStatusAt: 0 };
+  const st: Live = { ready: false, lastSeq: NaN, seen: 0, missed: 0, winN: 0, winT: now(), viewN: 0, geo: null, measDue: 0, how: '', preview: false, fftCh: -1, fftDue: 0, decoder: false, units: '', logStatusAt: 0 };
   try {
     while (alive(id)) {
       if (paused) { await sleep(50); continue; }
@@ -475,6 +472,7 @@ async function livePass(st: Live) {
   const chans = ([0, 1] as const).filter((i) => s.ch[i].on);
   st.preview = false;
   const readUnder = statsKey();
+  st.units = unitsKey();
   const got = chans.length && !paused ? await fetchLive(st, chans, readsDue(st, chans)) : [];
   const complete = show(got, chans, st); // to the screen before the reads below
   // A preview released its record: whatever fell due during it waits for the next pass, which keeps it.
@@ -596,8 +594,9 @@ function publish(got: Frame[], st: Live) {
   persistRecord(got, fresh);
   if (get().zoom && get().zoom!.seq !== seq) resetZoom(); // a new record on the meter
   scopeData.record = rec && { samples: rec.samples, interval: rec.interval, origin0: rec.origin0, seq };
-  keepRecord(got, fresh);
+  keepRecord(got, fresh && st.units === unitsKey()); // read before a type change: its values are in the old unit
   scopeData.frames = got;
+  scopeData.units = st.units;
   scopeData.math = mathOf(got);
   scopeData.version++;
   if (seq !== st.lastSeq) {
@@ -644,17 +643,19 @@ export const setOverviewWidth = (px: number) => { overviewN = clamp(Math.round(p
 // ponytail: the cost of WAV:ENV? on a 512K record is not measured yet (bench); a generous wait until it is.
 const OVERVIEW_MS = 5000;
 
+// Its values are in a current channel's A at the ratio they were read with; voltage channels add nothing to the key.
+const overviewKey = () => geoKey() + get().scope.ch.map((c) => (c.unit === 'A' ? ` ${c.probe}` : ' ')).join('');
 // Once per stopped record and geometry, Y-T only; firmware ≥ 0.21.9.
 const overviewDue = (seq: number) => {
   const st = get(), o = scopeData.overview;
-  return st.scopeStatus.stat === 'STOP' && !st.xy && desktop() && (o?.seq !== seq || o.key !== geoKey());
+  return st.scopeStatus.stat === 'STOP' && !st.xy && desktop() && (o?.seq !== seq || o.key !== overviewKey());
 };
 
 // WAV:ENV? keeps the record leased like WAV:FRAM? (waveform.cpp): the next reads are of the same record. Marked
 // read before it goes out, so a failure isn't repeated every pass.
 async function readOverview(seq: number) {
   if (paused || !overviewDue(seq)) return;
-  const o = { seq, key: geoKey(), frames: [] as Frame[] };
+  const o = { seq, key: overviewKey(), frames: [] as Frame[] };
   scopeData.overview = o;
   const [r] = await link.run([`WAV:ENV? ${overviewN}`], OVERVIEW_MS);
   const frames = r.bin ? parseFrame(r.bin, link.swapped) : [];
@@ -728,7 +729,7 @@ export const scopeForce = async () => { await ctl(['TFORce']); readSoon(); };
 // reports success either way, so pause reads and compare settings ourselves.
 export function scopeAuto(): Promise<string> {
   return withReadsPaused(async () => {
-    const key = () => { const s = get().scope; return JSON.stringify([s.tb, s.ch[0].vdivMv, s.ch[1].vdivMv, s.trig.level]); };
+    const key = () => { const s = get().scope; return JSON.stringify([s.tb, s.ch[0].vdivMv, s.ch[1].vdivMv, s.trig.level, s.trig.hold]); };
     const before = key();
     const err = await ctl(['AUToscale', '*OPC?'], 60000);
     await readScope(true, true, true).catch(() => {});
@@ -741,6 +742,19 @@ export function scopeAuto(): Promise<string> {
 // a record it hasn't read yet, and a repeated WAV:PRE? waits ≤ 1 s for one (NAN for slower records): so a
 // running scope is stopped for the read, then started again as it was (Single re-armed). Stopped, every read is
 // of the record on hold, so CH1 and CH2 match; a mismatch means the record changed on the device itself.
+// STOP may let the running capture finish first, for up to 2 s with nothing held (deep records: firmware HoldWaitMs),
+// and WAV:PRE? gives up after 1 s.
+const STOP_TRIES = 3;
+async function heldChannel(i: 0 | 1, tries: number, run: Run): Promise<Frame> {
+  for (;;) {
+    try {
+      return await fetchChannel(i, 0, 30000, true, 'STR', run);
+    } catch (e) {
+      if (--tries <= 0 || !errText(e).startsWith('preamble "NAN')) throw e;
+    }
+  }
+}
+
 function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
   return link.tx(async (run) => {
     const [stat] = await run(['TRIG:STAT?'], 1500);
@@ -748,8 +762,10 @@ function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
     if (wasRunning) await run(['STOP'], 1500);
     try {
       if (adapter) return await adapter.wholeCapture(chans, run);
+      // Asked here: a type just changed on the meter would name a file's column wrong for good.
+      const units = readUnits(unitQ().length ? (await run(unitQ(), 1500)).map((r) => r.text ?? '') : []);
       const got: Frame[] = [];
-      for (const i of chans) got.push(await fetchChannel(i, 0, 30000, true, 'STR', run));
+      for (const i of chans) got.push({ ...await heldChannel(i, wasRunning && !got.length ? STOP_TRIES : 1, run), unit: units[i] });
       if (got.length > 1 && got[0].seq !== got[1].seq) throw new Error(t('channels came from different frames'));
       return got;
     } finally {

@@ -1,10 +1,10 @@
 import { Activity } from 'lucide-react';
 import { useEffect, useRef, type PointerEvent, type RefObject } from 'react';
-import { vdiv } from '../device';
-import { timebaseSteps, useDevice, xyOff } from './screens';
-import { ADC_PER_DIV, meanNear, perROp, xyAxis, xyPair, xyRatio, xySource, type Frame, type MathSet, type XyAxisData, type XySrc } from '../frame';
-import { fmtStable, fmtVolt } from '../format';
-import { mathBlocker, mathShown, useDev, type CursorMode, type State, type XyStyle } from '../store';
+import { vdiv, perDivText, probeText } from '../device';
+import { timebaseSteps, useDevice, xyOff, curveOff } from './screens';
+import { ADC_PER_DIV, meanNear, xyAxis, xyPair, xyRatio, xySource, type Frame, type MathSet, type XyAxisData, type XySrc } from '../frame';
+import { fmtStable } from '../format';
+import { mathBlocker, mathShown, useDev, type CursorMode, type State, type XyStyle, mathPerR } from '../store';
 import { colors } from '../theme';
 import * as io from '../io';
 import { Btn, Seg, SegOrSelect } from '../ui';
@@ -27,7 +27,7 @@ export function XyControls() {
   const s = useDev((st) => st.scope);
   const xy = useDev((st) => st.xy);
   const style = useDev((st) => st.xyStyle);
-  const dev = useDevice(), why = xyOff(dev, s.ch);
+  const dev = useDevice(), why = xyOff(dev, s.ch), noTrace = curveOff(dev, s.ch);
   const choose = (on: boolean) => {
     const { set, patch } = useDev.getState();
     if (on) patch('scope', { sweep: 'AUTO', tb: Math.min(s.tb, timebaseSteps(dev, true).at(-1)!) });
@@ -43,13 +43,13 @@ export function XyControls() {
         <AxisPicker axis="x" />
         <AxisPicker axis="y" />
         <XyStylePick value={style} onChange={(xyStyle) => useDev.getState().set({ xyStyle })} />
-        {dev.gen && <Btn onClick={() => void io.curveTrace()} title={t(TRACE_HINT)}><Activity size={13} /> <span className="@max-6xl/bar:sr-only">{t('Curve trace')}</span></Btn>}
+        {dev.gen && <Btn onClick={() => void io.curveTrace()} disabled={!!noTrace} title={noTrace ?? t(TRACE_HINT)}><Activity size={13} /> <span className="@max-6xl/bar:sr-only">{t('Curve trace')}</span></Btn>}
       </>}
     </>
   );
 }
 
-const TRACE_HINT = N_('Curve trace: X = CH2, Y = MATH (CH1 − CH2) ÷ R, both channels DC on one V/div, generator triangle 20 Hz over its full range. Output on/off is left as it is.');
+const TRACE_HINT = N_('Curve trace: X = CH2, Y = (CH1 − CH2) ÷ R, generator triangle at 20 Hz. The output stays on or off as it was.');
 
 export type XyPointer = { x: number; y: number } | null;
 
@@ -83,7 +83,7 @@ export function XyBelow({ line }: { line: RefObject<HTMLParagraphElement | null>
 
 // While an axis is MATH ÷ R: the curve tracer's wiring and what limits it.
 function CurveTraceNote() {
-  const on = useDev((st) => st.math.perR && perROp(st.math.op) && mathShown(st) && (st.xyAxes.x === 'MATH' || st.xyAxes.y === 'MATH'));
+  const on = useDev((st) => mathPerR(st) && mathShown(st) && (st.xyAxes.x === 'MATH' || st.xyAxes.y === 'MATH'));
   const gen = useDevice().gen;
   const out = useDev((st) => st.gen.out); // as last read (Curve trace reads it); the meter's keys can change it unseen
   if (!on || !gen) return null; // the curve tracer's wiring and generator notes
@@ -96,8 +96,8 @@ function CurveTraceNote() {
         </p>
       )}
       <p>{t("Wiring: generator → CH1 → R → CH2 → part → ground. X = CH2 (the part's voltage), Y = (CH1 − CH2) ÷ R (its current).")}</p>
-      <p>{t("The bare generator sweeps one direction only ({range}); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.", { range: gen.dacTopV ? t('about 0–{v} V', { v: gen.dacTopV }) : t('0 to its amplitude') })}</p>
-      <p>{t("CH1, CH2 and the generator share one ground. Keep CH1 and CH2 on the same V/div; check the scope input rating and set the probe ratio for large voltages. CH1/CH2 offset and gain mismatch read as current that isn't there: run the meter's Scope Zero and DC Gain calibration for both channels at the V/div in use. Read V ÷ I toward the top of the sweep.")}</p>
+      <p>{t("The generator alone sweeps {range}: blue and white LEDs or bipolar sweeps need an amplifier before R. Pick R near the part's resistance.", { range: gen.dacTopV ? t('about 0–{v} V', { v: gen.dacTopV }) : t('0 to its amplitude') })}</p>
+      <p>{t("One ground for CH1, CH2 and the generator; mind the input rating with an amplifier. Current without a part: run Scope Zero and DC Gain on the meter.")}</p>
     </div>
   );
 }
@@ -142,7 +142,7 @@ const tagOf = (src: XySrc, a: State['xyAxes']) => (a.x === src ? 'X' : '') + (a.
 // The scale labels in X-Y: each channel with its axis tag, and MATH while it is on an axis.
 export function xyLabels(st: Pick<State, 'scope' | 'xyAxes' | 'math' | 'mathR' | 'mathIn' | 'mathPts' | 'mathAc'>, math: boolean): { text: string; ch: 0 | 1 | 'math' }[] {
   const out: { text: string; ch: 0 | 1 | 'math' }[] = st.scope.ch.flatMap((c, i) => c.on
-    ? [{ text: `${tagOf(i ? 'CH2' : 'CH1', st.xyAxes)} CH${i + 1} ${fmtVolt(vdiv(c))}/div ${c.coup} ×${c.probe}`.trim(), ch: i as 0 | 1 }] : []);
+    ? [{ text: `${tagOf(i ? 'CH2' : 'CH1', st.xyAxes)} CH${i + 1} ${perDivText(c)} ${c.coup} ${probeText(c.probe, c.unit)}`.trim(), ch: i as 0 | 1 }] : []);
   const t = tagOf('MATH', st.xyAxes);
   return math && t ? [...out, { text: `${t} ${mathLabel(st, 'MATH')}`, ch: 'math' }] : out;
 }
@@ -161,8 +161,8 @@ let readout = '';
 export const xyReadout = () => readout;
 const HINT = 'Hover or tap the curve for its value there (a sample and its neighbours, averaged).';
 
-const unitOf = (src: XySrc, m: XyMath | null) => (src === 'MATH' && m ? m.unit : 'V');
-const valText = (v: number, unit: string) => (unit === 'V²' ? `${+v.toPrecision(4)} V²` : fmtStable(v, unit, 4).text);
+const unitOf = (src: XySrc, m: XyMath | null, ch: State['scope']['ch']) => (src === 'MATH' && m ? m.unit : ch[src === 'CH2' ? 1 : 0].unit);
+const valText = (v: number, unit: string) => (unit.endsWith('²') ? `${+v.toPrecision(4)} ${unit}` : fmtStable(v, unit, 4).text);
 
 function pointText(vx: number, vy: number, n: number, ux: string, uy: string, floor: number) {
   const ratio = ux === 'V' && uy === 'A' ? xyRatio(vx, vy, floor) : ux === 'A' && uy === 'V' ? xyRatio(vy, vx, floor) : null;
@@ -185,6 +185,12 @@ function drawHit(g: CanvasRenderingContext2D, W: number, H: number, pts: { vx: F
   g.strokeStyle = colors().accent; g.lineWidth = 1.5 * dpr; g.stroke();
 }
 
+// One ADC step of the current on axis `src`: a current channel's own, else that of the channels MATH took it from (÷ R).
+function ampStep(src: XySrc, scales: number[], r: number) {
+  if (src === 'MATH') return Math.max(...scales) / ADC_PER_DIV / r;
+  return scales[src === 'CH2' ? 1 : 0] / ADC_PER_DIV;
+}
+
 export function drawXy(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], frames: Frame[], view: XyView, dpr: number) {
   if (!frames.length) held = null;
   held = xyPair(frames) ?? held;
@@ -193,7 +199,9 @@ export function drawXy(g: CanvasRenderingContext2D, W: number, H: number, s: Sta
   const ch = s.ch.map((c) => ({ scale: vdiv(c), offsetDiv: c.offsetDiv })), r = view.math?.r ?? 1;
   const X = xySource(held, view.axes.x, ch, view.math), Y = xySource(held, view.axes.y, ch, view.math);
   if (!X || !Y) return false;
-  plotXy(g, W, H, X, Y, { style: view.style, pointer: view.pointer, ux: unitOf(view.axes.x, view.math), uy: unitOf(view.axes.y, view.math), floor: Math.max(ch[0].scale, ch[1].scale) / ADC_PER_DIV / r, color: colors().ch[0] }, dpr);
+  const ux = unitOf(view.axes.x, view.math, s.ch), uy = unitOf(view.axes.y, view.math, s.ch);
+  const floor = ampStep(ux === 'A' ? view.axes.x : view.axes.y, ch.map((x) => x.scale), r);
+  plotXy(g, W, H, X, Y, { style: view.style, pointer: view.pointer, ux, uy, floor, color: colors().ch[0] }, dpr);
   return true;
 }
 

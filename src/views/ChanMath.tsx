@@ -1,11 +1,11 @@
 // MATH of a scope's channels (VirtualBench, Tektronix, Siglent; frame.ts chMath), worked out in the browser: the ZOYI's
 // operations (ScopeMath.tsx, whose menu and controls these are) on a choice of sources. The panels give their settings
 // and how to change them.
-import { isPairOp, mathInputs, perROp, type ChMath, type MathOp } from '../frame';
+import { chMathUnit, chPerR, isPairOp, mathInputs, startScale, type ChMath, type MathOp } from '../frame';
 import { t } from '../i18n';
 import { Refusal, Row, Select } from '../ui';
 import { Fold } from './ScopeCapture';
-import { MATH_COLOR, MathCoupling, MathMenu, MathPoints, MathScale, mathText, PAIR_SYMBOL, PerR, scaleText, startScale } from './ScopeMath';
+import { MATH_COLOR, MathCoupling, MathMenu, MathPoints, MathScale, mathText, PAIR_SYMBOL, PerR, scaleText } from './ScopeMath';
 
 // The panel's: MATH and its ÷ R now, and the channels and time/div (where a new operation starts its scale).
 type Axes = { tdiv: number; ch: { on: boolean; vdiv: number }[] };
@@ -25,7 +25,7 @@ type Srcs = Pick<ChMath, 'a' | 'b'>;
 // Where a new operation, source, ÷ R or R starts its scale.
 export const chanMathStart = (api: ChanMathApi, { a, b }: Srcs, op: MathOp, perR: boolean, r = api.r()) => {
   const { ch, tdiv } = api.axes();
-  return startScale(op, ch[a].vdiv, ch[b].vdiv, tdiv, perR ? r : 1);
+  return startScale(op, ch[a].vdiv, ch[b].vdiv, tdiv, chPerR({ op, perR }) ? r : 1);
 };
 // The sources of an operation picked: a one-channel one whose input is off takes the first channel on; two-channel after
 // a one-channel one that left both the same: another second one, on if any is.
@@ -37,7 +37,8 @@ function sourcesFor(op: MathOp, m: ChMath, ch: Axes['ch']): Srcs {
   return { a: m.a, b: b >= 0 ? b : m.a ? 0 : 1 };
 }
 
-export const chanMathLabel = (m: ChMath, r: number) => (m.op === 'OFF' ? '' : `M ${mathText(m, r)} ${scaleText(m)}/div`);
+const textOf = (m: ChMath, r: number) => mathText({ ...m, perR: chPerR(m) }, r);
+export const chanMathLabel = (m: ChMath, r: number) => (m.op === 'OFF' ? '' : `M ${textOf(m, r)} ${scaleText(m.scale, chMathUnit(m))}/div`);
 // What keeps MATH from showing: a source that is off.
 export function chanMathMissing(m: ChMath, on: (i: number) => boolean): string | null {
   if (m.op === 'OFF') return null;
@@ -54,7 +55,7 @@ export function ChanMathPick({ m, r, api, apart, other }: { m: ChMath; r: number
     const srcs = sourcesFor(op, m, api.axes().ch);
     api.set({ op, ...srcs, ...chanMathStart(api, srcs, op, m.perR) });
   };
-  const name = mathText(m, r);
+  const name = textOf(m, r);
   return <MathMenu op={m.op} other={other} srcs={m} name={name} choose={choose} title={m.op === 'OFF' ? t('A trace computed from the channels in the browser')
     : m.own ? t('{op}, worked out by the scope, of one acquisition.', { op: m.own.expr }) : apart && isPairOp(m.op) ? t('{op}, worked out in the browser: each channel is its own acquisition, so a stable triggered signal (or Single).', { op: name })
       : t('{op}, worked out in the browser from the capture.', { op: name })} />;
@@ -65,11 +66,11 @@ export function ChanMathFold({ m, r, n, missing, api, engine, open, onToggle }: 
   m: ChMath; r: number; n: number; missing: string | null; api: ChanMathApi; engine?: React.ReactNode; open: boolean; onToggle: () => void;
 }) {
   if (m.op === 'OFF') return null;
-  const op = m.op, own = !!m.own, sources = Array.from({ length: n }, (_, i) => ({ id: i, label: `CH${i + 1}` }));
+  const op = m.op, own = !!m.own, unit = chMathUnit(m), sources = Array.from({ length: n }, (_, i) => ({ id: i, label: `CH${i + 1}` }));
   const source = (k: 'a' | 'b') => (v: number) => api.set({ [k]: v, ...chanMathStart(api, { ...m, [k]: v }, op, m.perR) });
   const set = (p: Partial<ChMath>) => api.set(p);
   return (
-    <Fold title="MATH" color={MATH_COLOR} summary={`${mathText(m, r)} · ${scaleText(m)}/div · ${m.offsetDiv.toFixed(2)} div`} open={open} onToggle={onToggle}>
+    <Fold title="MATH" color={MATH_COLOR} summary={`${textOf(m, r)} · ${scaleText(m.scale, unit)}/div · ${m.offsetDiv.toFixed(2)} div`} open={open} onToggle={onToggle}>
       <div className="space-y-3">
         {engine}
         {own ? null : isPairOp(op) ? (
@@ -84,8 +85,8 @@ export function ChanMathFold({ m, r, n, missing, api, engine, open, onToggle }: 
         <Refusal text={missing} />
         {op === 'AVG' && !own && <MathPoints pts={m.pts} set={(pts) => set({ pts })} />}
         {!own && <MathCoupling ac={m.ac} set={(ac) => set({ ac })} title={t('AC: the result less its mean on screen (an integral then stays level)')} />}
-        <MathScale m={m} set={set} />
-        {perROp(op) && !own && <PerR m={m} r={r} set={set} start={(perR) => chanMathStart(api, m, op, perR)}
+        <MathScale m={m} unit={unit} set={set} />
+        {chPerR({ ...m, perR: true }) && <PerR m={m} r={r} onToggle={(perR) => set({ perR, ...chanMathStart(api, m, op, perR) })}
           setR={(v) => api.setR(v, m.perR ? { ...m, ...chanMathStart(api, m, op, true, v) } : undefined)} />}
       </div>
     </Fold>

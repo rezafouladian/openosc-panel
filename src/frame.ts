@@ -6,7 +6,7 @@
 // `win` and `scale` say where a device frame sits in its record (samples first…end − 1, `interval`
 // seconds apart) and how its bytes became volts: enough to read the same window again. The screen spans
 // `len` samples from `start` (fractional on a sparse screen, see screenWindow).
-import { isRolling, type Reduction } from './device';
+import { isRolling, type Reduction, type Unit } from './device';
 
 export type RecordWindow = { first: number; end: number; interval: number; start: number; len: number };
 type Scale = { yinc: number; zero: number; yref: number }; // volts = (byte − yref − zero) · yinc
@@ -14,6 +14,7 @@ export type Frame = {
   ch: 0 | 1; seq: number; xinc: number; xorig: number; volts: Float32Array; lo?: Float32Array; hi?: Float32Array; mean?: boolean;
   off?: Uint8Array; // MATH ratio: 1 where off scale (OFF_SCALE), left out of the readouts
   win?: RecordWindow; scale?: Scale;
+  unit?: Unit; // of a reference or an export (none: V); a live frame's is its channel's
   screen?: number; clipped?: boolean; // full-rate FFT data: samples across the screen; any on an ADC rail
 };
 
@@ -167,7 +168,9 @@ export type MathOp = 'ADD' | 'SUB' | 'MUL' | 'DIV' | 'INT' | 'DIFF' | 'AVG';
 export const PAIR_OPS: readonly MathOp[] = ['ADD', 'SUB', 'MUL', 'DIV'];
 export const ONE_OPS: readonly MathOp[] = ['INT', 'DIFF', 'AVG'];
 export const isPairOp = (op: MathOp | 'OFF') => op === 'OFF' || PAIR_OPS.includes(op);
-export const perROp = (op: MathOp | 'OFF') => op === 'ADD' || op === 'SUB' || op === 'MUL';
+export type Units = readonly [Unit, Unit]; // CH1's and CH2's
+// ÷ R turns volts into A and W: not offered, nor applied, with a current channel.
+export const perROp = (op: MathOp | 'OFF', units: Units) => (op === 'ADD' || op === 'SUB' || op === 'MUL') && !units.includes('A');
 // r: ÷ R (Ω, 1 when off; + − × only), so CH1−CH2 over a series resistor reads its current (A), CH1×CH2 ÷ R power (W).
 // pts: the moving average's span in record samples. ac: MATH coupling AC (the meter's remove DC): the result less its
 // mean over the screen read (off-scale ratio samples left out and left as they are).
@@ -269,11 +272,18 @@ function movingAverage(f: Frame, pts: number, recDt: number) {
 
 // MATH scale a division: 1-2-5 over 1 p…1 G (V·s at fast timebases, V/s on fast edges). Never sent.
 export const MATH_SCALES = [...Array.from({ length: 21 }, (_, k) => k - 12).flatMap((e) => [1, 2, 5].map((m) => +(m * 10 ** e).toPrecision(1))), 1e9];
-// [unit, unit ÷ R]
-const UNITS: Record<MathOp | 'OFF', [string, string]> = {
-  OFF: ['V', 'V'], ADD: ['V', 'A'], SUB: ['V', 'A'], MUL: ['V²', 'W'], DIV: ['', ''], INT: ['V·s', 'V·s'], DIFF: ['V/s', 'V/s'], AVG: ['V', 'V'],
-};
-export const mathUnit = (op: MathOp | 'OFF', perR: boolean) => UNITS[op][perR ? 1 : 0];
+export function mathUnit(op: MathOp | 'OFF', perR: boolean, units: Units, input: 0 | 1): string {
+  if (perR && perROp(op, units)) return op === 'MUL' ? 'W' : 'A';
+  const [a, b] = units, same = a === b, u = units[input];
+  switch (op) {
+    case 'MUL': return same ? `${a}²` : 'W';
+    case 'DIV': return same ? '' : a === 'V' ? 'Ω' : 'S';
+    case 'INT': return `${u}·s`;
+    case 'DIFF': return `${u}/s`;
+    case 'AVG': return u;
+    default: return a;
+  }
+}
 
 // MATH of a scope's channels (VirtualBench, Tektronix, Siglent), view-only: a and b (0–3) for the two-channel
 // operations, a alone for the others; pts and ac as MathSet's, but pts counts the trace's own samples (as read, which
@@ -284,7 +294,10 @@ export const CH_MATH_OFF: ChMath = { op: 'OFF', a: 0, b: 1, scale: 1, offsetDiv:
 // The time on screen: these scopes' traces can run past it, so it says where an integral is 0, how wide a derivative
 // looks and what AC takes the mean of. code: one ADC code of a channel in volts, where its frames don't carry it.
 export type MathView = { t0: number; span: number; code?: (ch: number) => number };
-export const chMathUnit = (m: Pick<ChMath, 'op' | 'perR' | 'own'>) => m.own?.unit ?? mathUnit(m.op, m.perR);
+// Their channels are all taken as volts.
+const VOLTS: Units = ['V', 'V'];
+export const chMathUnit = (m: Pick<ChMath, 'op' | 'perR' | 'own'>) => m.own?.unit ?? mathUnit(m.op, m.perR, VOLTS, 0);
+export const chPerR = (m: Pick<ChMath, 'op' | 'perR' | 'own'>) => m.perR && !m.own && perROp(m.op, VOLTS);
 // The channels it needs a trace of.
 export const mathInputs = (m: Pick<ChMath, 'op' | 'a' | 'b' | 'own'>) => (m.own ? [] : isPairOp(m.op) ? [m.a, m.b] : [m.a]);
 // Whether a move of the view alone changes the result.
@@ -308,7 +321,16 @@ export function chMath(traces: readonly { ch: number; frame: Frame }[], m: ChMat
 export const mathScaleNear = (x: number) =>
   MATH_SCALES.reduce((best, s) => (Math.abs(Math.log(s / x)) < Math.abs(Math.log(best / x)) ? s : best));
 
+// Where MATH starts: the step nearest a scale that puts the result about where the input sits. a, b: the sources' V/div (a
+// one-channel operation's input: a); tb: the time/div; r: the ÷ R in force (1: none).
+export function startScale(op: MathOp | 'OFF', a: number, b: number, tb: number, r: number) {
+  const x = op === 'MUL' ? a * b : op === 'DIV' ? a / b : op === 'INT' ? a * tb : op === 'DIFF' ? a / tb : a;
+  return { offsetDiv: 0, scale: mathScaleNear(x / r) };
+}
+
 export type Refs = readonly [Frame | null, Frame | null]; // R1 (CH1's scale), R2 (CH2's)
+// Volts on an ampere scale mean nothing: such a reference is kept, not drawn.
+export const refFits = (r: Frame, ch: readonly { unit: Unit }[]) => (r.unit ?? 'V') === ch[r.ch].unit;
 // Drawing between samples, as the meter's ui/scope/interpolation.cpp: Sinc is an 8-tap Lanczos (a = 4, taps
 // −3…+4, each phase's weights summing to 1, 65 phases), Spline a Catmull-Rom cubic (−1…+2). Where the taps run
 // past the samples (the edges of the data read) Sinc narrows to Spline, Spline to Linear.

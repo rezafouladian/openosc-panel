@@ -265,7 +265,7 @@ function ServoPanel({ g, set }: { g: Gen; set: SetGen }) {
         )}
         <p className="flex gap-1.5 text-[11px] text-muted">
           <Info size={13} className="shrink-0" />
-          {t('Sets a 50 Hz square; the output stays as it is. Power the servo from its own 5 V supply, join the grounds, generator on the signal wire. Check the pulse and a 3–5 V level on the scope.')}
+          {t('Power the servo from its own 5 V supply and join the grounds. Check for 3–5 V on the signal wire first.')}
         </p>
       </div>
     </Panel>

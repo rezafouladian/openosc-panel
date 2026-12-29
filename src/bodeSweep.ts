@@ -80,9 +80,12 @@ export function chanSweeper<S extends SweepState & { link: string }>(o: {
     if (b.running) return;
     if (b.inp === b.out) return fail('Bode: the input and output must be different channels');
     const plan = bodeSweepPlan(b, o.sineMax());
-    patch({ running: true, stopping: false, progress: 0, at: null, points: [], ran: { start: plan[0], stop: plan[plan.length - 1], n: plan.length, ppd: b.custom ? null : b.ppd, chans: [b.inp, b.out] } });
+    patch({ running: true, stopping: false, progress: 0, at: null });
     let skipped = 0;
     const points = async (start: (f: number) => Promise<BodeRecorder>) => {
+      if (!sweeping()) return;
+      // Only now: a sweep refused or stopped before its first point leaves the last result as it was.
+      patch({ points: [], ran: { start: plan[0], stop: plan[plan.length - 1], n: plan.length, ppd: b.custom ? null : b.ppd, chans: [b.inp, b.out] } });
       for (let k = 0; k < plan.length && sweeping(); k++) {
         patch({ at: plan[k] });
         const p = await point(plan[k], await start(plan[k]));

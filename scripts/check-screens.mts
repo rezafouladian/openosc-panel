@@ -4,7 +4,7 @@
 // Intended change: `UPDATE=1 npm run check:screens`, then review the snapshot's diff. Run: `npm run check`.
 import { assert, passed } from './assert.mts';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { SHAPES, TIMEBASES, TRIG_TYPES, WORKSPACES, type Shape } from '../src/device.ts';
+import { SHAPES, TIMEBASES, TRIG_TYPES, WORKSPACES, type Shape, type Unit } from '../src/device.ts';
 import { DEC_FIELDS, type DecField } from '../src/decoder.ts';
 import { MEAS_KEYS } from '../src/meas.ts';
 import { mathBlocker, MEAS_PICKS, useDev, type MeasPick, type State } from '../src/store.ts';
@@ -14,7 +14,7 @@ import { openoscCaps, type Model } from '../src/caps/openosc.ts';
 const FILE = new URL('./screens.snapshot.txt', import.meta.url);
 const BOARDS: Model[] = ['ZT702S', 'ZT703S', 'ZT706S'];
 // Each firmware gate the panel knows, and below the minimum. TONE (Bode by WAV:TONE?) is reported from 0.23.30.
-const LEVELS = ['0.20.9', '0.21.4', '0.21.8', '0.21.9', '0.21.19', '0.22.12', '0.23.7', '0.23.19', '0.23.20', '0.23.28', '0.23.30', '0.23.31'];
+const LEVELS = ['0.20.9', '0.21.4', '0.21.8', '0.21.9', '0.21.19', '0.22.12', '0.23.7', '0.23.19', '0.23.20', '0.23.28', '0.23.30', '0.23.31', '0.24.6'];
 const newer = (a: string, b: string) => a.split('.').map(Number).reduce((r, x, i) => r || x - +b.split('.')[i], 0) >= 0;
 
 const CHANNELS: [string, { on: boolean }[]][] = [['ch12', [{ on: true }, { on: true }]], ['ch1', [{ on: true }, { on: false }]], ['ch2', [{ on: false }, { on: true }]]];
@@ -39,13 +39,18 @@ function linesFor(model: Model, fw: string): string[] {
   add('bode tab', sc.modeTabOff(d, 'bode'));
   add('mode tabs', (['dmm', 'scope', 'gen'] as const).map((m) => sc.modeTabOff(d, m)));
   add('files', sc.filesOff(d));
-  add('calibration', sc.calOff(d));
+  const typed = (a: Unit, b: Unit) => useDev.getState().scope.ch.map((c, i) => ({ ...c, on: !i, unit: [a, b][i] })) as State['scope']['ch'];
+  add('calibration', sc.calOff(d, typed('V', 'V')));
+  add('CH2 off and Current: calibration, curve tracer', [sc.calOff(d, typed('V', 'A')), sc.curveOff(d, typed('V', 'A'))]);
+  add('channel type', [sc.ampOff(d, 0), sc.ampOff(d, 1), sc.probeChoices(d, 'A')]);
   add('ch2', sc.ch2Off(d));
   add('scope channels', sc.scopeChannels(d));
   add('readout sources', sc.measSources(d));
   for (const k of MEAS_KEYS) add(`readout ${k}`, sc.measKindOff(d, MEAS_PICKS.includes(`0:${k}` as MeasPick)));
-  for (const src of sc.measSources(d)) add(`readout tiles ${src}`, sc.measGroups(d, src).map((g) => [g.l, g.tiles.map((x) => (x.off ? `${x.k} off` : x.k))]));
-  add('probes', sc.probeChoices(d));
+  const tiles = (src: 0 | 1 | 2, powerWhy: string | null) => sc.measGroups(d, src, powerWhy).map((g) => [g.l, g.tiles.map((x) => (x.off ? `${x.k} off` : x.k)), ...(g.why ? [g.why] : [])]);
+  for (const src of sc.measSources(d)) add(`readout tiles ${src}`, tiles(src, 'V × V'));
+  add('readout tiles of a power', tiles(2, null));
+  add('probes', sc.probeChoices(d, 'V'));
   add('V/div', sc.vdivSteps(d));
   add('time/div steps', [sc.timebaseSteps(d, false).length, sc.timebaseSteps(d, true).length]);
   for (const [name, ch] of CHANNELS) {

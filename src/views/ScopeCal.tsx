@@ -45,7 +45,7 @@ export function CalDialog() {
           className="w-24 rounded border border-border bg-surface px-2 py-1 font-mono" />
         <span className="text-muted">{chans.map((i) => t('CH{n} probe ×{p}', { n: i + 1, p: probes[i] })).join(' · ')}</span>
       </div>
-      <p className="mb-3 text-xs text-muted">{t('Measure the reference with a good multimeter first. The after-check reads the same reference: it shows the correction landed, not absolute accuracy.')}</p>
+      <p className="mb-3 text-xs text-muted">{t('Measure the reference with a good multimeter first: the after-check can\'t reveal its error.')}</p>
       {prep && <PrepPanel prep={prep} vref={vref} one={chans.length === 1} onStart={start} onBack={() => setPrep(null)} />}
       {cal.run && <RunPanel run={cal.run} />}
       {cal.stored && !cal.stored.enabled && <p className="mb-2 text-xs text-amber">{t('User gain is off on the meter: factory gain is in force.')}</p>}
