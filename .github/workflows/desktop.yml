@@ -22,7 +22,9 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-latest # the packaging needs a Mac's tools, and makes all of them there
+    # The packaging needs a Mac's tools, and makes all of them there. An Intel one: GitHub is short of Apple silicon runners, and
+    # a build that got none (2026-12-28) skipped everything after it.
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -93,14 +95,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Mac (Apple silicon), id: mac-arm64, os: macos-latest, file: '*-mac-arm64.zip' }
           - { name: Mac (Intel), id: mac-x64, os: macos-26-intel, file: '*-mac-x64.zip' }
           - { name: Windows, id: windows, os: windows-latest, file: '*-windows-x64.zip' }
           - { name: Linux, id: linux, os: ubuntu-latest, file: '*_amd64.deb' }
     defaults:
       run:
         shell: bash
-    steps:
+    steps: &try-steps
       - name: Checkout
         uses: actions/checkout@v7
 
@@ -143,6 +144,22 @@ jobs:
           name: screen-${{ matrix.id }}
           path: screen.png
           retention-days: 7
+
+  # Apart from the others, and not waited for by the upload: it often gets no runner (above).
+  try-arm64:
+    needs: build
+    name: Try on ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    continue-on-error: true
+    strategy:
+      matrix:
+        include:
+          - { name: Mac (Apple silicon), id: mac-arm64, os: macos-latest, file: '*-mac-arm64.zip' }
+    defaults:
+      run:
+        shell: bash
+    steps: *try-steps
 
   upload:
     if: github.event_name == 'release'
