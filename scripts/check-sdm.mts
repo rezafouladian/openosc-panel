@@ -1,6 +1,8 @@
 // Self-check for the Siglent SDM3055 side (src/sdm): the SCPI message cut and answers, the CONFigure? parse, the
 // settings diffs, then the panel's I/O end to end through the real bridge (scripts/vb-bridge.mjs, path /sdm) to the
 // simulator (scripts/sdm-fake.mts) on 127.0.0.1:5025. Run: `npm run check`.
+import { once } from 'node:events';
+import { connect as netConnect } from 'node:net';
 import { assert, passed } from './assert.mts';
 import { until, settled } from './fake-device.mts';
 import { FakeSdm, FakeUsbSdm, serveFakeSdm } from './sdm-fake.mts';
@@ -314,6 +316,21 @@ const enc = (s: string) => new TextEncoder().encode(s);
   assert.equal(usb.listeners.size, 0, 'the link stops listening');
   assert.deepEqual(fake.errors, []);
   noWebUsb();
+}
+
+// A client gone with a reset (as Windows ends a closed program's connections) leaves the simulator running.
+{
+  const meter = await serveFakeSdm(new FakeSdm(), 0), ask = () => netConnect(meter.port, '127.0.0.1');
+  const gone = ask();
+  gone.write('*IDN?\n');
+  await once(gone, 'data');
+  gone.resetAndDestroy();
+  await once(gone, 'close');
+  const next = ask();
+  next.write('*IDN?\n');
+  assert.match(String((await once(next, 'data'))[0]), /SDM3055/, 'the next client is answered');
+  next.destroy();
+  await meter.close();
 }
 
 passed('SDM3055');

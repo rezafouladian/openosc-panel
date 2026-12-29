@@ -17,9 +17,10 @@ export function listening(server: Server, sockets: Set<Socket>, port: number, ho
 }
 
 // A simulator's server on 127.0.0.1:`port` (0: any free port), each client given to `onSocket`.
+// A client may go with a reset (a program closed on Windows): its socket ends, the simulator goes on.
 export async function serveOn(port: number, onSocket: (s: Socket) => void) {
   const sockets = new Set<Socket>();
-  const server = createServer((s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); onSocket(s); });
+  const server = createServer((s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); s.on('error', () => {}); onSocket(s); });
   return listening(server, sockets, port, '127.0.0.1');
 }
 
