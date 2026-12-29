@@ -7,7 +7,7 @@ import { InterpPick } from '../../views/Pickers';
 import { Fold } from '../../views/ScopeCapture';
 import { FIELD, StepField, typed } from '../../views/ScopeFields';
 import { useFolds } from '../../views/ScopeRun';
-import { ACQ_MODES, ATTENS, COUPLINGS, depthNames, DIVS_X, NAVGS, TDIVS, vdivs, type SdsAcqMode } from '../model';
+import { ACQ_MODES, ATTENS, COUPLINGS, depthNames, depthTaken, DIVS_X, NAVGS, TDIVS, vdivs, type SdsAcqMode } from '../model';
 import { patchSdsChannel, useSds } from '../store';
 import { sdsDecode } from './SdsDecode';
 import { trigAt } from './sdsHandles';
@@ -64,7 +64,10 @@ function Horizontal(props: FoldProps) {
       <div className="space-y-3">
         <StepField label={t('Time/div')} value={scope.tdiv} steps={TDIVS} unit="s" onChange={(tdiv) => patch({ tdiv })} />
         {scope.depth >= 0 && <Row label={t('Memory depth')}>
-          <Seg size="xs" value={scope.depth} options={depthNames(scope.ch).map((label, id) => ({ id, label, title: t('The longest record; a shorter one is read faster') }))} onChange={(depth) => patch({ depth })} />
+          <Seg size="xs" value={scope.depth} options={depthNames(scope.ch).map((label, id) => {
+            const taken = depthTaken(id, scope.acq);
+            return { id, label, disabled: !taken, title: taken ? t('The longest record; a shorter one is read faster') : t('Not with Average or High resolution') };
+          })} onChange={(depth) => patch({ depth })} />
         </Row>}
         <Row label={t('Trigger delay')}><SiField className={FIELD} label={t('Trigger delay')} value={scope.trdl} fmt={fmtTime} onCommit={typed('s', (trdl) => patch({ trdl }))} /></Row>
         <Slider label={t('Trigger position')} min={0} max={100} step={0.5} value={pos} show={`${pos.toFixed(1)} %`} reset={50} onChange={(p) => patch({ trdl: (0.5 - p / 100) * DIVS_X * scope.tdiv })} />
@@ -82,7 +85,7 @@ function Horizontal(props: FoldProps) {
 
 const ACQ_HINT: Record<SdsAcqMode, string> = {
   SAMPLING: 'One sample a point.',
-  PEAK_DETECT: 'The lowest and highest sample of each point\'s time: narrow spikes show at slow timebases.',
+  PEAK_DETECT: 'The lowest and highest samples of each stretch of time, for narrow spikes at slow timebases. The panel reads up to 2,000 of the record\'s points, so a spike can fall between them: fewer do with a small memory depth.',
   AVERAGE: 'The average of several captures: less noise on a repeating, triggered signal.',
   HIGH_RES: 'Each point the average of the samples around it: less noise, less bandwidth.',
 };

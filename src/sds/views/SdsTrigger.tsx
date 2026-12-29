@@ -8,7 +8,7 @@ import { Fold } from '../../views/ScopeCapture';
 import { LevelField } from '../../views/ScopeFields';
 import type { SdsScope } from '../model';
 import { patchSdsTrig, useSds } from '../store';
-import { hasLevel, hasLimit, hasLower, LINE_SRC, linesOf, SDS_HOLDOFF, SDS_TRIG_TIME, VIDEO_STDS, withLimit, withStd, withType, type SdsLimit, type SdsStd, type SdsTrig, type SdsTrigType } from '../trig';
+import { hasLevel, hasLimit, hasLower, LINE_SRC, SDS_HOLDOFF, SDS_TRIG_TIME, VIDEO_STDS, withLimit, withType, type SdsLimit, type SdsTrig, type SdsTrigType } from '../trig';
 import { levelPatch, levelRange } from './sdsHandles';
 import { triggerText } from './sdsText';
 
@@ -31,14 +31,14 @@ type P = { tr: SdsTrig; setNote: Note };
 export function SdsTriggerFold({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const scope = useSds((s) => s.scope), tr = scope.trig, [note, setNote] = useState<string | null>(null), hint = HINT[tr.type];
   const types = [...(Object.keys(TYPES) as SdsTrigType[]).map((id) => ({ id: id as SdsTrig['type'], label: t(TYPES[id]) })), ...(tr.type === 'other' ? [{ id: 'other' as const, label: tr.name || t('Other') }] : [])];
-  const pick = (type: SdsTrig['type']) => { setNote(null); if (type !== 'other') patchSdsTrig(withType(tr, type, scope.ch.findIndex((c) => c.on))); };
+  const pick = (type: SdsTrig['type']) => { setNote(null); if (type !== 'other') patchSdsTrig(withType(tr, type, scope.ch.map((c) => c.on))); };
   return (
     <Fold title={t('Trigger')} summary={triggerText(tr)} {...{ open, onToggle }}>
       <div className="space-y-3">
         <Row label={t('Type')}><Select label={t('Trigger type')} value={tr.type} options={types} onChange={pick} /></Row>
         {hint && <p className="text-xs text-muted">{t(hint)}</p>}
         {tr.type !== 'other' && <Source scope={scope} />}
-        {tr.type === 'tv' && <Video {...{ tr, setNote }} />}
+        {tr.type === 'tv' && <Video tr={tr} />}
         {hasLevel(tr) && <Slope tr={tr} />}
         {hasLimit(tr.type) && <Limit {...{ tr, setNote }} />}
         {tr.type === 'drop' && <Time label={t('Time')} value={tr.t} onSet={(v) => patchSdsTrig({ t: v })} setNote={setNote} />}
@@ -50,12 +50,16 @@ export function SdsTriggerFold({ open, onToggle }: { open: boolean; onToggle: ()
   );
 }
 
-// A source the panel does not set (chosen on the scope: EXT) shows as Other, as on the Tektronix panel.
+// A channel that is off is no source: the scope would take the power line. A source the panel does not set (chosen on the
+// scope: EXT) shows as Other, as on the Tektronix panel.
 function Source({ scope: { ch, trig } }: { scope: SdsScope }) {
-  const sources = [...ch.map((_, id) => ({ id, label: `CH${id + 1}` })),
+  const sources = [...ch.map((c, id) => ({ id, label: `CH${id + 1}`, disabled: !c.on, title: c.on ? undefined : t('Turn the channel on first') })),
     ...(trig.type === 'edge' ? [{ id: LINE_SRC, label: t('Line'), title: t('The AC power line') }] : []),
     ...(trig.src === -1 ? [{ id: -1, label: t('Other'), title: t('Set on the scope'), disabled: true }] : [])];
-  return <Row wrap label={t('Source')}><Seg size="xs" value={trig.src} options={sources} onChange={(src) => patchSdsTrig({ src })} /></Row>;
+  return <>
+    <Row wrap label={t('Source')}><Seg size="xs" value={trig.src} options={sources} onChange={(src) => patchSdsTrig({ src })} /></Row>
+    {ch[trig.src]?.on === false && <p className="text-xs text-muted">{t('The source is off: turn the channel on to change the trigger.')}</p>}
+  </>;
 }
 
 function Slope({ tr }: { tr: SdsTrig }) {
@@ -97,13 +101,12 @@ function Holdoff({ tr, setNote }: P) {
   return <NumField label={t('Holdoff (0: off)')} value={tr.holdoff} unit="s" lo={0} hi={SDS_HOLDOFF.hi} fmt={(v) => (v ? fmtTime(v) : t('off'))} onSet={set} setNote={setNote} />;
 }
 
-function Video({ tr, setNote }: P) {
-  const fields = VIDEO_STDS[tr.std].length, lines = linesOf(tr);
+// A line and the HD standards are the scope's own to set (../trig.ts).
+function Video({ tr: { std, line } }: { tr: SdsTrig }) {
+  const stds = VIDEO_STDS.includes(std) ? VIDEO_STDS : [...VIDEO_STDS, std];
   return <>
-    <Row label={t('Standard')}><Select label={t('Video standard')} value={tr.std} options={(Object.keys(VIDEO_STDS) as SdsStd[]).map((id) => ({ id, label: id === 'CUST' ? t('Custom') : id }))} onChange={(std) => patchSdsTrig(withStd(tr, std))} /></Row>
-    <Row label={t('Trigger on')}><Seg size="xs" value={tr.line ? 'one' : 'any'} options={[{ id: 'any', label: t('Any line') }, { id: 'one', label: t('Line number') }]} onChange={(v) => patchSdsTrig({ line: v === 'one' ? 1 : 0 })} /></Row>
-    {tr.line > 0 && <NumField label={t('Line')} value={tr.line} unit="" lo={1} hi={lines} fmt={String} onSet={(v) => patchSdsTrig({ line: Math.round(v) })} setNote={setNote} />}
-    {tr.line > 0 && fields > 1 && <Row label={t('Field')}><Select label={t('Video field')} value={tr.field} options={Array.from({ length: fields }, (_, k) => ({ id: k + 1, label: String(k + 1) }))} onChange={(field) => patchSdsTrig({ field, line: Math.min(tr.line, linesOf({ std: tr.std, field })) })} /></Row>}
-    {tr.std === 'CUST' && <p className="text-xs text-muted">{t('A custom standard\'s lines, fields and frame rate are set on the scope.')}</p>}
+    <Row label={t('Standard')}><Select label={t('Video standard')} value={std} options={stds.map((id) => ({ id, label: id === 'CUST' ? t('Custom') : id, disabled: !VIDEO_STDS.includes(id) }))} onChange={(v) => patchSdsTrig({ std: v, line: 0 })} /></Row>
+    <Row label={t('Trigger on')}><Seg size="xs" value={line} options={[{ id: 0, label: t('Any line') }, ...(line ? [{ id: line, label: t('line {n}', { n: line }) }] : [])]} onChange={(v) => patchSdsTrig({ line: v })} /></Row>
+    <p className="text-xs text-muted">{t('A line number, the HD standards and the custom standard\'s timing are set on the scope.')}</p>
   </>;
 }

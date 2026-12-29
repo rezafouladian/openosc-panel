@@ -64,9 +64,9 @@ assert.deepEqual([vb().error, vb().gen.amp, vb().gen.offset], [null, 2, -11]);
 const warn = console.warn;
 console.warn = () => {};
 await step('past it', () => vb().patch('gen', { offset: -11.1 }), [0, 0, 0, 1]);
+await until(() => /past ±12 V/.test(vb().error ?? ''), 'refused');
 console.warn = warn;
-assert.match(vb().error!, /past ±12 V/);
-assert.equal(vb().gen.offset, -11, 'as the device has it');
+await until(() => vb().gen.offset === -11, 'as the device has it');
 vb().set({ error: null });
 
 // Chosen: a sine until there is a waveform, at the page's levels, which go before it so it never plays at others.

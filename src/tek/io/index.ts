@@ -206,6 +206,8 @@ async function arbJob(job: (c: TekConn) => Promise<Partial<TekAfg>>) {
   const c = conn;
   if (!c || holding || get().arb.busy) return;
   setArb({ busy: true });
+  flush(); // edits not sent yet go first, or they would land on top of what the job sets
+  while (flushing) await flushing;
   try {
     get().patch('afg', await job(c));
     await readArb(c);

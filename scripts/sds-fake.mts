@@ -29,13 +29,15 @@ export class FakeSds {
   // Memory depth, a step of 14K–14M (7K–7M with both of a pair on), kept when channels turn on or off; the rate
   // follows it, at most 1 GS/s (500 MS/s paired), as on the live scope.
   depth = 3;
+  // Averaging and high resolution stop at 1.4M, and give the longer one back.
+  private get deep() { return Math.min(this.depth, this.trig.acq === 'AVERAGE' || this.trig.acq === 'HIGH_RES' ? 2 : 3); }
   private get paired() { return (this.ch[0].on && this.ch[1].on) || (this.ch[2].on && this.ch[3].on); }
   get sara() {
-    const points = 14e3 * 10 ** this.depth / (this.paired ? 2 : 1);
+    const points = 14e3 * 10 ** this.deep / (this.paired ? 2 : 1);
     return Math.min(this.paired ? 5e8 : 1e9, points / (14 * this.tdiv));
   }
   trmd = 'AUTO';
-  trig = new FakeSdsTrig();
+  trig = new FakeSdsTrig((k) => k < 0 || this.ch[k].on);
   ch: Ch[] = [
     { on: true, vdiv: 2, ofst: 0, cpl: 'D1M', attn: 10, bwl: false },
     { on: false, vdiv: 1, ofst: 0, cpl: 'D1M', attn: 1, bwl: false },
@@ -104,7 +106,7 @@ export class FakeSds {
     if ((m = /^TDIV ([-+\d.eE]+)$/.exec(u))) { this.tdiv = +m[1]; return ''; }
     if (u === 'TRDL?') return `TRDL ${this.trdl.toExponential(2).toUpperCase()}S`;
     if ((m = /^TRDL ([-+\d.eE]+)$/.exec(u))) { this.trdl = +m[1]; return ''; }
-    if (u === 'MSIZ?') return `MSIZ ${(this.paired ? DEPTHS[1] : DEPTHS[0])[this.depth]}`;
+    if (u === 'MSIZ?') return `MSIZ ${(this.paired ? DEPTHS[1] : DEPTHS[0])[this.deep]}`;
     if ((m = /^MSIZ (\S+)$/.exec(u))) { const k = (this.paired ? DEPTHS[1] : DEPTHS[0]).indexOf(m[1]); if (k >= 0) this.depth = k; return ''; }
     if (u === 'SARA?') return `SARA ${this.sara.toExponential(2).toUpperCase()}Sa/s`;
     if (u === 'TRMD?') return `TRMD ${this.trmd}`;

@@ -66,6 +66,8 @@ function acqOf(a: string) {
 const DEPTHS = [['14K', '140K', '1.4M', '14M'], ['7K', '70K', '700K', '7M']];
 const paired = (ch: readonly { on: boolean }[]) => (ch[0]?.on && ch[1]?.on) || (ch[2]?.on && ch[3]?.on) ? 1 : 0;
 export const depthNames = (ch: readonly { on: boolean }[]) => DEPTHS[paired(ch)];
+// Averaging and high resolution stop at 1.4M (live, 2026-12-28); a longer depth is back with the mode.
+export const depthTaken = (step: number, acq: SdsAcqMode | null) => step < 3 || (acq !== 'AVERAGE' && acq !== 'HIGH_RES');
 const depthOf = (a: string) => {
   const v = a.split(/\s+/).at(-1)?.toUpperCase() ?? '';
   return Math.max(DEPTHS[0].indexOf(v), DEPTHS[1].indexOf(v));
@@ -91,52 +93,46 @@ export { stepIn } from '../format';
 // queries, seen live after C1:TRCP?).
 export const STATUS_QUERY = [
   'TDIV?', 'TRDL?', 'SARA?', 'TRMD?', 'TRSE?',
-  ...Array.from({ length: 4 }, (_, k) => `C${k + 1}:TRA?;:C${k + 1}:VDIV?;:C${k + 1}:OFST?;:C${k + 1}:CPL?;:C${k + 1}:ATTN?;:C${k + 1}:BWL?;:C${k + 1}:TRLV?;:C${k + 1}:TRSL?;:C${k + 1}:TRCP?`),
+  ...Array.from({ length: 4 }, (_, k) => `C${k + 1}:TRA?;:C${k + 1}:VDIV?;:C${k + 1}:OFST?;:C${k + 1}:CPL?;:C${k + 1}:ATTN?;:C${k + 1}:BWL?`),
   'SAST?', 'MSIZ?', 'ACQW?',
 ].join(';:');
 
 type SdsStatus = {
   tdiv: number; trdl: number; sara: number; trigMode: SdsTrigMode; triggered: boolean; trig: ReturnType<typeof triggerOf>; depth: number;
   acq: SdsAcqMode | null; navg: number | null;
-  ch: SdsChannel[]; levels: number[]; slopes: SdsTrig['slope'][]; couplings: string[]; // per channel, as levels / slopes
+  ch: SdsChannel[];
 };
 
 export function statusOf(a: readonly string[]): SdsStatus {
   const s = (k: number) => a[k] ?? '';
   const ch = Array.from({ length: 4 }, (_, k) => {
-    const at = 5 + 9 * k;
+    const at = 5 + 6 * k;
     return {
       on: /\bON$/.test(s(at)), vdiv: settingValue(s(at + 1)), offset: settingValue(s(at + 2)),
       coupling: couplingOf(s(at + 3).split(/\s+/).at(-1) ?? ''), attn: settingValue(s(at + 4)) || 10, bwLimit: /\bON$/.test(s(at + 5)),
     };
   });
   const tdiv = settingValue(s(0)), trdl = settingValue(s(1)), sara = settingValue(s(2));
-  if (a.length < 41 || !(tdiv > 0 && sara > 0) || !Number.isFinite(trdl) ||
+  if (a.length < 29 || !(tdiv > 0 && sara > 0) || !Number.isFinite(trdl) ||
       ch.some((c) => !(c.vdiv > 0 && Number.isFinite(c.offset)))) throw new Error('Incomplete SDS settings');
   return {
     tdiv, trdl, sara,
     // A finished single shot can retain its trigger mode. SAST reports the actual acquisition state.
-    trigMode: /STOP/i.test(s(41) + s(3)) ? 'STOPPED' : /SING/.test(s(3)) ? 'SINGLE' : /NORM/.test(s(3)) ? 'NORMAL' : 'AUTO',
-    triggered: /\b(trig|arm)/i.test(s(41)), // Normal sweep while triggering: Trig'd, now and then Arm (rearmed); never Arm untriggered
+    trigMode: /STOP/i.test(s(29) + s(3)) ? 'STOPPED' : /SING/.test(s(3)) ? 'SINGLE' : /NORM/.test(s(3)) ? 'NORMAL' : 'AUTO',
+    triggered: /\b(trig|arm)/i.test(s(29)), // Normal sweep while triggering: Trig'd, now and then Arm (rearmed); never Arm untriggered
     trig: triggerOf(s(4)),
-    depth: depthOf(s(42)), ...acqOf(s(43)),
+    depth: depthOf(s(30)), ...acqOf(s(31)),
     ch,
-    levels: Array.from({ length: 4 }, (_, k) => settingValue(s(5 + 9 * k + 6))),
-    slopes: Array.from({ length: 4 }, (_, k) => slopeOf(s(5 + 9 * k + 7))),
-    couplings: Array.from({ length: 4 }, (_, k) => s(5 + 9 * k + 8).split(/\s+/).at(-1) ?? 'DC'),
   };
 }
-
-const slopeOf = (a: string): SdsTrig['slope'] => (/WINDOW$/.test(a) ? 'WINDOW' : a.endsWith('NEG') ? 'NEG' : 'POS');
 
 // The commands an edit makes, from the settings last sent.
 export function settingCommands(prev: SdsScope, cur: SdsScope): string[] {
   // The depth after the channels: its name follows the channels on.
   const depth = cur.depth !== prev.depth && cur.depth >= 0 ? [`MSIZ ${depthNames(cur.ch)[cur.depth]}`] : [];
-  const attn = cur.ch[cur.trig.src]?.attn || 1;
   return [
     ...cur.ch.flatMap((c, k) => channelCommands(prev.ch[k], c, k)), ...depth, ...acqCommands(prev, cur), ...timeCommands(prev, cur),
-    ...triggerCommands(prev.trig, cur.trig, attn), ...(cur.trigMode !== prev.trigMode ? [`TRMD ${TRIG_MODES[cur.trigMode]}`] : []),
+    ...triggerCommands(prev.trig, cur.trig, cur.ch[cur.trig.src]), ...(cur.trigMode !== prev.trigMode ? [`TRMD ${TRIG_MODES[cur.trigMode]}`] : []),
   ];
 }
 

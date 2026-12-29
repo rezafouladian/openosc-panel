@@ -19,11 +19,13 @@ export async function readArb(c: TekConn) {
   setArb({ loaded: block ? pointsOf(block) : null, slots: slotsOf(await c.query(SLOT_QUERY)) });
 }
 
-// The pending waveform into the edit memory, with its levels, and played. Returns the settings it left to the store.
+// The pending waveform into the edit memory, with its levels, and played. Returns the settings it left to the store: the
+// levels as they were sent, or the store would send them again.
 export async function sendArb(c: TekConn): Promise<Partial<TekAfg>> {
   const { pending } = get().arb, lv = sentLevels(get().arb);
+  for (const k of ['amp', 'offset', 'freq'] as const) if (lv[k] !== undefined) lv[k] = +lv[k].toPrecision(8);
   if (!pending) return {};
-  const levels = [['AMPLitude', lv.amp], ['OFFSet', lv.offset], ['FREQuency', lv.freq]].filter(([, v]) => v !== undefined).map(([k, v]) => `AFG:${k} ${+(v as number).toPrecision(8)}`);
+  const levels = [['AMPLitude', lv.amp], ['OFFSet', lv.offset], ['FREQuency', lv.freq]].filter(([, v]) => v !== undefined).map(([k, v]) => `AFG:${k} ${v}`);
   const [n] = await c.query([pointsLine(pending), ...levels, PLAY, 'AFG:ARBitrary:EMEM:NUMPoints?'].join(';:'), SLOW_MS);
   if (+String(n) !== pending.length) throw new Error(`the scope kept its waveform (${String(n)} points)`);
   if (get().arb.pending === pending) setArb({ pending: null, match: null }); // else edited meanwhile: still to be sent

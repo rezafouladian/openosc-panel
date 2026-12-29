@@ -69,7 +69,7 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 // ---------------------------------------------------------------- the settings
 {
   const a = 'TDIV 5.00E-04S;TRDL -5.90E-04S;SARA 1.00E+09Sa/s;TRMD AUTO;TRSE EDGE,SR,C2,HT,OFF;'.split(';').filter(Boolean);
-  for (let k = 1; k <= 4; k++) a.push(`C${k}:TRA ${k === 1 ? 'ON' : 'OFF'}`, `C${k}:VDIV 2.00E+00V`, `C${k}:OFST -1.00E-01V`, `C${k}:CPL ${k === 1 ? 'A1M' : 'D1M'}`, `C${k}:ATTN ${k === 1 ? 10 : 1}`, `C${k}:BWL OFF`, `C${k}:TRLV 8.80E-01V`, `C${k}:TRSL NEG`, `C${k}:TRCP ${k === 2 ? 'AC' : 'DC'}`);
+  for (let k = 1; k <= 4; k++) a.push(`C${k}:TRA ${k === 1 ? 'ON' : 'OFF'}`, `C${k}:VDIV 2.00E+00V`, `C${k}:OFST -1.00E-01V`, `C${k}:CPL ${k === 1 ? 'A1M' : 'D1M'}`, `C${k}:ATTN ${k === 1 ? 10 : 1}`, `C${k}:BWL OFF`);
   const st = statusOf(a);
   assert.equal(st.tdiv, 500e-6);
   assert.equal(st.trdl, -590e-6);
@@ -86,9 +86,6 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   assert.equal(statusOf([...a, 'SAST Ready']).triggered, false, 'waiting, untriggered');
   assert.equal(st.trig.src, 1, 'the trigger source');
   assert.deepEqual([st.ch[0].on, st.ch[0].vdiv, st.ch[0].offset, st.ch[0].coupling, st.ch[0].attn, st.ch[1].on], [true, 2, -0.1, 'AC', 10, false]);
-  assert.deepEqual([st.levels[0], st.slopes[0], st.couplings[0]], [0.88, 'NEG', 'DC']);
-  assert.equal(st.couplings[1], 'AC', 'the trigger source CH2\'s coupling, not CH1\'s');
-  assert.equal(statusOf(a.map((x) => x.replace('C2:TRSL NEG', 'C2:TRSL WINDOW'))).slopes[1], 'WINDOW', 'either edge read');
   // Every query after the first is absolute: the scope swallows one without its ':' after some queries (C1:TRCP?).
   assert.ok(STATUS_QUERY.split(';').slice(1).every((p) => p.startsWith(':')), 'no query without its leading colon after another');
 
@@ -100,7 +97,8 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   assert.deepEqual(settingCommands({ ...base, depth: 3 }, { ...base, depth: -1 }), [], 'an unknown depth sends nothing');
   assert.deepEqual(settingCommands(base, { ...base, ch: base.ch.map((c, k) => (k === 0 ? { ...c, vdiv: 0.5 } : c)) }), ['C1:VDIV 0.5']);
   assert.deepEqual(settingCommands(base, { ...base, ch: base.ch.map((c, k) => (k === 0 ? { ...c, coupling: 'AC' } : c)) }), ['C1:CPL A1M']);
-  assert.deepEqual(settingCommands(base, { ...base, trig: { ...base.trig, src: 2 } }), ['TRSE EDGE,SR,C3,HT,OFF']);
+  assert.deepEqual(settingCommands(both, { ...both, trig: { ...both.trig, src: 1 } }), ['TRSE EDGE,SR,C2']);
+  assert.deepEqual(settingCommands(base, { ...base, trig: { ...base.trig, src: 2 } }), [], 'not to a channel that is off');
   assert.deepEqual(settingCommands(base, { ...base, trig: { ...base.trig, level: 0.5 } }), ['C1:TRLV 0.05'], 'the level at the input: CH1 has a ×10 probe');
   const x1 = { ...base, ch: base.ch.map((c, k) => (k === 0 ? { ...c, attn: 1 } : c)) };
   assert.deepEqual(settingCommands(x1, { ...x1, trig: { ...x1.trig, level: 0.5 } }), ['C1:TRLV 0.5'], 'at ×1 as it is');
@@ -203,11 +201,11 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   patchSdsChannel(0, { vdiv: 1, coupling: 'AC' });
   await until(() => fake.ch[0].vdiv === 1 && fake.ch[0].cpl === 'A1M' && s().scope.ch[0].vdiv === 1 && s().scope.ch[0].coupling === 'AC', 'V/div and coupling, read back');
   patchSdsTrig({ src: 1, level: 0.5, slope: 'POS' });
-  await until(() => fake.trig.src === 1 && fake.trig.levels[1] === 0.5 && fake.trig.slopes[1] === 'POS', 'trigger sent');
+  await until(() => fake.trig.src === 1 && fake.trig.levels[1] === 0.5 && fake.trig.slope === 'POS', 'trigger sent');
   await until(() => s().scope.trig.src === 1 && s().scope.trig.level === 0.5 && s().scope.trig.slope === 'POS', 'trigger read back');
 
   patchSdsTrig({ coupling: 'HFREJ' });
-  await until(() => fake.trig.couplings[1] === 'HFREJ', 'coupling sent to trigger source');
+  await until(() => fake.trig.coupling === 'HFREJ', 'coupling sent to trigger source');
   assert.equal(fake.trig.src, 1, 'the coupling, written through the source, leaves the source as it was');
   await until(() => s().scope.trig.coupling === 'HFREJ', 'coupling read back');
 
@@ -239,10 +237,9 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
   setRun('NORMAL');
   await until(() => fake.trmd === 'NORMAL' && s().scope.trigMode === 'NORMAL', 'Normal sweep');
   const waiting = await settled(() => s().frameSeq, 'no frame without a new record'), wfs = fake.got.filter((g) => /WF\?/.test(g)).length, asked = fake.inrAsked;
-  await new Promise((r) => setTimeout(r, 300));
+  await until(() => fake.inrAsked > asked + 3, 'INR? polled meanwhile');
   assert.equal(s().frameSeq, waiting, 'no frame without a new record');
   assert.equal(fake.got.filter((g) => /WF\?/.test(g)).length, wfs, 'and no waveform read');
-  assert.ok(fake.inrAsked > asked + 3, 'INR? polled meanwhile');
   fake.untriggered = false; // a trigger comes
   setRun('SINGLE');
   await until(() => s().frameSeq === waiting + 1, 'Single: one frame');
@@ -325,7 +322,7 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 
   patchSdsChannel(0, { vdiv: 1 });
   patchSdsTrig({ slope: 'WINDOW', level: 0.5 });
-  await until(() => fake.ch[0].vdiv === 1 && fake.trig.slopes[0] === 'WINDOW' && s().scope.trig.slope === 'WINDOW', 'settings over USB, read back');
+  await until(() => fake.ch[0].vdiv === 1 && fake.trig.slope === 'WINDOW' && s().scope.trig.slope === 'WINDOW', 'settings over USB, read back');
   setRun('STOPPED');
   await until(() => fake.trmd === 'STOP' && s().scope.trigMode === 'STOPPED', 'stopped over USB');
   setRun('AUTO');

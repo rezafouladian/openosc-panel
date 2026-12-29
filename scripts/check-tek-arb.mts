@@ -101,7 +101,7 @@ for (const net of ['vxi11', 'socket'] as const) {
   near(fake.afg.offset, 1.25, 0.1, 'its middle');
   near(fake.afg.freq, 1 / viewWindow(tek().scope).span, 1, 'a screen a period');
   assert.deepEqual([tek().afg.amp, tek().afg.offset, tek().afg.freq, tek().arb.match].map((x) => x === null || Math.abs(x) >= 0), [true, true, true, true]);
-  near(tek().afg.amp, fake.afg.amp, 1e-4, 'in the panel too');
+  assert.equal(tek().afg.amp, fake.afg.amp, 'in the panel too, as it was sent');
   setArb({ pending: got.points, match: { amp: 0.1 }, matching: false });
   await uploadArb();
   assert.ok(fake.afg.amp > 2, 'not matched: the levels stay');

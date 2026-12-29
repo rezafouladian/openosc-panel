@@ -85,8 +85,9 @@ pickMessage(shownMessages()[0]);
 assert.equal(vb().busPick, null, 'not while running');
 vb().set({ run: false });
 await until(() => vb().stat === 'STOP', 'stopped');
-// One under way as the capture begins (in its first µs) still shows its start, at the edge: shorter than it was.
-const got = shownMessages(), { t0, dt } = scopeData.logic!, whole = got.filter((m) => !m.bad && m.t > t0 + dt / 2);
+// One under way as the capture begins (in its first µs) still shows its start, at the edge, and one that ends just past the
+// record its stop: shorter than they were.
+const got = shownMessages(), { t0, dt } = scopeData.logic!, { t0: s0, span } = screenWindow(vb().scope), whole = got.filter((m) => !m.bad && m.t > t0 + dt / 2 && m.end < s0 + span - 1e-6);
 assert.ok(whole.length >= 4 && whole.filter((m) => m.slot === 0).every((m) => m.data === 'A5 3C' && m.id === ''), JSON.stringify(got));
 assert.ok(whole.filter((m) => m.slot === 2).every((m) => m.id === 'W 50' && m.data === '3C' && m.text === '<'));
 whole.forEach((m) => near(m.end - m.t, m.slot ? 39e-6 : 17e-6, 0.2e-6, 'from its start to its end'));

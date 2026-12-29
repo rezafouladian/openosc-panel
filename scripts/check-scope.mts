@@ -870,11 +870,12 @@ await withScope({ fft: false }, async (s) => {
   const seqs = h().map((e) => e[0].seq);
   assert.ok(seqs.every((q, i) => !i || q > seqs[i - 1]) && seqs.at(-1)! - seqs[0] >= 99, `capped at the newest 100, oldest first (${seqs[0]}…${seqs.at(-1)})`);
   s.knob.pulse = true; // the newest records hold a 1 V pulse, the older ones a flat line
-  await until(() => (scopeData.meas[0]?.vpp ?? 0) > 0.5, 'the pulse measured');
+  await until(() => h().at(-1)![0].volts.some((v) => v > 0.5), 'a record with the pulse');
   s.cfg['TRIG:STAT?'] = 'STOP';
   await until(() => stat() === 'STOP', 'stopped');
   const n = h().length, newest = h().at(-1), frams = () => s.dev.written.filter((c) => c === 'WAV:FRAM?').length, f0 = frams();
   await until(() => frams() >= f0 + 3, 'stopped: the held record read again');
+  await until(() => !!scopeData.marks[0]?.pwid, 'the held record measured'); // its markers: the meter's own Vpp is 2 V, pulse or not
   assert.equal(h().at(-1), newest, 'a held record read again adds nothing');
   assert.equal(h().at(-1)![0].seq, scopeData.frames[0].seq, "the history's newest is the held record");
   const stats = scopeData.stats.get('0:vpp')?.run.n, run = link.run, tx = link.tx;

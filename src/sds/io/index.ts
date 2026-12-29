@@ -13,8 +13,8 @@ import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { analyze, mathStale, updateMath } from '../../scopeAnalysis';
 import { serialCsv, type BusDecode } from '../../serialBus';
 import { decodeBuses } from '../bus';
-import { blockOf, CLIP_CODE, codeOf, DIVS_X, settingCommands, settingValue, sdsCut, STATUS_QUERY, statusOf, textOf, timeOf, viewWindow, voltOf, type SdsScope } from '../model';
-import { hasLower, type SdsTrig } from '../trig';
+import { blockOf, CLIP_CODE, codeOf, DIVS_X, settingCommands, sdsCut, STATUS_QUERY, statusOf, textOf, timeOf, viewWindow, voltOf, type SdsScope } from '../model';
+import { hasLevel, levelQuery, levelsOf, type SdsTrig } from '../trig';
 import { SDS_INITIAL, sdsView, useSds, type SdsInfo, type SdsState } from '../store';
 
 const get = useSds.getState;
@@ -132,15 +132,10 @@ function transferFor({ points }: Settings): Transfer {
 const SETTINGS_POLL_MS = 1000;
 type Settings = { scope: SdsScope; rate: number; points: number; triggered: boolean };
 
-// The trigger: what TRSE? tells, the source's level, slope and coupling, and a second level where the type has one, asked
-// for with SAST? so that an answer comes whatever the scope makes of TRLV2? (not tried on the bench scope).
+// The trigger: what TRSE? tells, and for a type and source with a level that, the slope and the coupling.
 async function readTrigger(c: ScpiConn, st: ReturnType<typeof statusOf>, was: SdsTrig): Promise<SdsTrig> {
-  const { src } = st.trig, trig = { ...was, ...st.trig };
-  if (src < 0) return trig;
-  Object.assign(trig, { level: st.levels[src], slope: st.slopes[src], coupling: st.couplings[src] });
-  if (!hasLower(trig.type)) return trig;
-  const lower = textOf(await c.query(`C${src + 1}:TRLV2?;:SAST?`)).find((a) => /^C\d:TR/i.test(a));
-  return { ...trig, lower: lower ? settingValue(lower) : was.lower };
+  const trig = { ...was, ...st.trig };
+  return hasLevel(trig) ? { ...trig, ...levelsOf(textOf(await c.query(levelQuery(trig)))) } : trig;
 }
 
 async function readSettings(c: ScpiConn): Promise<Settings> {
