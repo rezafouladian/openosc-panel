@@ -2,6 +2,7 @@
 // stopped plot and their keys.
 import { t } from '../../i18n';
 import { historyKey, HistorySteps } from '../../views/HistorySteps';
+import { shownRefs } from '../../scopeAnalysis';
 import { ChannelHistory, RefLabels } from '../../views/refMenu';
 import { PersistBadge, PersistPick } from '../../views/ScopePersist';
 import * as io from '../io';
@@ -26,7 +27,7 @@ export function TekHistoryMenu() {
 export function TekViewLabels() {
   useTek((s) => s.refSeq);
   const v = useTek((s) => s.persist);
-  return <><RefLabels refs={io.scopeData.refs} /><PersistBadge v={v} zoomed={false} count={count} clear={io.clearPersist} /></>;
+  return <><RefLabels refs={shownRefs(io.scopeData.refs, useTek((s) => s.units))} /><PersistBadge v={v} zoomed={false} count={count} clear={io.clearPersist} /></>;
 }
 
 export function TekHistorySteps() {

@@ -77,7 +77,7 @@ const on = (b: SerialBus, cond: Partial<BusCond> = {}): TekBusTrig => { const t 
   assert.deepEqual([noTrigger(uart, ['uart']), noTrigger({ ...uart, bits: 9 }, ['uart'])], ['', '']);
   assert.ok(noTrigger({ ...uart, bits: 9, parity: 'odd' }, ['uart']) && noTrigger(can, ['uart']), 'not what the scope has not');
 
-  const text = (t: TekBusTrig) => trigText(bus, TEK_INITIAL.scope.dig, t);
+  const text = (t: TekBusTrig) => trigText(bus, TEK_INITIAL.scope.dig, t, ['V', 'V', 'V', 'V']);
   assert.deepEqual([
     text(BUS_TRIG_INITIAL), text(on(uart, { on: 'data', data: patternOf('"OK"', 8, 9)! })), text(on(can, { on: 'iddata', id: '00100100011', data: '1101XXXX', qual: 'UNEQ' })), text(on(i2c, { on: 'ack' })),
     text(on(lin, { on: 'data', qual: 'IN', data: '00000000', hi: '00000010' })), text(on(spi)),

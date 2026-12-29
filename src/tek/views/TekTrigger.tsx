@@ -46,7 +46,7 @@ export function TekTriggerFold({ open, onToggle }: { open: boolean; onToggle: ()
   const types = [...tr(TYPES), ...(tr0.type === 'bus' || hasBus ? [{ id: 'bus' as const, label: t('Bus') }] : [])];
   const Controls = CONTROLS[tr0.type], hint = HINT[tr0.type];
   return (
-    <Fold title={t('Trigger')} summary={trigText(tr0, scope.dig, scope.busTrig)} {...{ open, onToggle }}>
+    <Fold title={t('Trigger')} summary={trigText(tr0, scope.dig, scope.busTrig, useTek((s) => s.units))} {...{ open, onToggle }}>
       <div className="space-y-3">
         <Row label={t('Type')}><Select label={t('Trigger type')} value={tr0.type} options={types} onChange={(type) => { setNote(null); if (type === 'bus') startBusTrigger(); else patchTekTrig(typeChange(scope, type)); }} /></Row>
         {hint && <p className="text-xs text-muted">{t(hint)}</p>}
@@ -234,8 +234,8 @@ function Level({ scope }: { scope: TekScope }) {
   return hasUpper(type) ? <><ChannelLevel scope={scope} ch={src} upper label={t('Upper level')} /><ChannelLevel scope={scope} ch={src} label={t('Lower level')} /></> : <ChannelLevel scope={scope} ch={src} />;
 }
 const ChannelLevel = ({ scope, ch, upper = false, label }: { scope: TekScope; ch: number; upper?: boolean; label?: string }) => {
-  const key = upper ? 'uppers' : 'levels';
-  return <LevelField {...levelRange(scope, ch)} label={label} value={scope.trig[key][ch]} color={CH_COLOR[ch]} onChange={(v) => patchTekLevel(key, ch, v)} />;
+  const key = upper ? 'uppers' : 'levels', unit = useTek((s) => s.units[ch]);
+  return <LevelField unit={unit} {...levelRange(scope, ch)} label={label} value={scope.trig[key][ch]} color={CH_COLOR[ch]} onChange={(v) => patchTekLevel(key, ch, v)} />;
 };
 
 // A line's level is its group's threshold (the MDO3000's): set here, it moves the group's, as in the Digital fold.

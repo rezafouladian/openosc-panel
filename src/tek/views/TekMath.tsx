@@ -26,7 +26,7 @@ function toScope() {
 }
 // While the scope's is on, another operation or source is another expression for it (the panel's where it has none); the
 // scale and position are the panel's either way.
-const api: ChanMathApi = {
+export const tekMath: ChanMathApi = {
   ...panel,
   set: (p) => {
     const m = { ...get().math, ...p };
@@ -37,17 +37,17 @@ const api: ChanMathApi = {
 };
 const custom = (m: ChMath) => !!m.own && !opOf(m.own.expr);
 
-export const tekMathLabel = (s: Pick<TekState, 'math' | 'mathR'>) => chanMathLabel(s.math, s.mathR);
-export const tekMathMissing = (s: Pick<TekState, 'math' | 'scope'>) => chanMathMissing(s.math, (i) => !!s.scope.ch[i]?.on);
+export const tekMathLabel = (s: Pick<TekState, 'math' | 'mathR' | 'units'>) => chanMathLabel(s.math, s.mathR, s.units);
+export const tekMathMissing = (s: Pick<TekState, 'math' | 'scope' | 'units'>) => chanMathMissing(s.math, (i) => !!s.scope.ch[i]?.on, s.units);
 
 export function TekMathPick() {
   const m = useTek((s) => s.math);
-  return <ChanMathPick m={m} r={useTek((s) => s.mathR)} api={api} other={custom(m)} apart />;
+  return <ChanMathPick m={m} r={useTek((s) => s.mathR)} u={useTek((s) => s.units)} api={tekMath} other={custom(m)} apart />;
 }
 
 export function TekMathFold({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const m = useTek((s) => s.math), r = useTek((s) => s.mathR), n = useTek((s) => s.info?.channels ?? 4), missing = useTek(tekMathMissing);
-  return <ChanMathFold m={m} r={r} n={n} missing={missing} api={api} engine={<Engine m={m} />} open={open} onToggle={onToggle} />;
+  return <ChanMathFold m={m} r={r} n={n} u={useTek((s) => s.units)} missing={missing} api={tekMath} engine={<Engine m={m} />} open={open} onToggle={onToggle} />;
 }
 
 // Who works it out, and the scope's expression.

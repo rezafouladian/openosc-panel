@@ -6,6 +6,7 @@ import { clsx } from 'clsx';
 import { FileSpreadsheet, ImageDown } from 'lucide-react';
 import { useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { probeText, type Unit } from '../../device';
 import { clamp, fmtTime, fmtVolt } from '../../format';
 import { t } from '../../i18n';
 import { useDev } from '../../store';
@@ -25,7 +26,7 @@ import { TekMeasPicker, TekMeasRows, TekMeasureButton } from './TekMeas';
 import { tekFft } from './TekFft';
 import { otherKey, TekHistoryMenu, TekHistorySteps, TekViewLabels } from './TekHistory';
 import { saveTekPng, tekShot } from './tekPng';
-import { TekMathFold, tekMathLabel, tekMathMissing, TekMathPick } from './TekMath';
+import { TekMathFold, tekMath, tekMathLabel, tekMathMissing, TekMathPick } from './TekMath';
 import { MATH_COLOR } from '../../views/ScopeMath';
 import { offsetDrag } from '../../views/grab';
 import { asLabel, asSeen, bandwidths, DESKEW_MAX, digLabel, DIVS_Y, interpFor, LABEL_MAX, lineName, RECORD_LENGTHS, recordWindow, seenLevel, TDIVS, THRESHOLD, vdivs, viewWindow, zoomScales, type TekChannel, type TekCoupling, type TekScope } from '../model';
@@ -36,14 +37,15 @@ import { DIG_COLOR, LineGroup, ThresholdControls } from '../../views/DigLines';
 import { LaneGrip, laneHeight, useLaneHeight } from '../../views/LaneGrip';
 import { DragHandles } from '../../views/DragHandles';
 import { useWheelSteps } from '../../views/wheelSteps';
-import { MATH_KEY, measMarkOf, xyTag } from '../../scopeAnalysis';
+import { CLAMPS, MATH_KEY, measMarkOf, shownRefs, xyTag } from '../../scopeAnalysis';
 import { drawChannels } from '../../views/channelCanvas';
+import { ChannelType, perDivLabel } from '../../views/ChannelType';
 import { ChanXyControls, drawChanXy } from '../../views/ChanXy';
 import { useXyPointer, xyReadout } from '../../views/ScopeXy';
 import { AcquireFold, FastNote } from './TekAcquire';
 import { TekTriggerFold } from './TekTrigger';
 import { TekZoomBar } from './TekZoomBar';
-import { chLabel, cursorCells, edgeMark, fmtPoints, runState, timeText, trigText } from './tekText';
+import { chLabel, cursorCells, edgeMark, fmtPoints, probeOf, runState, timeText, trigText } from './tekText';
 import { plotLevels, POS_RANGE, tekDragPatch, tekHandles, tekWheel, type TekHandleId } from './tekHandles';
 
 const setScope = (p: Partial<TekScope>) => useTek.getState().patch('scope', p);
@@ -100,9 +102,9 @@ const fftOn = (s: TekState) => s.fft && !s.xy;
 function usePlotDraw(canvas: React.RefObject<HTMLCanvasElement | null>, { at, line }: ReturnType<typeof useXyPointer>) {
   useChangedDraw(() => {
     const s = useTek.getState(), c = canvas.current;
-    return c && { key: [s.frameSeq, s.mathSeq, s.refSeq, s.measMark, s.math, s.scope, s.cursors, s.cur, s.interp, s.persist, scopeData.persist.version, s.xy, s.xyStyle, s.xyAxes, at.current, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => {
+    return c && { key: [s.frameSeq, s.mathSeq, s.refSeq, s.measMark, s.math, s.units, s.scope, s.cursors, s.cur, s.interp, s.persist, scopeData.persist.version, s.xy, s.xyStyle, s.xyAxes, at.current, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => {
       const { traces, math, refs, persist } = scopeData, win = viewOf(s.scope);
-      if (!s.xy) return drawChannels(c, plotScope(s.scope), traces, math, win, s, { mark: measMarkOf(scopeData, s.measMark), interp: interpFor(s.scope.acqMode, s.interp), refs, persist: s.persist ? persist : undefined });
+      if (!s.xy) return drawChannels(c, plotScope(s.scope), traces, math, win, s, { mark: measMarkOf(scopeData, s.measMark), interp: interpFor(s.scope.acqMode, s.interp), refs: shownRefs(refs, s.units), persist: s.persist ? persist : undefined });
       const shown = drawChanXy(c, s.scope.ch.map(asSeen), scopeData, s, at.current, win);
       if (line.current) line.current.textContent = shown ? xyReadout() : '';
     } };
@@ -217,26 +219,26 @@ function Spectrum() {
 
 // Over the plot's top: the timebase on the left, the trigger on the right (the run state: the toolbar's badge).
 function PlotHeader() {
-  const { scope, back } = useTek(useShallow((s) => ({ scope: s.scope, back: s.back, seq: s.frameSeq })));
+  const { scope, units, back } = useTek(useShallow((s) => ({ scope: s.scope, units: s.units, back: s.back, seq: s.frameSeq })));
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between gap-3 px-3 py-1.5 font-mono text-[11px] text-muted">
       <span><span className={clsx(scope.zoom.on && 'text-accent')}>{timeText(scope, scopeData.traces[0]?.frame.xinc, scopeData.record)}</span>
         {back > 0 && <span className="text-accent"> · {t('history −{n}', { n: back })}</span>}</span>
-      <span>T {trigText(scope.trig, scope.dig, scope.busTrig)}</span>
+      <span>T {trigText(scope.trig, scope.dig, scope.busTrig, units)}</span>
     </div>
   );
 }
 
 // Along the plot's bottom: each channel on, in its colour, with CLIP or an arrow when its trace leaves the screen.
 function ChannelLabels() {
-  const { scope, full } = useTek(useShallow((s) => ({ scope: s.scope, full: s.info?.bandwidth ?? 1e9, seq: s.frameSeq + s.mathSeq })));
+  const { scope, units, full } = useTek(useShallow((s) => ({ scope: s.scope, units: s.units, full: s.info?.bandwidth ?? 1e9, seq: s.frameSeq + s.mathSeq })));
   const xy = useTek((s) => s.xy), axes = useTek((s) => s.xyAxes);
   const tag = (src: number) => { const k = xy ? xyTag(src, axes) : ''; return k && `${k} `; }; // X-Y: the axes it is on
   const math = useTek((s) => (s.mathSeq >= 0 && scopeData.math ? tekMathLabel(s) : '')), missing = useTek(tekMathMissing);
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap gap-x-4 px-3 py-1.5 font-mono text-[11px]">
       {scope.ch.map((c, i) => c.on && (
-        <span key={i} style={{ color: CH_COLOR[i] }}>{tag(i)}{chLabel(i, c, full)}<EdgeMark mark={markOf(i, scope)} /></span>
+        <span key={i} style={{ color: CH_COLOR[i] }}>{tag(i)}{chLabel(i, c, full, units[i])}<EdgeMark mark={markOf(i, scope)} /></span>
       ))}
       {math && <span style={{ color: MATH_COLOR }}>{tag(MATH_KEY)}{math}{scopeData.math?.clipped && <EdgeMark mark="clip" />}</span>}
       {missing && <span className="text-amber">{missing}</span>}
@@ -259,7 +261,7 @@ function EdgeMark({ mark }: { mark: string }) {
 // Under the plot, as the VirtualBench's Measurements panel: the clipped channels, the readouts and the cursors' (shown
 // only when there are some).
 function Measurements() {
-  const { cursors, cur, scope, fft, back } = useTek(useShallow((s) => ({ cursors: cursorsOf(s), cur: s.cur, scope: s.scope, fft: fftOn(s), back: s.back, seq: s.frameSeq + s.mathSeq })));
+  const { cursors, cur, scope, units, fft, back } = useTek(useShallow((s) => ({ units: s.units, cursors: cursorsOf(s), cur: s.cur, scope: s.scope, fft: fftOn(s), back: s.back, seq: s.frameSeq + s.mathSeq })));
   const chans = scope.ch.flatMap((c, i) => (c.on && markOf(i, scope) === 'clip' ? [`CH${i + 1}`] : []));
   const clipped = scopeData.math?.clipped ? [...chans, 'M'] : chans;
   return (
@@ -270,7 +272,7 @@ function Measurements() {
       <TekLineRows />
       {cursors !== 'OFF' && (
         <Columns className="mt-2 border-t border-border pt-1.5 font-mono text-xs text-accent" head={<span className="font-bold" title={t('drag the lines on the plot')}>{t('CUR')}</span>}>
-          {cursorCells(cursors, cur, scope, viewOf(scope)).map((c) => <M key={c.l} {...c} />)}
+          {cursorCells(cursors, cur, scope, viewOf(scope), units).map((c) => <M key={c.l} {...c} />)}
         </Columns>
       )}
       {fft && <div className="mt-2 font-mono text-xs"><tekFft.Cells /></div>}
@@ -302,21 +304,22 @@ const COUPLINGS: { id: TekCoupling; label: string }[] = [{ id: 'DC', label: 'DC'
 // A channel's settings, also while it is off (the scope takes them then too).
 function ChannelFold({ i, open, onToggle }: { i: number } & FoldProps) {
   const c: TekChannel = useTek((s) => s.scope.ch[i]);
-  const color = CH_COLOR[i], probe = +(1 / c.probeGain).toPrecision(3);
+  const color = CH_COLOR[i], probe = probeOf(c), unit = useTek((s) => s.units[i]);
   const bws = bandwidths(useTek((s) => s.info?.bandwidth ?? 1e9)), full = bws[bws.length - 1];
   return (
-    <Fold title={`CH${i + 1}${c.label && ` · ${c.label}`}`} color={color} summary={c.on ? `${fmtVolt(c.scale)}/div ${c.coupling} ×${probe}` : t('off')} {...{ open, onToggle }}
+    <Fold title={`CH${i + 1}${c.label && ` · ${c.label}`}`} color={color} summary={c.on ? `${fmtVolt(c.scale, unit)}/div ${c.coupling} ${probeText(probe, unit)}` : t('off')} {...{ open, onToggle }}
       lead={<input type="checkbox" aria-label={t('CH{n} on', { n: i + 1 })} checked={c.on} onChange={(e) => patchTekChannel(i, { on: e.target.checked })} style={{ accentColor: color }} />}>
       <div className="space-y-3">
-        <StepField label={t('Volts/div')} value={c.scale} steps={vdivs(c.probeGain)} unit="V" color={color} onChange={(scale) => patchTekChannel(i, { scale })} />
+        <ChannelType unit={unit} onChange={(u) => tekMath.setUnit(i, u)} />
+        <StepField label={perDivLabel(unit)} value={c.scale} steps={vdivs(c.probeGain)} unit={unit} color={color} onChange={(scale) => patchTekChannel(i, { scale })} />
         <Slider label={t('Position')} value={c.pos} min={POS_RANGE.min} max={POS_RANGE.max} step={0.02} show={`${c.pos.toFixed(2)} div`} color={color} onChange={(pos) => patchTekChannel(i, { pos })} />
-        <Row label={t('Offset')}><SiField className={FIELD} label={t('CH{n} offset', { n: i + 1 })} value={c.offset} fmt={fmtVolt} onCommit={typed('V', (offset) => patchTekChannel(i, { offset }))} /></Row>
+        <Row label={t('Offset')}><SiField className={FIELD} label={t('CH{n} offset', { n: i + 1 })} value={c.offset} fmt={(v) => fmtVolt(v, unit)} onCommit={typed(unit, (offset) => patchTekChannel(i, { offset }))} /></Row>
         <Row label={t('Coupling')}><Seg size="xs" value={c.coupling === 'AC' ? 'AC' : 'DC'} options={COUPLINGS} onChange={(coupling) => patchTekChannel(i, { coupling })} /></Row>
         <Row label={t('Termination')}><Seg size="xs" value={c.term < 1000 ? 50 : 1e6} options={[{ id: 1e6, label: '1 MΩ' }, { id: 50, label: '50 Ω' }]} onChange={(term) => patchTekChannel(i, { term })} /></Row>
         <Row label={t('Bandwidth')}>
           <Select label={t('CH{n} bandwidth', { n: i + 1 })} value={bws.find((b) => b >= c.bw * 0.999) ?? full} options={bws.map((b) => ({ id: b, label: b === full ? t('Full') : `${b / 1e6} MHz` }))} onChange={(bw) => patchTekChannel(i, { bw })} />
         </Row>
-        <Row label={t('Probe')}><span className="font-mono text-xs" title={t('Read from the probe on the scope')}>×{probe}</span></Row>
+        <ProbeRow i={i} c={c} unit={unit} />
         <Row label={t('Label')}><LabelField name={t('CH{n} label', { n: i + 1 })} label={c.label} onCommit={(label) => patchTekChannel(i, { label })} /></Row>
         <Row label={t('Deskew')}>
           <SiField className={FIELD} label={t('CH{n} deskew', { n: i + 1 })} value={c.deskew} fmt={fmtTime} onCommit={typed('s', (v) => patchTekChannel(i, { deskew: clamp(v, -DESKEW_MAX, DESKEW_MAX) }))} />
@@ -325,6 +328,17 @@ function ChannelFold({ i, open, onToggle }: { i: number } & FoldProps) {
         {c.inv && <p className="text-[11px] text-muted">{t('Only the trace is turned over: the trigger still works on the signal as it comes in, so a rising edge shows falling.')}</p>}
       </div>
     </Fold>
+  );
+}
+
+// The ratio: most probes tell the scope theirs, a plain BNC lead or clamp has what is set here. The scale goes with it, so the trace stays in place.
+function ProbeRow({ i, c, unit }: { i: number; c: TekChannel; unit: Unit }) {
+  const probe = probeOf(c), ratios = [...new Set([...(unit === 'A' ? CLAMPS : [1, 10, 100, 1000]), probe])].sort((a, b) => a - b);
+  return (
+    <Row label={t('Probe')}>
+      <Select label={t('CH{n} probe', { n: i + 1 })} value={probe} options={ratios.map((id) => ({ id, label: probeText(id, unit) }))}
+        onChange={(to) => patchTekChannel(i, { probeGain: +(1 / to).toPrecision(6), scale: +((c.scale * to) / probe).toPrecision(6) })} />
+    </Row>
   );
 }
 

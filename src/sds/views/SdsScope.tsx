@@ -2,6 +2,7 @@
 import { clsx } from 'clsx';
 import { FileSpreadsheet, Image } from 'lucide-react';
 import { useRef } from 'react';
+import { probeText } from '../../device';
 import { clamp, fmtHz, fmtTime, fmtVolt, stepIn } from '../../format';
 import { t } from '../../i18n';
 import { useDev } from '../../store';
@@ -10,7 +11,7 @@ import { CH_COLOR, Columns, fitCanvas, M, MenuItem, Panel, SPLIT, useChangedDraw
 import { ItemText } from '../../views/exports';
 import { chanSpectrum } from '../../views/ChanFft';
 import { chanMathApi, chanMathLabel, chanMathMissing, ChanMathPick } from '../../views/ChanMath';
-import { MATH_KEY, measMarkOf, xyTag } from '../../scopeAnalysis';
+import { MATH_KEY, measMarkOf, shownRefs, xyTag } from '../../scopeAnalysis';
 import { drawChannels } from '../../views/channelCanvas';
 import { channelReadouts } from '../../views/ChannelReadouts';
 import { cursorCells, edgeMark, fmtRate } from '../../views/channelText';
@@ -41,7 +42,7 @@ import { acqText, triggerText } from './sdsText';
 
 const get = useSds.getState;
 const mathApi = chanMathApi(get, (s) => s.scope);
-const readouts = channelReadouts(useSds, get, sdsData);
+const readouts = channelReadouts(useSds, get, sdsData, mathApi);
 const fft = chanSpectrum({
   use: useSds, get, set: (p) => get().set(p),
   channels: (s) => s.scope.ch.length, on: (s, i) => s.scope.ch[i].on, vdiv: (s, i) => s.scope.ch[i].vdiv,
@@ -57,7 +58,7 @@ const cursorsOf = (s: SdsState) => (s.xy ? 'OFF' : s.cursors);
 // The axes a source is on in X-Y ("X "), else "".
 const tagOf = (s: SdsState, src: number) => { const k = s.xy && xyTag(src, s.xyAxes); return k ? `${k} ` : ''; };
 const fftOn = (s: SdsState) => s.fft && !s.xy;
-const cells = (s: SdsState) => cursorCells(cursorsOf(s), s.cur, plotSetup(s.scope), viewWindow(s.scope, s.zoom));
+const cells = (s: SdsState) => cursorCells(cursorsOf(s), s.cur, plotSetup(s.scope), viewWindow(s.scope, s.zoom), s.units);
 
 export function SdsScopeView() {
   const canvas = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null);
@@ -67,7 +68,7 @@ export function SdsScopeView() {
   usePlotDraw(canvas, xyp);
   usePicture(() => scopePicture(runStateOf(get()), get().frameSeq, DIVS_X * get().scope.tdiv, sdsShot(canvas.current!, false)));
   const grabs = sdsHandles(s.scope, sdsData.math ? s.math.offsetDiv : undefined).filter((g) => s.zoom.factor === 1 || g.id !== 'trig');
-  const missing = chanMathMissing(s.math, (i) => s.scope.ch[i].on);
+  const missing = chanMathMissing(s.math, (i) => s.scope.ch[i].on, s.units);
   return (
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_340px]`}>
       <div className="min-w-0 space-y-3">
@@ -79,7 +80,7 @@ export function SdsScopeView() {
             className={clsx('block h-[clamp(320px,58vh,680px)]', s.xy ? 'mx-auto aspect-5/4 max-w-full' : 'w-full', CURSOR_CLASS[cursors])} />
           <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-between gap-3 px-3 py-1.5 font-mono text-[11px] text-muted">
             <span className={clsx(s.zoom.factor > 1 && 'text-accent')}>{timeText(s)}</span>
-            <span className="shrink-0">T {triggerText(s.scope.trig)}</span>
+            <span className="shrink-0">T {triggerText(s.scope.trig, s.units)}</span>
           </div>
           <PlotLabels missing={missing} />
           <KeyNote text={note} />
@@ -118,7 +119,7 @@ function usePlotDraw(canvas: React.RefObject<HTMLCanvasElement | null>, { at, li
         if (line.current) line.current.textContent = shown ? xyReadout() : '';
       } else drawChannels(c, ch, sdsData.traces, sdsData.math, win, state, {
         divisions: DIVS_X, interp: state.interp, left: markerLeft(state.scope, sdsData.math ? state.math.offsetDiv : undefined),
-        mark: measMarkOf(sdsData, state.measMark), refs: sdsData.refs, persist: state.persist && state.zoom.factor === 1 ? sdsData.persist : undefined,
+        mark: measMarkOf(sdsData, state.measMark), refs: shownRefs(sdsData.refs, state.units), persist: state.persist && state.zoom.factor === 1 ? sdsData.persist : undefined,
       });
     } };
   }, [canvas, at, line]);
@@ -130,8 +131,8 @@ function PlotLabels({ missing }: { missing: string | null }) {
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap gap-x-4 px-3 py-1.5 font-mono text-[11px]">
       {s.scope.ch.map((ch, i) => ch.on && <span key={i} style={{ color: CH_COLOR[i] }}>{tagOf(s, i)}{channelText(s, i)}<EdgeMark mark={markOf(s, i)} /></span>)}
-      {sdsData.math && <span style={{ color: MATH_COLOR }}>{tagOf(s, MATH_KEY)}{chanMathLabel(s.math, s.mathR)}</span>}
-      {!s.xy && <RefLabels refs={sdsData.refs} />}
+      {sdsData.math && <span style={{ color: MATH_COLOR }}>{tagOf(s, MATH_KEY)}{chanMathLabel(s.math, s.mathR, s.units)}</span>}
+      {!s.xy && <RefLabels refs={shownRefs(sdsData.refs, s.units)} />}
       {missing && <span className="text-amber">{missing}</span>}
       <PersistBadge v={s.xy ? 0 : s.persist} zoomed={s.zoom.factor > 1} count={persistCount} clear={clearPersist} />
     </div>
@@ -149,7 +150,7 @@ function Toolbar({ save }: { save: () => void }) {
         auto={autoset} autoTitle={t("The scope's Autoset: it changes the vertical, timebase and trigger settings")} />
       <StateBadge state={runStateOf(s)} />
     </>}>
-      <ChanMathPick m={s.math} r={s.mathR} api={mathApi} apart />
+      <ChanMathPick m={s.math} r={s.mathR} u={s.units} api={mathApi} apart />
       <ZoomToggle on={zoom} onChange={(on) => setZoom(on ? 2 : 1, 0.5)} title={t('Magnify the downloaded samples. Drag the window above the plot to pan.')} />
       <ChanXyControls s={s} set={s.set} ch={s.scope.ch} mathOn={s.math.op !== 'OFF'} apart />
       {!s.xy && <>
@@ -163,7 +164,7 @@ function Toolbar({ save }: { save: () => void }) {
         if (mode === 'AUTO' || mode === 'NORMAL') setRun(sweep);
       }} />
       <ScopeExportMenu id="sds-export">
-        <MenuItem onClick={exportCsv} disabled={!ready}><ItemText Icon={FileSpreadsheet} label="CSV" hint={t('Full screen samples in seconds and volts')} /></MenuItem>
+        <MenuItem onClick={exportCsv} disabled={!ready}><ItemText Icon={FileSpreadsheet} label="CSV" hint={t('Full screen samples in seconds and volts (or amperes)')} /></MenuItem>
         {s.buses.some(Boolean) && <MenuItem onClick={exportDecoded}><ItemText Icon={FileSpreadsheet} label={t('Decoded CSV')} hint={t('The decoded messages of the capture shown, as CSV')} /></MenuItem>}
         <MenuItem onClick={save} disabled={!ready}><ItemText Icon={Image} label="PNG" hint={t('Plot, settings and measurements')} /></MenuItem>
       </ScopeExportMenu>
@@ -192,10 +193,10 @@ function timeText({ scope, zoom }: SdsState) {
   return [`${fmtTime(scope.tdiv / zoom.factor)}/div`, zoom.factor > 1 && `×${zoom.factor}`,
     f && fmtRate(1 / f.xinc), f && t('{n} pts', { n: f.volts.length }), scope.acq && scope.acq !== 'SAMPLING' && acqText(scope), scope.trdl && t('delay {t}', { t: fmtTime(scope.trdl) })].filter(Boolean).join(' · ');
 }
-function channelText({ scope }: SdsState, i: number) {
-  const c = scope.ch[i];
-  return [`CH${i + 1} ${fmtVolt(c.vdiv)}/div ${c.coupling} ×${c.attn}`, c.bwLimit && 'BW 20 MHz',
-    c.offset && t('offset {v}', { v: fmtVolt(c.offset) })].filter(Boolean).join(' · ');
+function channelText({ scope, units }: SdsState, i: number) {
+  const c = scope.ch[i], unit = units[i];
+  return [`CH${i + 1} ${fmtVolt(c.vdiv, unit)}/div ${c.coupling} ${probeText(c.attn, unit)}`, c.bwLimit && 'BW 20 MHz',
+    c.offset && t('offset {v}', { v: fmtVolt(c.offset, unit) })].filter(Boolean).join(' · ');
 }
 // CLIP, or an arrow when the trace leaves the screen's top or bottom (edgeMark), in the shown window.
 function markOf({ scope, zoom }: SdsState, i: number) {
@@ -212,15 +213,15 @@ function EdgeMark({ mark }: { mark: string }) {
 function sdsShot(canvas: HTMLCanvasElement, words: boolean) {
   const s = get(), c = colors(), spectrum = fftOn(s) && fft.canvas.current;
   return plotShot([canvas, sdsDecode.canvas.current, spectrum].filter((x) => !!x), (add) => {
-    add([s.info?.model ?? 'SDS', timeText(s), triggerText(s.scope.trig)], ' · ', c.muted);
+    add([s.info?.model ?? 'SDS', timeText(s), triggerText(s.scope.trig, s.units)], ' · ', c.muted);
     s.scope.ch.forEach((ch, i) => {
       if (!ch.on) return;
       const m = sdsData.meas.get(i), mark = markOf(s, i);
-      add([tagOf(s, i) + channelText(s, i), ...(mark ? [mark === 'clip' ? 'CLIP' : mark] : []), ...(m ? [...(Number.isFinite(m.freq) ? [fmtHz(m.freq)] : []), `Vpp ${fmtVolt(m.vpp)}`] : [])], '   ', c.ch[i]);
+      add([tagOf(s, i) + channelText(s, i), ...(mark ? [mark === 'clip' ? 'CLIP' : mark] : []), ...(m ? [...(Number.isFinite(m.freq) ? [fmtHz(m.freq)] : []), `${s.units[i] === 'A' ? t('Ipp') : t('Vpp')} ${fmtVolt(m.vpp, s.units[i])}`] : [])], '   ', c.ch[i]);
     });
-    sdsData.refs.forEach((f, i) => { if (f && !s.xy) add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], '', c.ch[i]); });
+    shownRefs(sdsData.refs, s.units).forEach((f, i) => { if (f && !s.xy) add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], '', c.ch[i]); });
     if (s.back) add([t('history −{n}', { n: s.back })], '', c.accent);
-    if (sdsData.math) add([tagOf(s, MATH_KEY) + chanMathLabel(s.math, s.mathR)], ' ', c.math);
+    if (sdsData.math) add([tagOf(s, MATH_KEY) + chanMathLabel(s.math, s.mathR, s.units)], ' ', c.math);
     add(cells(s).map(({ l, v }) => `${l} ${v}`), '   ', c.accent);
     if (words && spectrum) {
       const model = fft.model(), parts = fftPngParts(model, fft.notes(model));

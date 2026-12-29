@@ -1,4 +1,5 @@
 // The VirtualBench scope's settings and cursors as text: the plot header, the readouts and the PNG export (vbPng.ts).
+import { probeText, type Unit } from '../../device';
 import { fmtStable, fmtTime, fmtVolt } from '../../format';
 import { t } from '../../i18n';
 import type { CursorMode } from '../../store';
@@ -17,13 +18,14 @@ export const tdivText = (tdiv: number, zoom: VbView | null) =>
 export const ARROW = { Rising: '↑', Falling: '↓', Either: '↕' } as const;
 
 // The trigger in a few characters, for the plot's header and the fold's summary.
-export function trigText(trig: VbTrig): string {
+// units: what the channels read (the front panel's TRIG input: volts).
+export function trigText(trig: VbTrig, units: readonly Unit[]): string {
   if (trig.type === 'pattern') {
     const terms = patternTerms(trig.pattern);
     return terms.length ? `${terms.slice(0, 4).join(' ')}${terms.length > 4 ? ' …' : ''}` : t('any pattern');
   }
   if (trig.type === 'glitch') return t('{line} glitch', { line: trigSourceLabel(trig.src) });
-  const level = isDigSrc(trig.src) ? '' : ` ${fmtVolt(trig.level)}`;
+  const level = isDigSrc(trig.src) ? '' : ` ${fmtVolt(trig.level, units[trig.src])}`;
   const what = trig.type === 'width' ? `${trig.pol === 'Positive' ? '⊓' : '⊔'} ${widthText(trig)}` : ARROW[trig.slope];
   return `${trigSourceLabel(trig.src)} ${what}${level}`;
 }
@@ -34,10 +36,10 @@ function widthText({ cmp, lo, hi }: VbTrig) {
 }
 
 // The A/B cursors' readouts, as the other scopes' (views/channelText.ts).
-export const vbCursorCells = (mode: CursorMode, cur: VbState['cur'], scope: VbScope, zoom: VbView | null) =>
-  cursorCells(mode, cur, { ch: scope.ch.map((c) => ({ on: c.on, scale: c.vdiv })) }, viewWindow(scope, zoom));
+export const vbCursorCells = (mode: CursorMode, cur: VbState['cur'], scope: VbScope, zoom: VbView | null, units: readonly Unit[]) =>
+  cursorCells(mode, cur, { ch: scope.ch.map((c) => ({ on: c.on, scale: c.vdiv })) }, viewWindow(scope, zoom), units);
 
 // A channel's label: V/div, coupling, probe; 50 Ω and the bandwidth limit when set (as the Tektronix's).
-export function chText(i: number, c: VbChannel) {
-  return [`CH${i + 1} ${fmtVolt(c.vdiv)}/div ${c.coup} ×${c.probe}`, c.imp === 50 && '50 Ω', c.bwLimit && 'BW 20 MHz'].filter(Boolean).join(' · ');
+export function chText(i: number, c: VbChannel, unit: Unit) {
+  return [`CH${i + 1} ${fmtVolt(c.vdiv, unit)}/div ${c.coup} ${probeText(c.probe, unit)}`, c.imp === 50 && '50 Ω', c.bwLimit && 'BW 20 MHz'].filter(Boolean).join(' · ');
 }

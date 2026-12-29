@@ -1,7 +1,9 @@
+import { probeText } from '../../device';
 import { clamp, fmtTime, fmtVolt } from '../../format';
 import { t } from '../../i18n';
 import { CH_COLOR, Row, Seg, Select, SIDE, SiField, Slider, Stepper, Toggle } from '../../ui';
-import { ChanMathFold, type chanMathApi } from '../../views/ChanMath';
+import { ChanMathFold, type ChanMathApi } from '../../views/ChanMath';
+import { ChannelType, perDivLabel } from '../../views/ChannelType';
 import { fmtRate } from '../../views/channelText';
 import { InterpPick } from '../../views/Pickers';
 import { Fold } from '../../views/ScopeCapture';
@@ -23,12 +25,12 @@ export function setZoom(factor: number, center: number) {
   get().set({ zoom: { factor, center: clamp(center, half, 1 - half) } });
 }
 
-export function Sidebar({ api, missing }: { api: ReturnType<typeof chanMathApi>; missing: string | null }) {
+export function Sidebar({ api, missing }: { api: ChanMathApi; missing: string | null }) {
   const s = useSds(), fold = useFolds('openosc-panel-sds-folds', ['ch0', 'math', 'hor', 'trig']);
   return (
     <aside className={`min-w-0 space-y-3 ${SIDE}`}>
-      {s.scope.ch.map((_, i) => <Channel key={i} i={i} {...fold(`ch${i}`)} />)}
-      <ChanMathFold m={s.math} r={s.mathR} n={s.scope.ch.length} missing={missing} api={api} {...fold('math')} />
+      {s.scope.ch.map((_, i) => <Channel key={i} i={i} api={api} {...fold(`ch${i}`)} />)}
+      <ChanMathFold m={s.math} r={s.mathR} u={s.units} n={s.scope.ch.length} missing={missing} api={api} {...fold('math')} />
       <sdsDecode.Fold {...fold('dec')} />
       <Horizontal {...fold('hor')} />
       <SdsTriggerFold {...fold('trig')} />
@@ -37,19 +39,20 @@ export function Sidebar({ api, missing }: { api: ReturnType<typeof chanMathApi>;
   );
 }
 
-function Channel({ i, ...fold }: FoldProps & { i: number }) {
-  const c = useSds((s) => s.scope.ch[i]), color = CH_COLOR[i];
+function Channel({ i, api, ...fold }: FoldProps & { i: number; api: ChanMathApi }) {
+  const c = useSds((s) => s.scope.ch[i]), unit = useSds((s) => s.units[i]), color = CH_COLOR[i];
   const offset = (v: number) => patchSdsChannel(i, { offset: v });
-  const summary = c.on ? `${fmtVolt(c.vdiv)}/div ${c.coupling} ×${c.attn}` : t('off');
+  const summary = c.on ? `${fmtVolt(c.vdiv, unit)}/div ${c.coupling} ${probeText(c.attn, unit)}` : t('off');
   return (
     <Fold title={`CH${i + 1}`} color={color} summary={summary} {...fold}
       lead={<input type="checkbox" aria-label={t('CH{n} on', { n: i + 1 })} checked={c.on} onChange={(e) => patchSdsChannel(i, { on: e.target.checked })} style={{ accentColor: color }} />}>
       <div className="space-y-3">
-        <StepField label={t('Volts/div')} value={c.vdiv} steps={vdivs(c.attn)} unit="V" color={color} onChange={(vdiv) => patchSdsChannel(i, { vdiv })} />
+        <ChannelType unit={unit} onChange={(u) => api.setUnit(i, u)} />
+        <StepField label={perDivLabel(unit)} value={c.vdiv} steps={vdivs(c.attn)} unit={unit} color={color} onChange={(vdiv) => patchSdsChannel(i, { vdiv })} />
         <Slider label={t('Position')} value={c.offset / c.vdiv} min={-4.5} max={4.5} step={0.02} show={`${(c.offset / c.vdiv).toFixed(2)} div`} color={color} onChange={(pos) => offset(pos * c.vdiv)} />
-        <Row label={t('Offset')}><SiField className={FIELD} label={t('CH{n} offset', { n: i + 1 })} value={c.offset} fmt={fmtVolt} onCommit={typed('V', offset)} /></Row>
+        <Row label={t('Offset')}><SiField className={FIELD} label={t('CH{n} offset', { n: i + 1 })} value={c.offset} fmt={(v) => fmtVolt(v, unit)} onCommit={typed(unit, offset)} /></Row>
         <Row label={t('Coupling')}><Seg size="xs" value={c.coupling} options={COUPLINGS} onChange={(coupling) => patchSdsChannel(i, { coupling })} /></Row>
-        <Row label={t('Probe')}><Select label={t('Probe')} value={c.attn} options={ATTENS.map((id) => ({ id, label: `×${id}` }))} onChange={(attn) => patchSdsChannel(i, { attn })} /></Row>
+        <Row label={t('Probe')}><Select label={t('Probe')} value={c.attn} options={ATTENS.map((id) => ({ id, label: probeText(id, unit) }))} onChange={(attn) => patchSdsChannel(i, { attn })} /></Row>
         <Toggle label={t('Bandwidth limit (20 MHz)')} on={c.bwLimit} onChange={(bwLimit) => patchSdsChannel(i, { bwLimit })} />
       </div>
     </Fold>

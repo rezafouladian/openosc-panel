@@ -3,9 +3,10 @@
 import { clsx } from 'clsx';
 import { FileSpreadsheet, ImageDown, ZoomIn } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { probeText, type Unit } from '../../device';
 import { clamp, fmtTime, fmtVolt, stepIn } from '../../format';
 import type { Meas } from '../../meas';
-import { measMarkOf, xyTag } from '../../scopeAnalysis';
+import { CLAMPS, measMarkOf, shownRefs, xyTag } from '../../scopeAnalysis';
 import { t } from '../../i18n';
 import { useDev, type CursorMode } from '../../store';
 import { Btn, CH_COLOR, Columns, M, MenuItem, Panel, Refusal, Row, Seg, Select, SIDE, SPLIT, Slider, useChangedDraw } from '../../ui';
@@ -13,7 +14,7 @@ import { ItemText } from '../../views/exports';
 import { useCursorPointer, CURSOR_CLASS, hasT, SIDEWAYS } from '../../views/cursors';
 import { Fold } from '../../views/ScopeCapture';
 import * as vb from '../io';
-import { DIG_GROUPS, DIG_SRC, digLabel, DIVS_X, EXT_SRC, isDigSrc, isLineSrc, logicPeriod, PATTERN_ANY, SLOPES, TDIVS, THRESHOLD, VDIVS, WIDTH } from '../model';
+import { clampOf, DIG_GROUPS, DIG_SRC, digLabel, DIVS_X, EXT_SRC, hwProbe, isDigSrc, isLineSrc, logicPeriod, PATTERN_ANY, SLOPES, TDIVS, THRESHOLD, VDIVS, WIDTH } from '../model';
 import { patchVbChannel, useVb, type VbScope as Scope, type VbTrig } from '../store';
 import { NumField } from '../../views/NumField';
 import { saveVbPng, vbShot } from './vbPng';
@@ -25,10 +26,11 @@ import { VbDmmFold } from './VbDmm';
 import { VbFftCells, VbSpectrum } from './VbFft';
 import { historyKey, HistorySteps } from '../../views/HistorySteps';
 import { CursorPick, InterpPick, interpLabel } from '../../views/Pickers';
+import { ChannelType, perDivLabel } from '../../views/ChannelType';
 import { LevelField, StepField } from '../../views/ScopeFields';
 import { usePicture } from '../../views/pip';
 import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, scopePicture, StateBadge, SweepPick, useFolds, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
-import { mathMissing, VbMathFold, VbMathPick, vbMathLabel } from './VbMath';
+import { mathMissing, vbMath, VbMathFold, VbMathPick, vbMathLabel } from './VbMath';
 import { drawVbXy, VbXyControls } from './VbXy';
 import { LogicRate, rateText, VbLineRows } from './VbLines';
 import { VbMeasPicker, VbMeasRows, VbMeasureButton } from './VbMeas';
@@ -101,11 +103,11 @@ function useDrawLoop(canvas: React.RefObject<HTMLCanvasElement | null>, at: Reac
     const s = get(), c = canvas.current, { traces, math, refs, persist } = vb.scopeData, phos = vb.phosphorOn(s) ? vb.scopeData.phos : null;
     const draw = () => {
       if (!c) return;
-      if (!s.xy) return drawVb(c, s.scope, traces, math, refs, s.persist ? persist : null, s, measMarkOf(vb.scopeData, s.measMark), phos);
+      if (!s.xy) return drawVb(c, s.scope, traces, math, shownRefs(refs, s.units), s.persist ? persist : null, s, measMarkOf(vb.scopeData, s.measMark), phos);
       const shown = drawVbXy(c, s, at.current);
       if (line.current) line.current.textContent = shown ? xyReadout() : '';
     };
-    return { key: [s.frameSeq, s.mathSeq, s.measMark, s.refSeq, s.interp, s.persist, persist.version, phos, s.math, s.mathR, s.scope, s.cursors, s.cur, s.zoom, s.xy, s.xyStyle, s.xyAxes, at.current, useDev.getState().theme], draw };
+    return { key: [s.frameSeq, s.mathSeq, s.measMark, s.refSeq, s.interp, s.persist, persist.version, phos, s.math, s.mathR, s.units, s.scope, s.cursors, s.cur, s.zoom, s.xy, s.xyStyle, s.xyAxes, at.current, useDev.getState().theme], draw };
   }, [canvas, at, line]);
 }
 
@@ -227,13 +229,13 @@ function VbCursorPick() {
 function PlotHeader() {
   const tdiv = useVb((s) => s.scope.tdiv);
   const timing = useVb((s) => s.timing);
-  const trig = useVb((s) => s.scope.trig);
+  const trig = useVb((s) => s.scope.trig), units = useVb((s) => s.units);
   const zoom = useVb((s) => s.zoom), back = useVb((s) => s.scopeBack);
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between px-3 py-1.5 font-mono text-[11px] text-muted">
       <span><span className={clsx(zoom && 'text-accent')}>{tdivText(tdiv, zoom)}</span>{timing && ` · ${fmtSps(timing.rate)} · ${t('{n} pts', { n: timing.points.toLocaleString('en') })}`}
         {back > 0 && <span className="text-accent"> · {t('history −{n}', { n: back })}</span>}</span>
-      <span>T {trigText(trig)}</span>
+      <span>T {trigText(trig, units)}</span>
     </div>
   );
 }
@@ -280,7 +282,7 @@ function Lanes({ lines, buses }: { lines: number; buses: number }) {
 }
 
 function ChannelLabels() {
-  const ch = useVb((s) => s.scope.ch);
+  const ch = useVb((s) => s.scope.ch), units = useVb((s) => s.units);
   useVb((s) => s.frameSeq); // the edge marks follow each capture
   const math = useVb((s) => (s.mathSeq >= 0 && vb.scopeData.math ? vbMathLabel(s) : ''));
   const missing = useVb(mathMissing);
@@ -288,7 +290,7 @@ function ChannelLabels() {
   const tag = (src: number) => { const k = xy ? xyTag(src, axes) : ''; return k && `${k} `; }; // X-Y: the axes it is on
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex gap-4 px-3 py-1.5 font-mono text-[11px]">
-      {ch.map((c, i) => c.on && <span key={i} style={{ color: CH_COLOR[i] }}>{tag(i)}{chText(i, c)}<EdgeMark c={c} m={vb.scopeData.meas.get(i)} /></span>)}
+      {ch.map((c, i) => c.on && <span key={i} style={{ color: CH_COLOR[i] }}>{tag(i)}{chText(i, c, units[i])}<EdgeMark c={c} m={vb.scopeData.meas.get(i)} /></span>)}
       {math && <span style={{ color: MATH_COLOR }}>{tag(vb.MATH_KEY)}{math}</span>}
       {!xy && <VbRefLabels />}
       <VbPhosphorChip />
@@ -332,11 +334,11 @@ function Measurements() {
 
 // ΔT and 1/ΔT across the screen's time; ΔV on each analog channel on, by its V/div (as the ZOYI's cursorCells).
 function CursorReadouts() {
-  const mode = useVb((s) => (s.xy ? 'OFF' : s.cursors)), cur = useVb((s) => s.cur), scope = useVb((s) => s.scope), zoom = useVb((s) => s.zoom);
+  const mode = useVb((s) => (s.xy ? 'OFF' : s.cursors)), cur = useVb((s) => s.cur), scope = useVb((s) => s.scope), zoom = useVb((s) => s.zoom), units = useVb((s) => s.units);
   if (mode === 'OFF') return null;
   return (
     <Columns className="mt-2 border-t border-border pt-1.5 font-mono text-xs text-accent" head={<span className="font-bold" title={t('drag the lines on the plot')}>{t('CUR')}</span>}>
-      {vbCursorCells(mode, cur, scope, zoom).map((c) => <M key={c.l} {...c} />)}
+      {vbCursorCells(mode, cur, scope, zoom, units).map((c) => <M key={c.l} {...c} />)}
     </Columns>
   );
 }
@@ -361,17 +363,23 @@ function Sidebar() {
 type FoldProps = { open: boolean; onToggle: () => void };
 
 function ChannelFold({ i, open, onToggle }: { i: number } & FoldProps) {
-  const c = useVb((s) => s.scope.ch[i]);
+  const c = useVb((s) => s.scope.ch[i]), unit = useVb((s) => s.units[i]);
   const color = CH_COLOR[i];
+  const setProbe = (probe: number) => patchVbChannel(i, { probe, vdiv: +((c.vdiv / c.probe) * probe).toPrecision(6) });
+  // Volts again: the device's own ×1 or ×10.
+  const setUnit = (u: Unit) => { vbMath.setUnit(i, u); if (u === 'V' && clampOf(c.probe) !== 1) setProbe(hwProbe(c.probe)); };
   return (
-    <Fold title={`CH${i + 1}`} color={color} summary={c.on ? `${fmtVolt(c.vdiv)}/div ${c.coup} ×${c.probe}` : t('off')} {...{ open, onToggle }}
+    <Fold title={`CH${i + 1}`} color={color} summary={c.on ? `${fmtVolt(c.vdiv, unit)}/div ${c.coup} ${probeText(c.probe, unit)}` : t('off')} {...{ open, onToggle }}
       lead={<input type="checkbox" aria-label={t('CH{n} on', { n: i + 1 })} checked={c.on} onChange={(e) => patchVbChannel(i, { on: e.target.checked })} style={{ accentColor: color }} />}>
       <div className="space-y-3">
-        <StepField label={t('Volts/div')} value={c.vdiv} steps={vdivs(c.probe)} unit="V" snap onChange={(vdiv) => patchVbChannel(i, { vdiv })} color={color} />
+        <ChannelType unit={unit} onChange={setUnit} />
+        <StepField label={perDivLabel(unit)} value={c.vdiv} steps={vdivs(c.probe)} unit={unit} snap onChange={(vdiv) => patchVbChannel(i, { vdiv })} color={color} />
         <Slider label={t('Position')} value={c.offsetDiv} min={OFFSET_RANGE.min} max={OFFSET_RANGE.max} step={0.05} show={`${c.offsetDiv.toFixed(2)} div`} onChange={(offsetDiv) => patchVbChannel(i, { offsetDiv })} color={color} />
         <Row label={t('Coupling')}><Seg size="xs" value={c.coup} onChange={(coup) => patchVbChannel(i, { coup })} options={[{ id: 'DC', label: 'DC' }, { id: 'AC', label: 'AC' }]} /></Row>
         <Row label={t('Probe')}>
-          <Seg size="xs" value={c.probe} onChange={(probe) => patchVbChannel(i, { probe, vdiv: (c.vdiv / c.probe) * probe })} options={[{ id: 1, label: '×1' }, { id: 10, label: '×10' }]} />
+          {unit === 'A'
+            ? <Select label={t('CH{n} probe', { n: i + 1 })} value={c.probe} options={CLAMPS.map((id) => ({ id, label: probeText(id, unit) }))} onChange={setProbe} />
+            : <Seg size="xs" value={c.probe} onChange={setProbe} options={[{ id: 1, label: '×1' }, { id: 10, label: '×10' }]} />}
         </Row>
         <Row label={t('Termination')}><Seg size="xs" value={c.imp} onChange={(imp) => patchVbChannel(i, { imp })} options={[{ id: 1e6, label: '1 MΩ' }, { id: 50, label: '50 Ω' }]} /></Row>
         <Row label={t('Bandwidth')}>
@@ -444,7 +452,7 @@ function TriggerFold({ open, onToggle }: FoldProps) {
   const scope = useVb((s) => s.scope), trig = scope.trig;
   const set: SetTrig = (p) => patchScope({ trig: { ...trig, ...p } });
   return (
-    <Fold title={t('Trigger')} summary={trigText(trig)} {...{ open, onToggle }}>
+    <Fold title={t('Trigger')} summary={trigText(trig, useVb((s) => s.units))} {...{ open, onToggle }}>
       <div className="space-y-3">
         <Row label={t('Type')}>
           <Seg size="xs" value={trig.type} onChange={(type) => set(typeChange(scope, type))} options={[
@@ -563,6 +571,6 @@ function PatternControls({ pattern, set }: { pattern: string; set: SetTrig }) {
 }
 
 function Level({ scope, set }: { scope: Scope; set: SetTrig }) {
-  const range = levelRange(scope), trig = scope.trig;
-  return <LevelField {...range} value={trig.level} color={CH_COLOR[trig.src]} onChange={(level) => set({ level: clamp(level, range.min, range.max) })} />;
+  const range = levelRange(scope), trig = scope.trig, unit = useVb((s) => s.units[trig.src] ?? 'V');
+  return <LevelField unit={unit} {...range} value={trig.level} color={CH_COLOR[trig.src]} onChange={(level) => set({ level: clamp(level, range.min, range.max) })} />;
 }

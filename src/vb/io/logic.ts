@@ -2,7 +2,7 @@
 // edge or a pulse width on a channel or a line, a glitch on a line, or a pattern over the lines), and the bus decoders. The lines come in the same acquisition
 // as the analog channels (io/scope.ts reads both); this module only configures them and reads them back.
 import { BUS_SLOTS, BUS_TYPE, busArgs, busName, busOf, decodedOf, sameOnDevice, withPanelSide, withParallel, zoomWindow, type I2cQuery, type ParQuery, type SpiQuery, type VbBuses, type VbDecoded, type ZoomRead } from '../bus';
-import { CMPS, DIG_LINES, EXT_SRC, logicRateOk, TARGET_POINTS, DIG_MASK_QUERY, digName, isDigSrc, isLineSrc, patternOf, POLARITIES, SLOPES, trigSourceName, trigSourceOf, widthLimits, type VbLogic, type VbView } from '../model';
+import { clampOf, CMPS, DIG_LINES, EXT_SRC, logicRateOk, TARGET_POINTS, DIG_MASK_QUERY, digName, isDigSrc, isLineSrc, patternOf, POLARITIES, SLOPES, trigSourceName, trigSourceOf, widthLimits, type VbLogic, type VbView } from '../model';
 import { VbError } from '../thrift';
 import { zoomLogic, type ZoomLogicRead } from '../deep';
 import { ENUMS, type Method } from '../schema';
@@ -24,23 +24,29 @@ export async function readDigital(): Promise<VbScope['dig']> {
 }
 
 type Trig = VbScope['trig'];
+// The level is at the device's probe: through its source's clamp, the panel's is that many times larger (model.ts clampOf).
+type Chans = VbScope['ch'];
+const clampAt = (src: number, ch: Chans) => clampOf(ch[src]?.probe ?? 1);
+const shownLevel = (level: number, src: number, ch: Chans) => (clampAt(src, ch) === 1 ? level : +(level * clampAt(src, ch)).toPrecision(9));
+export const deviceTrig = ({ trig, ch }: VbScope): Trig => ({ ...trig, level: trig.level / clampAt(trig.src, ch) });
 type Width = { TriggerSource: string; TriggerPolarity: number; ComparisonMode: number; LowerLimit: number; UpperLimit: number; TriggerLevel?: number };
 const query = <T>(method: Method) => conns.scope!.call<T>(method, { InstrumentHandle: handles.scope, TriggerInstance: 'A' });
 
 // Each type's readback onto the panel's trigger (the other types' settings stay); null when it is not one the panel
 // shows (a source that is not a channel or a line).
-const READERS: Partial<Record<number, (prev: Trig) => Promise<Trig | null>>> = {
-  [TYPE.AnalogEdge]: async (prev) => {
+const READERS: Partial<Record<number, (prev: Trig, ch: Chans) => Promise<Trig | null>>> = {
+  [TYPE.AnalogEdge]: async (prev, ch) => {
     const t = await query<{ TriggerSource: string; TriggerLevel: number; TriggerSlope: number }>('LCI_MSO_QueryAnalogEdgeTrigger');
-    return { ...prev, type: 'edge', src: trigSourceOf(t.TriggerSource) ?? 0, level: t.TriggerLevel, slope: SLOPES[t.TriggerSlope] ?? 'Rising' };
+    const src = trigSourceOf(t.TriggerSource) ?? 0;
+    return { ...prev, type: 'edge', src, level: shownLevel(t.TriggerLevel, src, ch), slope: SLOPES[t.TriggerSlope] ?? 'Rising' };
   },
   [TYPE.DigitalEdge]: async (prev) => {
     const t = await query<{ TriggerSource: string; TriggerSlope: number }>('LCI_MSO_QueryDigitalEdgeTrigger');
     const src = trigSourceOf(t.TriggerSource);
     return src === null ? null : { ...prev, type: 'edge', src, slope: SLOPES[t.TriggerSlope] ?? 'Rising' };
   },
-  [TYPE.AnalogPulseWidth]: async (prev) => widthOf(prev, await query<Width>('LCI_MSO_QueryAnalogPulseWidthTrigger')),
-  [TYPE.DigitalPulseWidth]: async (prev) => widthOf(prev, await query<Width>('LCI_MSO_QueryDigitalPulseWidthTrigger')),
+  [TYPE.AnalogPulseWidth]: async (prev, ch) => widthOf(prev, await query<Width>('LCI_MSO_QueryAnalogPulseWidthTrigger'), ch),
+  [TYPE.DigitalPulseWidth]: async (prev, ch) => widthOf(prev, await query<Width>('LCI_MSO_QueryDigitalPulseWidthTrigger'), ch),
   [TYPE.DigitalGlitch]: async (prev) => {
     const src = trigSourceOf(await query<string>('LCI_MSO_QueryDigitalGlitchTrigger'));
     return src === null || !isLineSrc(src) ? null : { ...prev, type: 'glitch', src };
@@ -52,17 +58,17 @@ const READERS: Partial<Record<number, (prev: Trig) => Promise<Trig | null>>> = {
   },
 };
 
-function widthOf(prev: Trig, t: Width): Trig | null {
+function widthOf(prev: Trig, t: Width, ch: Chans): Trig | null {
   const src = trigSourceOf(t.TriggerSource);
   if (src === null || src === EXT_SRC) return null;
-  return { ...prev, type: 'width', src, level: t.TriggerLevel ?? prev.level, pol: POLARITIES[t.TriggerPolarity] ?? 'Positive',
+  return { ...prev, type: 'width', src, level: t.TriggerLevel === undefined ? prev.level : shownLevel(t.TriggerLevel, src, ch), pol: POLARITIES[t.TriggerPolarity] ?? 'Positive',
     cmp: CMPS[t.ComparisonMode] ?? 'GreaterThanUpperLimit', lo: t.LowerLimit, hi: t.UpperLimit };
 }
 
 // The trigger the device has; the analog level and the other types' settings stay as they were.
-export async function readTrigger(prev: Trig): Promise<Trig | null> {
+export async function readTrigger(prev: Trig, ch: Chans): Promise<Trig | null> {
   const type = await query<number>('LCI_MSO_QueryTriggerType');
-  return READERS[type]?.(prev) ?? null;
+  return READERS[type]?.(prev, ch) ?? null;
 }
 
 // Each Configure*Trigger also selects its trigger type (live VB-8034). A digital source takes no level; a glitch takes

@@ -10,7 +10,7 @@ import { addTraces, clearPersistence, newPersistence } from '../../persist';
 import { channelRefs, lanesCsv } from '../../lanes';
 import { sleep } from '../../link';
 import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
-import { analyze, mathStale, updateMath } from '../../scopeAnalysis';
+import { analyze, mathChanged, mathStale, updateMath } from '../../scopeAnalysis';
 import { serialCsv, type BusDecode } from '../../serialBus';
 import { decodeBuses } from '../bus';
 import { blockOf, CLIP_CODE, codeOf, DIVS_X, settingCommands, sdsCut, STATUS_QUERY, statusOf, textOf, timeOf, viewWindow, voltOf, type SdsScope } from '../model';
@@ -34,7 +34,7 @@ let wfsu = ''; // original transfer settings, restored after the last answer
 let rearm = false;
 
 const redraw = () => set({ historySeq: get().historySeq + 1 });
-export const { freezeRef, clearRef, loadRefCsv } = channelRefs(sdsData, redraw);
+export const { freezeRef, clearRef, loadRefCsv } = channelRefs(sdsData, redraw, () => get().units);
 
 // The time on screen, and a channel's code in volts (25 a division) for MATH's ÷.
 const viewOf = ({ scope, zoom }: SdsState): MathView => ({ ...viewWindow(scope, zoom), code: (k) => scope.ch[k].vdiv / 25 });
@@ -86,9 +86,8 @@ export function resetStats() {
 // Run/Stop doesn't change the meaning of the samples. A new scale, source or time axis does.
 const setupKey = ({ trigMode: _, ...setup }: SdsScope) => JSON.stringify(setup);
 useSds.subscribe((s, prev) => {
-  const math = s.math !== prev.math || s.mathR !== prev.mathR;
   const changed = s.scope !== prev.scope && setupKey(s.scope) !== setupKey(prev.scope);
-  if (math || changed) sdsData.stats.clear();
+  if (changed || mathChanged(s, prev)) sdsData.stats.clear();
   if (s.scope.trigMode !== prev.scope.trigMode) last = 0;
   if (s.back && (changed || s.scope.trigMode !== 'STOPPED')) showHistory(0);
   if (changed) sdsData.history = [];
@@ -246,7 +245,7 @@ async function capture(c: ScpiConn, settings: Settings) {
 }
 
 export function csvParts() {
-  return lanesCsv(sdsData.traces.filter(({ ch }) => get().scope.ch[ch].on), null, String);
+  return lanesCsv(sdsData.traces.filter(({ ch }) => get().scope.ch[ch].on), null, String, get().units);
 }
 export function exportCsv() {
   const parts = csvParts();

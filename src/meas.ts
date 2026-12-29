@@ -15,7 +15,7 @@ export type Meas = {
 } & Partial<Power>; // MATH's, while it is a power
 export const POWER_KEYS = ['p', 's', 'pf'] as const; // W, VA, their ratio
 export type PowerKey = (typeof POWER_KEYS)[number];
-type Power = Record<PowerKey, number> & { weak?: 0 | 1 }; // weak: the channel too small for a PF
+type Power = Record<PowerKey, number> & { weak?: number }; // weak: the channel (0-based) too small for a PF
 
 // Where a readout was measured, on its frame's time axis (s, as xorig) and in its volts: rise from its 10 % to its
 // 90 % crossing (v0/v1 those levels), a width over the first complete pulse of its level (v0 = v1 = 50 %). null:

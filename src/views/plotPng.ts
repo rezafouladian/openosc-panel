@@ -1,5 +1,6 @@
 // The non-ZOYI scopes' PNG export (vb/views/vbPng.ts, sds/views/SdsScope.tsx): png.ts on the theme's plot background,
 // the lines of text under the canvases (settings, readouts, notes) written through `add`.
+import type { Unit } from '../device';
 import { fmtStable } from '../format';
 import { t } from '../i18n';
 import type { Meas } from '../meas';
@@ -19,7 +20,8 @@ export function plotShot(plots: HTMLCanvasElement[], write: (add: PngText) => vo
 export const savePlotPng = ({ plots, rows }: PlotShot, name: string) => { if (plots.length) savePng(plots, rows, colors().plot, name); };
 
 // Channel i's line, its settings (`label`) with its frequency and Vpp; returns its notes (clipped).
-export function pngChannel(add: PngText, i: number, label: string, m: Meas | undefined): string[] {
-  add([label, ...(m ? [t('Freq {value}', { value: fmtStable(m.freq, 'Hz', 5).text }), `${t('Vpp')} ${fmtStable(m.vpp, 'V', 4).text}`] : [])], '   ', colors().ch[i]);
-  return m?.clipped ? [t('CH{n} clipped: {name} reads low. Raise its scale or move the trace.', { n: i + 1, name: t('Vpp') })] : [];
+export function pngChannel(add: PngText, i: number, label: string, m: Meas | undefined, unit: Unit): string[] {
+  const swing = unit === 'A' ? t('Ipp') : t('Vpp');
+  add([label, ...(m ? [t('Freq {value}', { value: fmtStable(m.freq, 'Hz', 5).text }), `${swing} ${fmtStable(m.vpp, unit, 4).text}`] : [])], '   ', colors().ch[i]);
+  return m?.clipped ? [t('CH{n} clipped: {name} reads low. Raise its scale or move the trace.', { n: i + 1, name: swing })] : [];
 }

@@ -7,7 +7,7 @@ import type { Frame } from '../../frame';
 import { channelRefs, type Logic } from '../../lanes';
 import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { addTraces, clearPersistence, newPersistence } from '../../persist';
-import { analyze, mathStale, updateMath } from '../../scopeAnalysis';
+import { analyze, mathChanged, mathStale, updateMath } from '../../scopeAnalysis';
 import type { BusDecode } from '../../serialBus';
 import { decodeBuses } from '../bus';
 import type { OwnMath, OwnSpectrum } from './math';
@@ -41,7 +41,7 @@ export const scopeData = {
 // The time on screen, which MATH may follow: a zoom's move reads the capture again, stopped too.
 const viewOf = () => viewWindow(get().scope, scopeData.record);
 const redraw = () => set({ refSeq: get().refSeq + 1 });
-export const { freezeRef, clearRef, loadRefCsv } = channelRefs(scopeData, redraw);
+export const { freezeRef, clearRef, loadRefCsv } = channelRefs(scopeData, redraw, () => get().units);
 export const resetStats = () => scopeData.stats.clear();
 
 // ---- a pass read
@@ -152,7 +152,7 @@ const settingsOf = ({ run: _, ...rest }: TekScope) => JSON.stringify(rest);
 useTek.subscribe((s, prev) => {
   const changed = s.scope !== prev.scope && settingsOf(s.scope) !== settingsOf(prev.scope);
   if (changed && s.scope.ch.some((c, k) => c.inv !== prev.scope.ch[k]?.inv)) clearHistory(true); // their volts are the other way up
-  if (changed || s.math !== prev.math || s.mathR !== prev.mathR) resetStats();
+  if (changed || mathChanged(s, prev)) resetStats();
   if (s.scope.run !== prev.scope.run) lastAt = NaN;
   if (s.buses !== prev.buses) { decode(); set({ mathSeq: s.mathSeq + 1 }); }
   if (changed || s.persist !== prev.persist || s.interp !== prev.interp) clearPersist();

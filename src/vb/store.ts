@@ -6,7 +6,7 @@ import { IMP_R } from '../bodeMath';
 import type { BodeKept } from '../bodeRefs';
 import { BODE_PAGE, CHAN_BODE, type ChanBode } from '../bodeSweep';
 import type { FftSpan, FftWindow } from '../fft';
-import type { Persist } from '../device';
+import type { Persist, Unit } from '../device';
 import { CH_MATH_OFF, type ChMath, type Interp } from '../frame';
 import { METER_LOG, type MeterLogState } from '../meterLog';
 import type { CursorMode, FftScale, SaveState, XyStyle } from '../store';
@@ -26,7 +26,8 @@ export type VbTab = 'dmm' | 'scope' | 'gen' | 'ps' | 'dig';
 export type VbPage = VbTab | 'bode';
 type VbLinkState = 'disconnected' | 'connecting' | 'connected';
 // imp: the input's impedance (Ω); bwLimit: the 20 MHz bandwidth limit (else the device's full bandwidth).
-export type VbChannel = { on: boolean; vdiv: number; offsetDiv: number; probe: 1 | 10; coup: 'DC' | 'AC'; imp: 50 | 1e6; bwLimit: boolean };
+// probe: ×1 or ×10; of a current channel the clamp's (scopeAnalysis.ts CLAMPS), which the device does not know (model.ts clampOf).
+export type VbChannel = { on: boolean; vdiv: number; offsetDiv: number; probe: number; coup: 'DC' | 'AC'; imp: 50 | 1e6; bwLimit: boolean };
 export type VbScope = {
   ch: VbChannel[];
   tdiv: number; // s/div; the record is 10 divisions
@@ -91,6 +92,7 @@ export type VbState = BodeKept & {
   busNames: string[]; // the bus decoders' names, a slot each ('': by its protocol): the panel's own
   busPick: { slot: number; t: number; end: number } | null; // the decoded message marked on the lanes (io/scope.ts pickMessage)
   measMark: string | null; // the pick whose markers the trace shows (scopeAnalysis.ts)
+  units: Unit[]; // what each channel reads: V, or A through a clamp (scopeAnalysis.ts)
   interp: Interp; // how traces are drawn between samples wider apart than a pixel column (view-only)
   persist: Persist; // persistence in ms, 0 Off, the ZOYI's settings (view-only: io/scope.ts persistRecord)
   // Digital phosphor (phosphor.ts): on, how strongly rare passes show; phosSeq: bumped as the image alone is read again.
@@ -146,6 +148,7 @@ export const VB_INITIAL = {
   measPicks: ['0:freq', '0:vpp', '0:mean', '0:rms', '1:freq', '1:vpp', '2:freq', '2:vpp', '3:freq', '3:vpp', '4:vpp', '4:mean'],
   measPicking: false,
   busPick: null,
+  units: ['V', 'V', 'V', 'V'],
   measMark: null,
   interp: 'sinc',
   persist: 0,

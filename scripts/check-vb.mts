@@ -205,15 +205,15 @@ const set = (p: Parameters<ReturnType<typeof useVb.getState>['set']>[0]) => vb()
     assert.equal(logicAt(lg, 0, -21e-9), null, 'nothing before it');
     assert.equal(readLogic({ LAChannels: [] }), null, 'no lines, no logic');
     // CSV: lines alone, a row per change; with a channel, a row per sample and the lines' levels then.
-    const only = scopeCsv([], lg)!;
+    const only = scopeCsv([], lg, vb().units)!;
     assert.equal(only[0], 'time (s),D0,D3,CLK1\n');
     assert.equal(only.slice(1).join('').trim().split('\n').length, 3, 'a row per change');
     assert.match(only[1], /^-2\.000000000e-8,1,0,0\n-1\.000000000e-8,0,1,1\n/);
-    const mixed = scopeCsv([a], lg)!;
+    const mixed = scopeCsv([a], lg, vb().units)!;
     assert.equal(mixed[0], 'time (s),CH1 (V),D0,D3,CLK1\n');
     // CH1's samples are 2 ns apart from −1 µs: all before the logic record's start, so its columns are empty.
     assert.match(mixed[1], /^-1\.000000000e-6,0\.00000,,,\n/);
-    assert.equal(scopeCsv([], null), null);
+    assert.equal(scopeCsv([], null, vb().units), null);
     // Reference waveforms from that CSV: the CHn (V) columns as Rn (line columns skipped), times as written.
     const back = refsFromCsv(mixed.join(''));
     assert.ok('refs' in back && [...back.refs.keys()].join() === '0', 'CH1 → R1, the lines skipped');
@@ -1579,7 +1579,7 @@ async function checkBuses() {
     assert.equal(scopeData.traces.length, 0, 'no channel traces');
     assert.equal(scopeData.logic?.lines.length, 9);
     assert.equal(vb().error, null, 'and no error');
-    const csv = scopeCsv(scopeData.traces, scopeData.logic)!;
+    const csv = scopeCsv(scopeData.traces, scopeData.logic, vb().units)!;
     assert.match(csv[0], /^time \(s\),D0,D1,D2,D3,D4,D5,D6,D7,CLK0\n$/);
   }
   vb().patch('scope', { ch: ch0, trig: trig0, dig: { ...vb().scope.dig, on: vb().scope.dig.on.map(() => false) } });

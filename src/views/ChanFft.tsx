@@ -3,6 +3,7 @@
 // REFRESH_MS: a spectrum and its THD fit on every one of 45 frames a second would cost the draw loop more than they
 // show.
 import { useSyncExternalStore } from 'react';
+import type { Unit } from '../device';
 import type { Frame } from '../frame';
 import { useDev } from '../store';
 import { Seg } from '../ui';
@@ -10,8 +11,8 @@ import { everyFrame, FftCells, fftMarks, fftModel, fftNoteTexts, FftViewControls
 
 const REFRESH_MS = 120;
 
-// The FFT settings a panel's store holds (fftSrc: the channel chosen), and what it tells of its channels.
-type FftFields = FftView & { fftSrc: number };
+// The FFT settings a panel's store holds (fftSrc: the channel chosen; units: what each reads), and what it tells of its channels.
+type FftFields = FftView & { fftSrc: number; units: Unit[] };
 type Spec<S extends FftFields> = {
   use: <T>(sel: (s: S) => T) => T; get: () => S; set: (p: Partial<FftFields>) => void;
   channels: (s: S) => number; on: (s: S, i: number) => boolean; vdiv: (s: S, i: number) => number;
@@ -48,16 +49,16 @@ export function chanSpectrum<S extends FftFields>(spec: Spec<S>) {
   });
   function useSpectrum(v: FftView) {
     const { ch, f, ext } = useSyncExternalStore(everyFrame, snapshot);
-    const vd = use((s) => spec.vdiv(s, ch));
+    const vd = use((s) => spec.vdiv(s, ch)), unit = use((s) => s.units[ch]);
     useDev((s) => s.theme);
-    return fftModel({ ...v, ch, f, vd, ext });
+    return fftModel({ ...v, ch, f, vd, unit, ext });
   }
 
   // The spectrum's canvas while shown (a PNG export takes it) and its model then, outside React.
   const canvas: React.RefObject<HTMLCanvasElement | null> = { current: null };
   const model = () => {
     const s = get(), ch = shownCh(s);
-    return fftModel({ fftWin: s.fftWin, fftScale: s.fftScale, fftSpan: s.fftSpan, fftMarkers: s.fftMarkers, fftHarm: s.fftHarm, ch, f: spec.frame(ch), vd: spec.vdiv(s, ch), ext: spec.ext?.(s, ch) });
+    return fftModel({ fftWin: s.fftWin, fftScale: s.fftScale, fftSpan: s.fftSpan, fftMarkers: s.fftMarkers, fftHarm: s.fftHarm, ch, f: spec.frame(ch), vd: spec.vdiv(s, ch), unit: s.units[ch], ext: spec.ext?.(s, ch) });
   };
 
   function Spectrum() {

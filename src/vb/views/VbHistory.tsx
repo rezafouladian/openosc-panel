@@ -1,4 +1,5 @@
 import { t } from '../../i18n';
+import { shownRefs } from '../../scopeAnalysis';
 import { ChannelHistory, RefLabels } from '../../views/refMenu';
 import { PersistBadge, PersistPick } from '../../views/ScopePersist';
 import * as vb from '../io';
@@ -28,5 +29,5 @@ export function VbPersistChip() {
 
 export function VbRefLabels() {
   useVb((s) => s.refSeq);
-  return <RefLabels refs={vb.scopeData.refs} />;
+  return <RefLabels refs={shownRefs(vb.scopeData.refs, useVb((s) => s.units))} />;
 }

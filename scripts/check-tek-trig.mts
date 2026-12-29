@@ -70,8 +70,9 @@ const pattern = (at: Record<number, string>) => [...NO_INPUTS].map((x, i) => at[
   assert.equal(unscaled({ ...p, ymult: 1 / 256 }), true, 'no capture yet, at 2 bytes too');
 
   const dig = { ...TEK_INITIAL.scope.dig, thr: [1.4, 0.9] as [number, number] };
-  const text = (t: Partial<TekTrig>) => trigText({ ...TRIG_INITIAL, levels: [1.2, 0, 0, 0], uppers: [2, 0, 0, 0], ...t }, dig, BUS_TRIG_INITIAL);
+  const text = (t: Partial<TekTrig>) => trigText({ ...TRIG_INITIAL, levels: [1.2, 0, 0, 0], uppers: [2, 0, 0, 0], ...t }, dig, BUS_TRIG_INITIAL, ['V', 'A', 'V', 'V']);
   const g = TRIG_INITIAL;
+  assert.deepEqual([text({ src: 1, levels: [0, 0.2, 0, 0] }), text({ holdoff: 1e-3 }), text({ holdoff: 20e-9 })], ['CH2 ↑ 200 mA', 'CH1 ↑ 1.2 V · holdoff 1 ms', 'CH1 ↑ 1.2 V'], 'amperes; the holdoff above its least');
   assert.deepEqual([
     text({}), text({ src: LINE_SRC }), text({ type: 'width', width: { ...g.width, when: 'MORE', t: 1e-6 } }), text({ type: 'width', width: { ...g.width, pol: 'NEG', when: 'WIT', lo: 1e-6, hi: 2e-6 } }),
     text({ type: 'timeout', timeout: { pol: 'STAYSL', t: 1e-3 }, src: DIG_SRC + 9 }), text({ type: 'runt' }), text({ type: 'rise', rise: { pol: 'NEG', when: 'FAST', t: 1e-8 } }),

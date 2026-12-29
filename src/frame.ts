@@ -294,25 +294,31 @@ export const CH_MATH_OFF: ChMath = { op: 'OFF', a: 0, b: 1, scale: 1, offsetDiv:
 // The time on screen: these scopes' traces can run past it, so it says where an integral is 0, how wide a derivative
 // looks and what AC takes the mean of. code: one ADC code of a channel in volts, where its frames don't carry it.
 export type MathView = { t0: number; span: number; code?: (ch: number) => number };
-// Their channels are all taken as volts.
-const VOLTS: Units = ['V', 'V'];
-export const chMathUnit = (m: Pick<ChMath, 'op' | 'perR' | 'own'>) => m.own?.unit ?? mathUnit(m.op, m.perR, VOLTS, 0);
-export const chPerR = (m: Pick<ChMath, 'op' | 'perR' | 'own'>) => m.perR && !m.own && perROp(m.op, VOLTS);
+// units: what each channel (0–3) reads, V or A. AC is ignored in W, where the mean is the real power (store.ts mathAcOn).
+type Setup = Pick<ChMath, 'op' | 'a' | 'b' | 'perR' | 'own'>;
+export const srcUnits = (m: Pick<ChMath, 'a' | 'b'>, units: readonly Unit[]): Units => [units[m.a], units[m.b]];
+const mixed = (m: Setup, units: readonly Unit[]) => isPairOp(m.op) && m.op !== 'OFF' && !m.own && units[m.a] !== units[m.b];
+export const chMathUnit = (m: Setup, units: readonly Unit[]) => m.own?.unit ?? mathUnit(m.op, m.perR, srcUnits(m, units), 0);
+export const chPerR = (m: Setup, units: readonly Unit[]) => m.perR && !m.own && perROp(m.op, srcUnits(m, units));
+export const chAcOn = (m: ChMath, units: readonly Unit[]) => m.ac && chMathUnit(m, units) !== 'W';
+// A voltage and a current: their product is a power (P, S and PF), their sum nothing.
+export const chPower = (m: Setup, units: readonly Unit[]) => m.op === 'MUL' && mixed(m, units);
+export const unlikeSum = (m: Setup, units: readonly Unit[]) => (m.op === 'ADD' || m.op === 'SUB') && mixed(m, units);
 // The channels it needs a trace of.
 export const mathInputs = (m: Pick<ChMath, 'op' | 'a' | 'b' | 'own'>) => (m.own ? [] : isPairOp(m.op) ? [m.a, m.b] : [m.a]);
 // Whether a move of the view alone changes the result.
 export const followsView = (m: ChMath) => m.op !== 'OFF' && !m.own && (m.ac || m.op === 'INT' || m.op === 'DIFF');
 
-// Of the traces shown (`r`: the ÷ R); null when off or a source has no trace. A clip in a source is MATH's, and so is a
+// Of the traces shown (`r`: the ÷ R); null when off, a source has no trace, or volts and amperes would be added. A clip in a source is MATH's, and so is a
 // ratio off scale.
-export function chMath(traces: readonly { ch: number; frame: Frame }[], m: ChMath, r: number, view: MathView): Frame | null {
+export function chMath(traces: readonly { ch: number; frame: Frame }[], m: ChMath, r: number, view: MathView, units: readonly Unit[]): Frame | null {
   const of = (ch: number) => traces.find((x) => x.ch === ch)?.frame, a = of(m.a), b = isPairOp(m.op) ? of(m.b) : a;
-  if (m.op === 'OFF' || !a || !b || a.volts.length !== b.volts.length) return null;
+  if (m.op === 'OFF' || !a || !b || a.volts.length !== b.volts.length || unlikeSum(m, units)) return null;
   const n = a.volts.length, start = (view.t0 - a.xorig) / a.xinc, len = view.span / a.xinc;
   const f = m.op === 'DIV' ? ratio(a, b, view.code?.(m.b))
-    : isPairOp(m.op) ? combine(a, b, m.op as keyof typeof COMBINE, m.perR ? r : 1)
+    : isPairOp(m.op) ? combine(a, b, m.op as keyof typeof COMBINE, chPerR(m, units) ? r : 1)
       : ofOne({ ...a, win: { first: 0, end: n, interval: a.xinc, start, len } }, m.op, m.pts, a.xinc);
-  if (m.ac) {
+  if (chAcOn(m, units)) {
     const from = Math.max(0, Math.ceil(start - 1e-6)), to = Math.min(n, Math.floor(start + len + 1e-6) + 1);
     if (from < to) removeMean(f, from, to); else removeMean(f); // none of the trace on screen: all of it
   }

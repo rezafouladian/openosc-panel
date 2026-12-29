@@ -121,9 +121,9 @@ function Pattern({ label, value, bits, most, onSet, setNote }: { label: string; 
 
 // The levels put halfway up the signals shown, offered where one is half a division off it.
 export function LevelsHalfway({ bus }: { bus: SerialBus }) {
-  const { levels } = useTek((s) => s.scope.trig), ch = useTek((s) => s.scope.ch);
+  const { levels } = useTek((s) => s.scope.trig), ch = useTek((s) => s.scope.ch), units = useTek((s) => s.units);
   useTek((s) => s.frameSeq); // the traces live in io
   const to = levelsOf({ ...bus, thr: null }), k = to.findIndex((v, i) => Math.abs(v - levels[i]) > ch[i]?.scale / 2);
   if (k < 0) return null;
-  return <button className="text-xs text-accent hover:underline" onClick={() => patchTekTrig({ levels: to })}>{t('Set halfway up the signal ({v})', { v: fmtVolt(to[k]) })}</button>;
+  return <button className="text-xs text-accent hover:underline" onClick={() => patchTekTrig({ levels: to })}>{t('Set halfway up the signal ({v})', { v: fmtVolt(to[k], units[k]) })}</button>;
 }

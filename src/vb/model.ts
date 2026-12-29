@@ -1,6 +1,7 @@
 // NI VirtualBench (VB-8012 / VB-8034 / VB-8054) facts and conversions. Pure: no I/O, no React.
 // Measured on a VB-8034, firmware 18.0.0f0.
 import { bodeSettle } from '../bodeSweep';
+import type { Unit } from '../device';
 import type { Frame } from '../frame';
 import { lanesCsv, type Logic } from '../lanes';
 import { N_, t } from '../i18n';
@@ -111,6 +112,17 @@ export const TDIVS = [-8, -7, -6, -5, -4, -3, -2, -1, 0].flatMap((e) => [1, 2, 5
 export const VDIVS = [0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5];
 export const rangeFor = (vdiv: number) => vdiv * (DIVS_Y / 2);
 export const PROBES = [1, 10] as const;
+// The device knows ×1 and ×10 alone. A current clamp's ratio is the panel's: the device's probe, and clampOf for what goes to it
+// (÷: range, offset, trigger level).
+export const hwProbe = (probe: number): 1 | 10 => (probe >= 10 ? 10 : 1);
+export const clampOf = (probe: number) => probe / hwProbe(probe);
+// And what comes from it: the volts of a raw answer (its channels `chans`) made the clamp's amperes, by the probe the answer itself names.
+export type Scaled = { VoltageOffsets?: number[]; ProbeAttenuations?: number[] };
+export function clamped<T extends Scaled>(r: T, chans: readonly number[] | undefined, ch: readonly { probe: number }[]): T {
+  const k = (chans ?? []).map((i, j) => { const probe = ch[i]?.probe ?? 1; return clampOf(probe) === 1 ? 1 : probe / (r.ProbeAttenuations?.[j] ?? 1); });
+  if (k.every((x) => x === 1)) return r;
+  return { ...r, VoltageOffsets: k.map((x, j) => (r.VoltageOffsets?.[j] ?? 0) * x), ProbeAttenuations: k.map((x, j) => (r.ProbeAttenuations?.[j] ?? 1) * x) };
+}
 // The bandwidth limit (ConfigureAnalogChannelCharacteristics): 20 MHz, or the full bandwidth (350 MHz on the
 // VB-8034: a value between them reads back as the full one, above it is refused).
 export const BW_LIMIT = 20e6;
@@ -290,8 +302,8 @@ export function readLogic(r: ScopeRead): VbLogic | null {
   return { lines, stamps, lo, hi, t0: (r.LAT0OffsetFromTrigger ?? 0) * 1e-12, dt: (r.LASamplePeriodInTriggerTicks || 1) / TICKS_PER_SECOND };
 }
 
-// The last acquisition as CSV parts (lanes.ts lanesCsv): time, each channel's volts, each line's level.
-export const scopeCsv = (tr: VbTrace[], lg: VbLogic | null) => lanesCsv(tr, lg, digLabel);
+// The last acquisition as CSV parts (lanes.ts lanesCsv): time, each channel's volts or amperes, each line's level.
+export const scopeCsv = (tr: VbTrace[], lg: VbLogic | null, units: readonly Unit[]) => lanesCsv(tr, lg, digLabel, units);
 
 // ---------------------------------------------------------------- generator, supply
 type VbStdShape = 'Sine' | 'Square' | 'Triangle' | 'DC';

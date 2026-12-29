@@ -3,7 +3,7 @@ import { Crosshair, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isPower, measGroups, measSources, shownMeasPicks, toggleMeasPick, useDevice } from './screens';
 import { MeasIcon } from './measIcons';
-import { approxFreq, hasMarks, type MeasKey, type MeasStat, type PowerKey } from '../meas';
+import { approxFreq, hasMarks, type Meas, type MeasKey, type MeasStat, type PowerKey } from '../meas';
 import { stdDev } from '../stats';
 import { fmtStable } from '../format';
 import * as io from '../io';
@@ -244,9 +244,9 @@ function zoyiHint(ch: Src, k: Kind, v: number, fc: { trigSrc: number; qual: stri
   return { hint, approx: ((k === 'freq' || k === 'period') && approxFreq(src)) || coarse !== null };
 }
 
-// Why a picked P, S or PF reads "—", and what to change.
-function powerNote(kinds: Kind[], srcs: MeasSrc[]): string | null {
-  const m = io.shownMeas()[2], ch = m?.weak;
+// Why a picked P, S or PF reads "—", and what to change. m: MATH's readouts.
+export function powerNote(m: Meas | null | undefined, kinds: string[], srcs: MeasSrc[]): string | null {
+  const ch = m?.weak;
   if (!m || m.p === undefined || !kinds.some(isPower)) return null;
   if (Number.isNaN(m.p)) return t('P, S and PF need a whole cycle on screen: use a slower timebase.');
   if (ch === undefined || !kinds.includes('pf')) return null;
@@ -268,7 +268,7 @@ export function MeasTable() {
   });
   if (!meas.some(Boolean)) return <span className="text-muted">{t('No frame yet')}</span>;
   if (!rows.length) return <span className="text-muted">{t('No readout chosen for a channel that is on: pick some with Measure.')}</span>;
-  const note = powerNote(rows.map((x) => x.k), srcs), clipped = ([0, 1] as const).filter((ch) => chans[ch].on && meas[ch]?.clipped);
+  const note = powerNote(io.shownMeas()[2], rows.map((x) => x.k), srcs), clipped = ([0, 1] as const).filter((ch) => chans[ch].on && meas[ch]?.clipped);
   return (
     <div className="overflow-x-auto">
       {hist ? <p className="text-accent" title={t("Statistics, the counter and the FFT stay the held record's")}>{t("History −{back}: values from that frame ({n} points)", { back, n: hist.frames[0].volts.length })}</p>

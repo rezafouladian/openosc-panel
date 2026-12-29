@@ -9,7 +9,7 @@ import { meterLog } from '../../meterLog';
 import { meterSaving } from '../../meterSave';
 import { Recording, REC_MAX } from '../../recording';
 import { addStat, emptyStats, type DmmStats } from '../../stats';
-import { dvmReadingOf, dvmReadQuery, eventCode, type TekDvm, type TekDvmReading } from '../model';
+import { dvmReadingOf, dvmReadQuery, dvmUnit, eventCode, type TekDvm, type TekDvmReading } from '../model';
 import { useTek, type TekState } from '../store';
 import type { TekConn } from './conn';
 
@@ -17,10 +17,10 @@ const get = useTek.getState;
 const set = (p: Partial<TekState>) => get().set(p);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Every reading since the mode or source changed (or Clear), up to REC_MAX; key: the mode and source recorded; dvm: the
+// Every reading since the mode, source or its unit changed (or Clear), up to REC_MAX; key: those recorded; dvm: the
 // DVM's settings it began with.
 export const dvmTrend = { rec: new Recording(), key: '', dvm: get().dvm, stats: emptyStats() as DmmStats };
-const keyOf = (d: TekDvm = get().dvm) => `${d.mode}:${d.src}`;
+const keyOf = (d: TekDvm = get().dvm) => `${d.mode}:${d.src}:${dvmUnit(d.mode, get().units[d.src])}`;
 export const dvmFull = () => dvmTrend.rec.length >= REC_MAX;
 export const dvmLog = meterLog({
   rec: dvmTrend.rec, get: () => get().dvmLog, set: (s) => set({ dvmLog: s }), key: () => keyOf(), full: dvmFull, held: () => get().savedOffer !== null,

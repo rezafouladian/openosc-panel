@@ -1,4 +1,5 @@
 // The SDS scope's trigger and acquisition as text: on the plot, on the folds and in the PNG. Pure.
+import type { Unit } from '../../device';
 import { fmtTime, fmtVolt } from '../../format';
 import { t } from '../../i18n';
 import type { SdsAcqMode, SdsScope } from '../model';
@@ -20,9 +21,11 @@ const LOOKS: Record<SdsTrigType, (tr: SdsTrig) => string> = {
   drop: (tr) => `${t('no edge')} ${SLOPE[tr.slope]} ${fmtTime(tr.t)}`,
   tv: (tr) => `${t('video')} ${tr.std === 'CUST' ? t('Custom') : tr.std}${tr.line ? ` ${t('line {n}', { n: tr.line })}` : ''}`,
 };
-export function triggerText(tr: SdsTrig) {
+// units: what the channels read, V or A.
+export function triggerText(tr: SdsTrig, units: readonly Unit[]) {
   if (tr.type === 'other') return tr.name.toLowerCase() || t('other type');
-  if (tr.src < 0) return tr.src === LINE_SRC ? t('AC line') : t('other source');
-  const level = hasLower(tr.type) ? ` ${fmtVolt(tr.lower)} / ${fmtVolt(tr.level)}` : ` ${fmtVolt(tr.level)}`;
-  return `CH${tr.src + 1} ${LOOKS[tr.type](tr)}${hasLevel(tr) ? `${level} ${tr.coupling}` : ''}`;
+  const hold = tr.type === 'edge' && tr.holdoff ? ` · ${t('holdoff {time}', { time: fmtTime(tr.holdoff) })}` : '';
+  if (tr.src < 0) return (tr.src === LINE_SRC ? t('AC line') : t('other source')) + hold;
+  const unit = units[tr.src], level = hasLower(tr.type) ? ` ${fmtVolt(tr.lower, unit)} / ${fmtVolt(tr.level, unit)}` : ` ${fmtVolt(tr.level, unit)}`;
+  return `CH${tr.src + 1} ${LOOKS[tr.type](tr)}${hasLevel(tr) ? `${level} ${tr.coupling}` : ''}${hold}`;
 }

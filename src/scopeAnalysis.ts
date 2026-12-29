@@ -1,9 +1,10 @@
 // Browser-side analysis for four-channel scopes. A trace carries its physical channel separately from Frame.
 import { IMP_R } from './bodeMath';
 import type { FftSpan, FftWindow } from './fft';
-import { CH_MATH_OFF, chMath, followsView, mathInputs, xyValues, type ChMath, type Frame, type MathView, type XyAxisData } from './frame';
+import type { Unit } from './device';
+import { CH_MATH_OFF, chMath, chPower, followsView, mathInputs, srcUnits, xyValues, type ChMath, type Frame, type MathView, type XyAxisData } from './frame';
 import type { CursorMode, FftScale, XyStyle } from './store';
-import { measureWithMarks, phaseDelay, type Marks, type Meas, type MeasKey } from './meas';
+import { measureWithMarks, phaseDelay, powerOf, type Marks, type Meas, type MeasKey } from './meas';
 
 export const MATH_KEY = 4;
 export type AnalysisState = {
@@ -12,6 +13,9 @@ export type AnalysisState = {
   // The readouts under the plot (`${channel 0–3}:${readout}`, meas.ts MEAS_KEYS; views/MeasPanel.tsx), computed in
   // the browser; measPicking: the picker is open.
   measPicks: string[]; measPicking: boolean;
+  // What each channel reads: V, or A through a current clamp, whose mV/A is a probe ratio (device.ts probeText): only the unit of its
+  // readings, never sent.
+  units: Unit[];
   measMark: string | null; // the pick whose markers the trace shows (meas.ts hasMarks), as the ZOYI's scopeMark
   // MATH: of CH1–CH4 (frame.ts chMath), the panel's own (not the scope's MATH), view-only; mathR: its ÷ R (Ω);
   // mathSeq: bumped as MATH is worked out again from the traces held. The spectrum of a channel (views/ChanFft.tsx).
@@ -24,6 +28,7 @@ export const analysisDefaults = (): AnalysisState => ({
   cur: { a: 0.3, b: 0.7, ya: 0.3, yb: 0.55 },
   measPicks: ['0:freq', '0:vpp', '0:mean', '0:rms', '1:freq', '1:vpp', '2:freq', '2:vpp', '3:freq', '3:vpp'],
   measPicking: false,
+  units: ['V', 'V', 'V', 'V'],
   measMark: null,
   math: CH_MATH_OFF, mathR: IMP_R.initial, mathSeq: 0,
   fft: false, fftSrc: 0, fftWin: 'HANN' as FftWindow, fftScale: 'DBV' as FftScale, fftSpan: 'AUTO' as FftSpan, fftMarkers: false, fftHarm: false,
@@ -67,16 +72,31 @@ export function dropMark(s: Pick<AnalysisState, 'measMark' | 'measPicks' | 'math
   if (!kept) s.set({ measMark: null });
 }
 
-type MathSetup = Pick<AnalysisState, 'math' | 'mathR'>;
+type MathSetup = Pick<AnalysisState, 'math' | 'mathR' | 'units'>;
+// Another MATH, or what the channels read: the statistics start over.
+export const mathChanged = (s: MathSetup, prev: MathSetup) => s.math !== prev.math || s.mathR !== prev.mathR || s.units !== prev.units;
 // Whether held traces need MATH worked out again: another setting of it, or the view moved under one that follows it.
-export const mathStale = (s: MathSetup, prev: MathSetup, moved: boolean) => s.math !== prev.math || s.mathR !== prev.mathR || (moved && followsView(s.math));
+export const mathStale = (s: MathSetup, prev: MathSetup, moved: boolean) => mathChanged(s, prev) || (moved && followsView(s.math));
 
 // A change of operation also works on a stopped trace.
 export function updateMath(data: Omit<Data, 'traces'> & { traces: readonly Trace[] }, view: MathSetup, win: MathView) {
-  const { math, mathR } = view, m = (data.math = math.own ? data.own ?? null : chMath(data.traces, math, mathR, win));
-  if (m) readouts(data, MATH_KEY, m);
-  else data.meas.delete(MATH_KEY);
+  const { math, mathR, units } = view, m = (data.math = math.own ? data.own ?? null : chMath(data.traces, math, mathR, win, units));
+  if (!m) { data.meas.delete(MATH_KEY); return; }
+  readouts(data, MATH_KEY, m);
+  if (chPower(math, units)) Object.assign(data.meas.get(MATH_KEY)!, power(data.traces, math, units));
 }
+// P, S and PF of its two sources. The mean of a power is P: over the record's cut cycles it would read a second, slightly different one.
+function power(traces: readonly Trace[], m: ChMath, units: readonly Unit[]) {
+  const pair = [m.a, m.b].flatMap((ch, k) => traces.filter((x) => x.ch === ch).map((x): Frame => ({ ...x.frame, ch: k as 0 | 1 })));
+  const { weak, ...p } = powerOf(pair, srcUnits(m, units));
+  return { ...p, ...(weak !== undefined && { weak: weak ? m.b : m.a }), ...(Number.isFinite(p.p) && { mean: p.p }) };
+}
+
+// The clamps offered for a current channel, as probe ratios: 1 V/A to 1 mV/A.
+export const CLAMPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+
+// The references whose unit is their channel's now; another is kept, not shown (frame.ts refFits).
+export const shownRefs = (refs: readonly (Frame | null)[], units: readonly Unit[]) => refs.map((r, ch) => (r && (r.unit ?? 'V') === units[ch] ? r : null));
 
 // ---- X-Y: one source against another (0–3 a channel, MATH_KEY MATH), sample by sample, view-only.
 export type XyState = { xy: boolean; xyStyle: XyStyle; xyAxes: { x: number; y: number } };

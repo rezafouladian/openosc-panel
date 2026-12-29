@@ -10,7 +10,8 @@ import { dataReady } from '../deep';
 import { ENUMS } from '../schema';
 import { VbError } from '../thrift';
 import type { VbConn } from './conn';
-import { conns, handles, initArgs, sleep } from './core';
+import { clamped, type Scaled } from '../model';
+import { conns, get, handles, initArgs, sleep } from './core';
 
 const WRONG_ID = -375973;
 const STATUS = ENUMS.LCI_MSO_AcquisitionStatus;
@@ -69,7 +70,9 @@ export async function completed(wanted: () => boolean, slow: () => void): Promis
 }
 
 type Args = Record<string, string | number | boolean>;
-export const zoomReadScope = (args: Args) => zoomCall<ZoomScopeRead>('LCI_MSO_ZoomReadScope', args);
+export const zoomReadScope = async (args: Args) => inUnits(await zoomCall<ZoomScopeRead>('LCI_MSO_ZoomReadScope', args));
+// Through a channel's clamp (model.ts clamped).
+export const inUnits = <T extends Scaled & { Channels?: number[] }>(z: T) => clamped(z, z.Channels, get().scope.ch);
 
 // A zoom read of the record the device holds (also after a Stop) with its ConfigID.
 export async function zoomCall<T>(method: 'LCI_MSO_ZoomReadScope' | 'LCI_MSO_ZoomReadPhosphor', args: Args): Promise<T> {

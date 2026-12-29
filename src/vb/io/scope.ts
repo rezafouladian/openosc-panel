@@ -9,10 +9,11 @@ import { PERSIST_INFINITE } from '../../device';
 import { channelRefs } from '../../lanes';
 import { clamp } from '../../format';
 import type { Frame } from '../../frame';
-import { analyze, mathStale, updateMath } from '../../scopeAnalysis';
+import { analyze, CLAMPS, mathChanged, mathStale, updateMath } from '../../scopeAnalysis';
 import { addTraces, clearPersistence, newPersistence } from '../../persist';
 import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
-import { BW_LIMIT, CHANNEL_NAMES, DIVS_X, MIN_PRETRIGGER, deepRescale, deepWindow, nextTdiv, nextVbZoom, pickRate, PROBES, rangeFor, readLogic, readTraces, scopeCsv, screenWindow, viewOn, TARGET_POINTS, TDIVS, VDIVS, type ScopeRead, type VbLogic, type VbRefs, type VbTrace, type VbZoomAct } from '../model';
+import { BW_LIMIT, CHANNEL_NAMES, clamped, clampOf, DIVS_X, hwProbe, MIN_PRETRIGGER, deepRescale, deepWindow, nextTdiv, nextVbZoom, pickRate, PROBES, rangeFor, readLogic, readTraces, scopeCsv, screenWindow, viewOn, TARGET_POINTS, TDIVS, VDIVS, type ScopeRead, type VbLogic, type VbRefs, type VbTrace, type VbZoomAct } from '../model';
+import { remember, remembered } from '../../viewPrefs';
 import { messagesCsv } from '../../busRows';
 import { busTag, withParallel, type VbDecoded } from '../bus';
 import { serialMessages, type BusDecode } from '../../serialBus';
@@ -28,7 +29,7 @@ import type { VbConn } from './conn';
 import { configure, conns, download, errText, fail, get, handles, initArgs, remote, set, sleep } from './core';
 import { readDevFft } from './fft';
 import { phosphorOn, readPhosphor } from './phosphor';
-import { anyDigital, configureBuses, configureDigital, configureTrigger, fitDigital, readBuses, readDecoded, readDeepLogic, readDigital, readTrigger } from './logic';
+import { anyDigital, configureBuses, configureDigital, configureTrigger, deviceTrig, fitDigital, readBuses, readDecoded, readDeepLogic, readDigital, readTrigger } from './logic';
 
 const REASON = ENUMS.LCI_MSO_TriggerReason;
 const NO_CHANNEL = -375958;
@@ -80,7 +81,7 @@ function persistRecord() {
   addTraces(scopeData.persist, traces, screenWindow(s.scope), s.interp, dt, s.persist === PERSIST_INFINITE ? Infinity : s.persist, true);
 }
 
-export const { freezeRef, clearRef, loadRefCsv } = channelRefs(scopeData, () => set({ refSeq: get().refSeq + 1 }));
+export const { freezeRef, clearRef, loadRefCsv } = channelRefs(scopeData, () => set({ refSeq: get().refSeq + 1 }), () => get().units);
 
 // MATH again from the held traces on a change of its settings (a stopped scope shows it at once too).
 // Its sources: one acquisition, the same time axis.
@@ -137,7 +138,7 @@ useVb.subscribe((s, prev) => {
   if (s.zoom && endsZoom(s, prev)) resetZoom();
   else if (s.zoom && s.zoom === prev.zoom && s.scope.tdiv !== prev.scope.tdiv) set({ zoom: deepRescale(s.scope, s.zoom) }); // the Time/div control
   if (s.run && s.scopeBack) showHistory(0); // Run / Single: back to the held capture until a new one comes
-  if (s.scope !== prev.scope || s.math !== prev.math || s.mathR !== prev.mathR) { resetScopeStats(); statsFresh = true; } // as the ZOYI's: a setting starts them over
+  if (s.scope !== prev.scope || mathChanged(s, prev)) { resetScopeStats(); statsFresh = true; } // as the ZOYI's: a setting starts them over
   if (!s.run && prev.run) persistOf.last = NaN; // the persistence's clock pauses
 });
 useVb.subscribe((s, prev) => { if (!s.run && s.scope.buses !== prev.scope.buses) reParallel(); });
@@ -210,6 +211,7 @@ export async function openScope() {
   const r = await conns.scope!.call<{ InstrumentHandleOut: number }>('LCI_MSO_Initialize', { ...initArgs(), SendDataReadyEvent: false });
   handles.scope = r.InstrumentHandleOut;
   deviceRange.length = 0;
+  keptProbes = clampStart();
   await readScopeCfg();
 }
 
@@ -219,16 +221,31 @@ async function readChannel(i: number): Promise<VbChannel> {
   const at = { InstrumentHandle: handles.scope, Channel: CHANNEL_NAMES[i] };
   const q = await conns.scope!.call<{ ChannelEnabled: boolean; VerticalRange: number; VerticalOffset: number; ProbeAttenuation: number; VerticalCoupling: number }>('LCI_MSO_QueryAnalogChannel', at);
   const k = await conns.scope!.call<{ InputImpedance: number; BandwidthLimit: number }>('LCI_MSO_QueryAnalogChannelCharacteristics', at);
-  const probe = (PROBES as readonly number[]).includes(q.ProbeAttenuation) ? (q.ProbeAttenuation as 1 | 10) : 1;
-  const vdiv = keptVdiv(get().scope.ch[i], probe, q.VerticalRange);
+  const hw = (PROBES as readonly number[]).includes(q.ProbeAttenuation) ? q.ProbeAttenuation : 1;
+  // A clamp's ratio stays while the device's own probe is the one it goes with.
+  const held = keptProbes?.[i] ?? get().scope.ch[i].probe, probe = hwProbe(held) === hw ? held : hw, e = clampOf(probe);
+  const vdiv = keptVdiv(get().scope.ch[i], probe, q.VerticalRange * e);
   deviceRange[i] = { vdiv, probe, range: q.VerticalRange };
   const bwLimit = k.BandwidthLimit <= BW_LIMIT * 1.01;
   if (!bwLimit) fullBw = Math.max(fullBw, k.BandwidthLimit);
   return {
-    on: q.ChannelEnabled, probe, coup: q.VerticalCoupling === ENUMS.LCI_MSO_Coupling.AC ? 'AC' : 'DC', vdiv, offsetDiv: -q.VerticalOffset / vdiv,
+    on: q.ChannelEnabled, probe, coup: q.VerticalCoupling === ENUMS.LCI_MSO_Coupling.AC ? 'AC' : 'DC', vdiv, offsetDiv: (-q.VerticalOffset * e) / vdiv,
     imp: k.InputImpedance === ENUMS.LCI_MSO_InputImpedance.k50Ohms ? 50 : 1e6, bwLimit,
   };
 }
+
+// The clamps of the current channels, kept in the browser as the device knows none; null once they are in the store.
+const CLAMP_KEY = 'openosc-panel-vb-clamps';
+let keptProbes: (number | null)[] | null = null;
+const clampStart = () => remembered<{ clamps: (number | null)[] }>(CLAMP_KEY, (s) => {
+  const v: unknown[] = Array.isArray(s.clamps) ? s.clamps : [];
+  return { clamps: get().units.map((u, i) => (u === 'A' && CLAMPS.includes(v[i] as number) ? (v[i] as number) : null)) };
+}).clamps;
+useVb.subscribe((s, prev) => {
+  if (s.link !== 'connected' || (s.scope.ch === prev.scope.ch && s.units === prev.units)) return;
+  const of = ({ units, scope }: VbState) => scope.ch.map((c, i) => (units[i] === 'A' ? c.probe : null));
+  if (`${of(s)}` !== `${of(prev)}`) remember(CLAMP_KEY, { clamps: of(s) });
+});
 
 // The full bandwidth, as a channel without the limit reads it (0 until one does: the VB-8034 takes 0 as full too).
 let fullBw = 0;
@@ -260,7 +277,8 @@ async function readScopeCfg() {
   const tm = await c.call<{ SampleRate: number; AcquisitionTime: number; PretriggerTime: number }>('LCI_MSO_QueryTiming', { InstrumentHandle: h });
   const p: Partial<VbScope> = { ch, ...timebaseOf(tm.AcquisitionTime, tm.PretriggerTime) };
   set({ timing: { rate: tm.SampleRate, points: Math.round(tm.SampleRate * tm.AcquisitionTime) } });
-  const trig = await readTrigger(get().scope.trig);
+  keptProbes = null;
+  const trig = await readTrigger(get().scope.trig, ch);
   if (trig) p.trig = trig;
   p.dig = await readDigital();
   p.buses = await readBuses();
@@ -315,8 +333,8 @@ async function configureChannel(i: number, a: VbChannel | undefined, b: VbChanne
 
 // `putBack`: the settings from before put back whole (configureScope(null, …)), not a change made in the panel.
 const chanArgs = (i: number, c: VbChannel, putBack: boolean) => ({
-  InstrumentHandle: handles.scope, Channel: CHANNEL_NAMES[i], EnableChannel: c.on, VerticalRange: rangeOf(i, c, putBack), VerticalOffset: -c.offsetDiv * c.vdiv,
-  ProbeAttenuation: c.probe === 10 ? 'k10x' : 'k1x', VerticalCoupling: c.coup,
+  InstrumentHandle: handles.scope, Channel: CHANNEL_NAMES[i], EnableChannel: c.on, VerticalRange: rangeOf(i, c, putBack), VerticalOffset: (-c.offsetDiv * c.vdiv) / clampOf(c.probe),
+  ProbeAttenuation: hwProbe(c.probe) === 10 ? 'k10x' : 'k1x', VerticalCoupling: c.coup,
 });
 
 // Each channel's range as read (readChannel), and the V/div and probe the panel showed for it. Another program may
@@ -329,7 +347,7 @@ function rangeOf(i: number, c: VbChannel, putBack: boolean) {
   const r = deviceRange[i];
   if (putBack && r && r.vdiv === c.vdiv && r.probe === c.probe) return r.range;
   if (!putBack) deviceRange[i] = undefined;
-  return rangeFor(c.vdiv);
+  return rangeFor(c.vdiv) / clampOf(c.probe);
 }
 
 // Auto's wait for a trigger before it acquires without one: the daemon's own choice (0) is ~0.5 s on the live
@@ -361,7 +379,7 @@ async function configureScope(a: VbScope | null, b: VbScope) {
   for (let i = 0; i < (get().info?.channels ?? 4); i++) await configureChannel(i, a?.ch[i], b.ch[i], !a);
   await configureTiming(a, b);
   if (differs(a?.dig, b.dig)) await configureDigital(a?.dig ?? null, b.dig);
-  if (differs(a?.trig, b.trig)) await configureTrigger(b.trig);
+  if (differs(a && deviceTrig(a), deviceTrig(b))) await configureTrigger(deviceTrig(b));
   if (differs(a?.buses, b.buses)) await configureBuses(a?.buses ?? null, b.buses);
   await readScopeCfg().catch((e) => fail(errText(e)));
 }
@@ -485,7 +503,7 @@ let statsFresh = false;
 
 // The last acquisition's whole record (model.ts scopeCsv).
 export function exportScopeCsv() {
-  const parts = scopeCsv(scopeData.traces, scopeData.logic);
+  const parts = scopeCsv(scopeData.traces, scopeData.logic, get().units);
   if (parts) download(`virtualbench-scope-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));
 }
 
@@ -513,7 +531,7 @@ async function capture(alive: () => boolean, gen: number): Promise<ScopeRead | n
   if (get().stat === 'STOP') set({ stat: 'ARM' });
   for (;;) {
     const r = await c.call<ScopeRead>('LCI_MSO_Read', { InstrumentHandle: h }, READ_MS);
-    if (!r.TimedOut) return r;
+    if (!r.TimedOut) return clamped(r, r.ScopeChannels, get().scope.ch);
     if (get().stat !== 'ARM') set({ stat: 'ARM' });
     if (!alive() || !get().run || cfgGen !== gen) return disarm();
   }

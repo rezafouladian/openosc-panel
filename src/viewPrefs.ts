@@ -4,7 +4,7 @@ import { IMP_R } from './bodeMath';
 import { PERSISTENCES } from './device';
 import { FFT_WINDOWS } from './fft';
 import { CH_MATH_OFF, INTERPS, MATH_PTS, type ChMath } from './frame';
-import { MEAS_KEYS } from './meas';
+import { MEAS_KEYS, POWER_KEYS } from './meas';
 import type { AnalysisState } from './scopeAnalysis';
 import { CURSOR_MODES, FFT_SCALES } from './store';
 
@@ -39,13 +39,16 @@ function math(v: unknown): ChMath | undefined {
   if (!isObj(v)) return undefined;
   return { ...CH_MATH_OFF, ...parseFields<Pick<ChMath, 'a' | 'b' | 'perR' | 'pts' | 'ac'>>(v, { a: oneOf(CHANNELS), b: oneOf(CHANNELS), perR: flag, pts: oneOf(MATH_PTS), ac: flag }) };
 }
-// `${source 0–3 a channel, 4 MATH}:${readout}`
-const isPick = (p: unknown): p is string => typeof p === 'string' && /^[0-4]:/.test(p) && (MEAS_KEYS as readonly string[]).includes(p.slice(2));
+// `${source 0–3 a channel, 4 MATH}:${readout}`; a power's are MATH's.
+const isPick = (p: unknown): p is string => typeof p === 'string' && /^[0-4]:/.test(p)
+  && ((MEAS_KEYS as readonly string[]).includes(p.slice(2)) || (p[0] === '4' && (POWER_KEYS as readonly string[]).includes(p.slice(2))));
+const isUnit = (u: unknown) => u === 'V' || u === 'A';
 
-type AnalysisView = Pick<AnalysisState, 'cursors' | 'measPicks' | 'math' | 'mathR' | 'fftSrc' | 'fftWin' | 'fftScale' | 'fftSpan' | 'fftMarkers' | 'fftHarm'>;
+type AnalysisView = Pick<AnalysisState, 'cursors' | 'measPicks' | 'units' | 'math' | 'mathR' | 'fftSrc' | 'fftWin' | 'fftScale' | 'fftSpan' | 'fftMarkers' | 'fftHarm'>;
 export const ANALYSIS_VIEW: Fields<AnalysisView> = {
   cursors: oneOf(CURSOR_MODES),
   measPicks: (v) => (Array.isArray(v) ? [...new Set(v.filter(isPick))] : undefined),
+  units: (v) => (Array.isArray(v) && v.length === CHANNELS.length && v.every(isUnit) ? v : undefined),
   math,
   mathR: ohms,
   fftSrc: oneOf(CHANNELS),

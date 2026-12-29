@@ -29,11 +29,11 @@ type Note = (n: string | null) => void;
 type P = { tr: SdsTrig; setNote: Note };
 
 export function SdsTriggerFold({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  const scope = useSds((s) => s.scope), tr = scope.trig, [note, setNote] = useState<string | null>(null), hint = HINT[tr.type];
+  const scope = useSds((s) => s.scope), units = useSds((s) => s.units), tr = scope.trig, [note, setNote] = useState<string | null>(null), hint = HINT[tr.type];
   const types = [...(Object.keys(TYPES) as SdsTrigType[]).map((id) => ({ id: id as SdsTrig['type'], label: t(TYPES[id]) })), ...(tr.type === 'other' ? [{ id: 'other' as const, label: tr.name || t('Other') }] : [])];
   const pick = (type: SdsTrig['type']) => { setNote(null); if (type !== 'other') patchSdsTrig(withType(tr, type, scope.ch.map((c) => c.on))); };
   return (
-    <Fold title={t('Trigger')} summary={triggerText(tr)} {...{ open, onToggle }}>
+    <Fold title={t('Trigger')} summary={triggerText(tr, units)} {...{ open, onToggle }}>
       <div className="space-y-3">
         <Row label={t('Type')}><Select label={t('Trigger type')} value={tr.type} options={types} onChange={pick} /></Row>
         {hint && <p className="text-xs text-muted">{t(hint)}</p>}
@@ -83,9 +83,9 @@ function Limit({ tr, setNote }: P) {
 }
 
 function Levels({ scope }: { scope: SdsScope }) {
-  const tr = scope.trig, range = levelRange(scope), two = hasLower(tr.type);
+  const units = useSds((s) => s.units), tr = scope.trig, range = levelRange(scope), two = hasLower(tr.type);
   const field = (id: 'level' | 'lower', label?: string) =>
-    <LevelField key={id} label={label} {...range} step={range.step / 2} value={tr[id]} color={CH_COLOR[tr.src]} onChange={(v) => patchSdsTrig(levelPatch(scope, id, v))} />;
+    <LevelField key={id} unit={units[tr.src]} label={label} {...range} step={range.step / 2} value={tr[id]} color={CH_COLOR[tr.src]} onChange={(v) => patchSdsTrig(levelPatch(scope, id, v))} />;
   return <>
     {two ? [field('level', t('Upper level')), field('lower', t('Lower level'))] : field('level')}
     <Row label={t('Coupling')}><Seg size="xs" value={tr.coupling} options={['DC', 'AC', 'HFREJ', 'LFREJ'].map((id) => ({ id, label: id }))} onChange={(coupling) => patchSdsTrig({ coupling })} /></Row>

@@ -41,7 +41,7 @@ const off = MATH_INITIAL, wave: TekMathSet = { ...off, on: true, expr: 'CH1+CH3'
   assert.equal(asExpr('CH1+'.repeat(50)).length, 128);
   assert.deepEqual(exprChannels('CH3*CH1+CH3-REF2'), [2, 0]);
   const own = { op: 'ADD', a: 0, b: 1, own: { expr: 'CH3', unit: 'V/s' } } as const;
-  assert.deepEqual([mathInputs(own), chMathUnit({ ...own, perR: true })], [[], 'V/s'], 'it needs no trace of the panel\'s');
+  assert.deepEqual([mathInputs(own), chMathUnit({ ...own, perR: true }, ['V', 'V', 'V', 'V'])], [[], 'V/s'], 'it needs no trace of the panel\'s');
 }
 // ---------------------------------------------------------------- the preambles, as read live
 {

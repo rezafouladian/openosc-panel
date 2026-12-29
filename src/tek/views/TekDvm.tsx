@@ -41,6 +41,7 @@ export function TekDvmView() {
 const MODE_LABEL: Record<TekDvmMode, string> = { OFF: N_('Off'), DC: N_('DC'), ACRMS: N_('AC RMS'), ACDCRMS: N_('AC+DC RMS'), FREQUENCY: N_('Frequency') };
 const MODES: TekDvmMode[] = [...DVM_MODES.map((m) => m.id), 'OFF'];
 
+const unitNow = (s: TekState) => dvmUnit(s.dvm.mode, s.units[s.dvm.src]);
 const dvmName = (d: TekDvm) => `${t(MODE_LABEL[d.mode])} CH${d.src + 1}`;
 function SavedNotice() {
   const offer = useTek((s) => s.savedOffer);
@@ -53,7 +54,7 @@ function SavedNotice() {
 function Readout() {
   const d = useTek((s) => s.dvm), r = useTek((s) => s.dvmReading), note = useTek((s) => s.dvmNote), ranging = useTek((s) => s.dvmRanging), paused = useTek((s) => s.dvmPaused);
   useTek((s) => s.dvmCount);
-  const unit = dvmUnit(d.mode), live = d.mode !== 'OFF' && r?.v != null && !ranging && !paused, pip = pipOf(useTek.getState(), live);
+  const unit = useTek(unitNow), live = d.mode !== 'OFF' && r?.v != null && !ranging && !paused, pip = pipOf(useTek.getState(), live);
   return (
     <Panel title={d.mode === 'OFF' ? t('Multimeter') : t(MODE_LABEL[d.mode])} right={<Badges live={live} />}>
       {d.mode === 'OFF'
@@ -67,8 +68,8 @@ function Readout() {
 }
 
 // The picture-in-picture window around the reading.
-function pipOf({ dvm: d, dvmReading: r, dvmNote: note, dvmRanging: ranging, dvmPaused: paused, dvmLog: { phase } }: TekState, live: boolean): MeterPip {
-  const off = d.mode === 'OFF', facts = pipFacts(r?.freq != null ? [si(r.freq, 'Hz', 5)] : [], dvmTrend.stats, (x) => si(x, dvmUnit(d.mode)));
+function pipOf({ units, dvm: d, dvmReading: r, dvmNote: note, dvmRanging: ranging, dvmPaused: paused, dvmLog: { phase } }: TekState, live: boolean): MeterPip {
+  const off = d.mode === 'OFF', facts = pipFacts(r?.freq != null ? [si(r.freq, 'Hz', 5)] : [], dvmTrend.stats, (x) => si(x, dvmUnit(d.mode, units[d.src])));
   return {
     title: off ? t('Multimeter') : dvmName(d), tags: meterTags({ auto: d.auto, phase, ranging, paused, live }), data: r, frozen: paused || off,
     rows: off ? [] : note ? [{ parts: t('The scope says: {note}', { note }).split(' '), sep: ' ', color: colors().amber }, facts] : [facts],
@@ -88,7 +89,7 @@ function Badges({ live }: { live: boolean }) {
 // None while auto range moves the V/div (clipped).
 const readingNow = (s: TekState) => (s.dvmRanging ? null : (s.dvmReading?.v ?? null));
 // AC RMS: the reading's dB level and its settings (views/DbLevel.tsx).
-const Db = dbViews(() => useTek((s) => s.dvm.mode === 'ACRMS'), () => useTek(readingNow), () => useTek((s) => s.dbRef), (dbRef) => useTek.getState().set({ dbRef }));
+const Db = dbViews(() => useTek((s) => s.dvm.mode === 'ACRMS' && unitNow(s) === 'V'), () => useTek(readingNow), () => useTek((s) => s.dbRef), (dbRef) => useTek.getState().set({ dbRef }));
 
 function BigValue({ r, unit, live, small, pip }: { r: TekDvmReading | null; unit: string; live: boolean; small?: boolean; pip?: MeterPip }) {
   return <MeterBigValue small={small} pip={pip} value={r?.v ?? null} over={false} unit={unit} live={live} digits={unit === 'Hz' ? 5 : DIGITS} />;
@@ -105,7 +106,7 @@ function ReadoutNote({ note, ranging, waiting }: { note: string | null; ranging:
 // ---------------------------------------------------------------- trend: the line (gaps: no value, ranging, paused) or
 // the distribution, one bar per count of the readout's last digit
 function Trend() {
-  const count = useTek((s) => s.dvmCount), unit = useTek((s) => dvmUnit(s.dvm.mode)), center = useTek((s) => s.dvmReading?.v ?? 0);
+  const count = useTek((s) => s.dvmCount), unit = useTek(unitNow), center = useTek((s) => s.dvmReading?.v ?? 0);
   const paused = useTek((s) => s.dvmPaused), offered = useTek((s) => s.savedOffer !== null), lsd = useTek((s) => dvmTrend.stats.lsd || s.dvmReading?.lsd || 1e-3);
   return <MeterTrendViews rec={dvmTrend.rec} count={count} log={dvmLog} logState={useTek((s) => s.dvmLog)} still={paused || dvmFull()} unit={unit} center={center} stats={dvmTrend.stats}
     lsd={lsd} digits={DIGITS} manual={null}
@@ -115,7 +116,7 @@ function Trend() {
 // ---------------------------------------------------------------- statistics: the panel's, then the scope's own
 function Statistics() {
   useTek((s) => s.dvmCount);
-  const unit = useTek((s) => dvmUnit(s.dvm.mode)), r = useTek((s) => s.dvmReading);
+  const unit = useTek(unitNow), r = useTek((s) => s.dvmReading);
   return (
     <MeterStats stats={dvmTrend.stats} fmt={(x) => si(x, unit)}>
       <p className="mt-4 mb-2 text-xs text-muted">{t('The scope\'s own: its history, and the minimum and maximum since the mode or source changed or Clear')}</p>
@@ -169,7 +170,7 @@ function InputPanel() {
 }
 
 function RecordPanel() {
-  const unit = useTek((s) => dvmUnit(s.dvm.mode)), paused = useTek((s) => s.dvmPaused), off = useTek((s) => s.dvm.mode === 'OFF');
+  const unit = useTek(unitNow), paused = useTek((s) => s.dvmPaused), off = useTek((s) => s.dvm.mode === 'OFF');
   const log = useTek((s) => s.dvmLog), value = useTek(readingNow);
   useTek((s) => s.dvmCount); // re-render per reading
   return (
@@ -186,7 +187,7 @@ function RecordPanel() {
 // Its reading in a line: folded, and in the PNG. Empty: off, paused, or no value.
 export function dvmText(s: TekState) {
   const v = s.dvm.mode === 'OFF' || s.dvmPaused ? null : readingNow(s);
-  return v === null ? '' : `${dvmName(s.dvm)} ${si(v, dvmUnit(s.dvm.mode), s.dvm.mode === 'FREQUENCY' ? 5 : DIGITS)}`;
+  return v === null ? '' : `${dvmName(s.dvm)} ${si(v, unitNow(s), s.dvm.mode === 'FREQUENCY' ? 5 : DIGITS)}`;
 }
 
 // The DVM as a small panel over the scope's settings, as the scope's own screen shows it beside the traces: the reading, its
@@ -209,13 +210,13 @@ export function TekDvmFold() {
 }
 
 function SmallReadout() {
-  const mode = useTek((s) => s.dvm.mode), r = useTek((s) => s.dvmReading), note = useTek((s) => s.dvmNote), ranging = useTek((s) => s.dvmRanging), paused = useTek((s) => s.dvmPaused);
+  const unit = useTek(unitNow), r = useTek((s) => s.dvmReading), note = useTek((s) => s.dvmNote), ranging = useTek((s) => s.dvmRanging), paused = useTek((s) => s.dvmPaused);
   const none = (r?.v ?? null) === null, live = !none && !ranging && !paused;
   return (
     <div>
       <SmallMeterHead badges={<Badges live={live} />} paused={paused} resume={() => pauseDvm(false)} />
-      <BigValue small r={r} unit={dvmUnit(mode)} live={live} />
-      {r && <Extremes r={r} unit={dvmUnit(mode)} />}
+      <BigValue small r={r} unit={unit} live={live} />
+      {r && <Extremes r={r} unit={unit} />}
       <ReadoutNote note={note} ranging={ranging} waiting={!paused && none} />
     </div>
   );

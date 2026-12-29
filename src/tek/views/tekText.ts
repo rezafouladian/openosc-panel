@@ -1,11 +1,12 @@
 // The Tektronix scope's settings as text on the plot: the timebase line, the trigger with the scope's run state (the
 // corner of its own screen; shown as the VirtualBench's TRIG, ARM, AUTO, STOP), and the channels' labels with their edge marks. Pure.
+import { probeText, type Unit } from '../../device';
 import { t } from '../../i18n';
 import { fmtTime, fmtVolt } from '../../format';
 import type { RunState } from '../../views/ScopeRun';
 import { DIVS_X, recordWindow, thrGroup, zoomFactor, type TekAcqMode, type TekChannel, type TekDig, type TekRecord, type TekScope } from '../model';
 import { idBits, patternText, wordBits, type TekBusTrig } from '../busTrig';
-import { DIG_SRC, hasUpper, isDigSrc, srcName, type TekTrig, type TekTrigType } from '../trig';
+import { DIG_SRC, hasUpper, HOLDOFF, isDigSrc, srcName, type TekTrig, type TekTrigType } from '../trig';
 
 import { fmtPoints, fmtRate } from '../../views/channelText';
 export { fmtPoints, fmtRate, cursorCells, edgeMark } from '../../views/channelText';
@@ -37,10 +38,11 @@ const LOOKS: Partial<Record<TekTrigType, (tr: TekTrig) => string>> = {
   video: ({ video }) => `${t('video')} ${video.std === 'NTS' ? 'NTSC' : video.std}`,
 };
 // A line's level: its group's threshold (dig).
-const levelText = (tr: TekTrig, dig: TekDig) => {
+const levelText = (tr: TekTrig, dig: TekDig, units: readonly Unit[]) => {
   if (tr.src < 0 || tr.type === 'video') return '';
   if (isDigSrc(tr.src)) return ` ${fmtVolt(dig.thr[thrGroup(tr.src - DIG_SRC)])}`;
-  return ` ${fmtVolt(tr.levels[tr.src])}${hasUpper(tr.type) ? ` / ${fmtVolt(tr.uppers[tr.src])}` : ''}`;
+  const unit = units[tr.src];
+  return ` ${fmtVolt(tr.levels[tr.src], unit)}${hasUpper(tr.type) ? ` / ${fmtVolt(tr.uppers[tr.src], unit)}` : ''}`;
 };
 // The pattern's inputs that count ("CH1=1 D3=0"), and its clock.
 const logicText = ({ inputs, clk, edge }: TekTrig['logic']) =>
@@ -56,11 +58,14 @@ function busText({ bus, cond }: TekBusTrig) {
   const data = `${QUAL[cond.qual]}${words(cond.data)}${range ? `…${words(cond.hi)}` : ''}`;
   return [kind, ...(on === 'data' ? [] : [`ID ${patternText(cond.id, idBits(bus, cond.ext))}`]), ...(on === 'id' ? [] : [data])].join(' ');
 }
-export function trigText(tr: TekTrig, dig: TekDig, bus: TekBusTrig): string {
+// units: what the channels read. The holdoff once it is past the scope's least.
+export const trigText = (tr: TekTrig, dig: TekDig, bus: TekBusTrig, units: readonly Unit[]) =>
+  lookText(tr, dig, bus, units) + (tr.holdoff > HOLDOFF.lo * 1.01 ? ` · ${t('holdoff {time}', { time: fmtTime(tr.holdoff) })}` : '');
+function lookText(tr: TekTrig, dig: TekDig, bus: TekBusTrig, units: readonly Unit[]): string {
   if (tr.type === 'logic') return logicText(tr.logic);
   if (tr.type === 'sethold') return `${t('setup/hold')} ${srcName(tr.sethold.clk)} ${SLOPE[tr.sethold.edge]} ${tr.sethold.data}`.trim();
   if (tr.type === 'bus') return busText(bus);
-  return tr.src === -1 ? t('other source') : `${tr.src < 0 ? t('AC line') : srcName(tr.src)} ${LOOKS[tr.type]!(tr)}${levelText(tr, dig)}`;
+  return tr.src === -1 ? t('other source') : `${tr.src < 0 ? t('AC line') : srcName(tr.src)} ${LOOKS[tr.type]!(tr)}${levelText(tr, dig, units)}`;
 }
 
 // How the points are made, with the captures an average or an envelope takes.
@@ -79,8 +84,10 @@ export function runState(state: string, run: TekScope['run']): RunState | null {
   return null;
 }
 
+// Its probe as a ratio: 10 for a gain of 0.1.
+export const probeOf = (c: Pick<TekChannel, 'probeGain'>) => +(1 / c.probeGain).toPrecision(3);
 // A channel's label: its name on the scope, V/div, coupling, the probe; what is not the default besides (50 Ω, a bandwidth limit, an offset, inverted, a deskew).
-export function chLabel(i: number, c: TekChannel, fullBw: number) {
-  const extra = [c.term < 1000 && '50 Ω', c.bw < fullBw * 0.999 && `BW ${+(c.bw / 1e6).toPrecision(3)} MHz`, c.offset && t('offset {v}', { v: fmtVolt(c.offset) }), c.inv && t('inverted'), c.deskew && t('deskew {t}', { t: fmtTime(c.deskew) })].filter(Boolean);
-  return [`CH${i + 1}${c.label && ` “${c.label}”`} ${fmtVolt(c.scale)}/div ${c.coupling} ×${+(1 / c.probeGain).toPrecision(3)}`, ...extra].join(' · ');
+export function chLabel(i: number, c: TekChannel, fullBw: number, unit: Unit) {
+  const extra = [c.term < 1000 && '50 Ω', c.bw < fullBw * 0.999 && `BW ${+(c.bw / 1e6).toPrecision(3)} MHz`, c.offset && t('offset {v}', { v: fmtVolt(c.offset, unit) }), c.inv && t('inverted'), c.deskew && t('deskew {t}', { t: fmtTime(c.deskew) })].filter(Boolean);
+  return [`CH${i + 1}${c.label && ` “${c.label}”`} ${fmtVolt(c.scale, unit)}/div ${c.coupling} ${probeText(probeOf(c), unit)}`, ...extra].join(' · ');
 }

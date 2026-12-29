@@ -23,7 +23,7 @@ import { FakeMath } from './tek-fake-math.mts';
 import { FakeTrig } from './tek-fake-trig.mts';
 import { FakeRf } from './tek-fake-rf.mts';
 
-type Ch = { on: boolean; scale: number; pos: number; offset: number; coupling: string; bw: number; term: number; gain: number; inv: boolean; deskew: number; label: string };
+type Ch = { on: boolean; scale: number; pos: number; offset: number; coupling: string; bw: number; term: number; gain: number; inv: boolean; deskew: number; label: string; yunit: string };
 const FULL_BW = 1e9;
 const MIN_XINCR = 2e-10; // 5 GS/s
 const RECORD_LENGTHS = [1000, 10_000, 100_000, 1_000_000, 5_000_000, 10_000_000];
@@ -70,7 +70,7 @@ function header(path: string) {
 const ACQ_NAME: Record<string, string> = { SAMPLE: 'Sample', PEAKDETECT: 'Pk Detect', HIRES: 'Hi Res', AVERAGE: 'Average', ENVELOPE: 'Envelope' };
 
 export class FakeTek {
-  ch: Ch[] = [0, 1, 2, 3].map((k) => ({ on: k === 0, scale: k === 0 ? 1 : 0.2, pos: 0, offset: 0, coupling: 'DC', bw: FULL_BW, term: 1e6, gain: k === 0 ? 0.1 : 1, inv: false, deskew: 0, label: '' }));
+  ch: Ch[] = [0, 1, 2, 3].map((k) => ({ on: k === 0, scale: k === 0 ? 1 : 0.2, pos: 0, offset: 0, coupling: 'DC', bw: FULL_BW, term: 1e6, gain: k === 0 ? 0.1 : 1, inv: false, deskew: 0, label: '', yunit: 'V' }));
   horiz = { scale: 4e-4, delayOn: true, delay: 0, pos: 50, recLen: 10_000 };
   trig = new FakeTrig(); // scripts/tek-fake-trig.mts
   busTrig = new FakeBusTrig(); // scripts/tek-fake-bustrig.mts
@@ -126,6 +126,8 @@ export class FakeTek {
   // dutFc: with the AFG on, CH2 is its sine through an RC low-pass of this corner (Hz; 0: the 10 kHz sine), for the Bode sweep.
   dutFc = 0;
   bus: Played | null = null; // bus traffic in place of its own signals
+  // At the probe's tip as the gain set makes it (CH1 has a 10X probe, the others none).
+  private read(k: number, c: Ch, t: number) { return this.signal(k, t) * ((k === 0 ? 0.1 : 1) / c.gain); }
   signal(k: number, t: number) {
     const level = playedAt(this.bus, k, t);
     if (level !== undefined) return VOLTS * level;
@@ -253,7 +255,7 @@ export class FakeTek {
     const n = 100_000, span = 0.02, x: number[] = new Array(n);
     let sum = 0, sq = 0, mn = Infinity, mx = -Infinity;
     for (let i = 0; i < n; i++) {
-      const raw = this.signal(d.src, (i / n) * span) * (c.inv ? -1 : 1);
+      const raw = this.read(d.src, c, (i / n) * span) * (c.inv ? -1 : 1);
       mn = Math.min(mn, raw); mx = Math.max(mx, raw);
       const v = Math.min(hi, Math.max(lo, raw));
       x[i] = v; sum += v; sq += v * v;
@@ -388,7 +390,7 @@ export class FakeTek {
       [/^CH([1-4]):COUP(?:LING)?$/, (m) => c(m).coupling, (m, a) => { c(m).coupling = a.toUpperCase().startsWith('AC') ? 'AC' : 'DC'; }],
       [/^CH([1-4]):BAN(?:DWIDTH)?$/, (m) => f(c(m).bw), (m, a) => { const v = /^FUL/i.test(a) ? FULL_BW : num(a); c(m).bw = v >= FULL_BW ? FULL_BW : v > 20e6 ? 250e6 : 20e6; }],
       [/^CH([1-4]):TER(?:MINATION)?$/, (m) => f(c(m).term), (m, a) => { c(m).term = /^FIF/i.test(a) || num(a) < 1000 ? 50 : 1e6; }],
-      [/^CH([1-4]):PRO(?:BE)?:GAIN$/, (m) => f(c(m).gain), null],
+      [/^CH([1-4]):PRO(?:BE)?:GAIN$/, (m) => f(c(m).gain), (m, a) => { const ch = c(m), g = num(a); ch.scale *= ch.gain / g; ch.offset *= ch.gain / g; ch.gain = g; }],
       // As measured (2026-12-23): the deskew ±125 ns in 40 ps steps, a label's first 32 characters, its quotes doubled.
       [/^CH([1-4]):INV(?:ERT)?$/, (m) => (c(m).inv ? '1' : '0'), (m, a) => { c(m).inv = onOff(a); }],
       [/^CH([1-4]):DESK(?:EW)?$/, (m) => f(c(m).deskew), (m, a) => { c(m).deskew = Math.round(Math.min(125e-9, Math.max(-125e-9, num(a))) / 40e-12) * 40e-12; }],
@@ -470,11 +472,11 @@ export class FakeTek {
     if (k < 0 || !this.ch[k].on) return this.inactive();
     const c = this.held.ch[k];
     // The s/div named is a tenth of the record (live: 10 k points at 40 ns/div: "200.0ns/div").
-    const id = `"Ch${k + 1}, ${c.coupling} coupling, ${eng(c.scale)}V/div, ${eng(this.recSpan() / 10)}s/div, ${this.held.horiz.recLen} points, ${ACQ_NAME[this.held.mode]} mode"`;
+    const id = `"Ch${k + 1}, ${c.coupling} coupling, ${eng(c.scale)}${c.yunit}/div, ${eng(this.recSpan() / 10)}s/div, ${this.held.horiz.recLen} points, ${ACQ_NAME[this.held.mode]} mode"`;
     const [bin, lin, tim] = this.verbose ? ['BINARY', 'LINEAR', 'TIME'] : ['BIN', 'LINEA', 'TIM'];
     const two = this.data.width === 2 ? 256 : 1; // 2 bytes: the 8-bit code is the upper one
     return [String(this.data.width), String(8 * this.data.width), bin, 'RI', 'MSB', id, String(this.points()), this.pairs() ? 'ENV' : 'Y', lin, '"s"', this.xincr().toExponential(4), this.xzero().toExponential(4), '0',
-      '"V"', (this.ymult(c) / two).toExponential(4), String(c.pos * 25 * two), c.offset.toExponential(4), tim, 'ANALOG', '0.0E+0', '0.0E+0', '0.0E+0'].join(';');
+      `"${c.yunit}"`, (this.ymult(c) / two).toExponential(4), String(c.pos * 25 * two), c.offset.toExponential(4), tim, 'ANALOG', '0.0E+0', '0.0E+0', '0.0E+0'].join(';');
   }
 
   // The digital collection (as the MDO3104's, 2 ms/div: "Digital, unknown coupling, 2.000ms/div, 100000 points,
@@ -531,7 +533,7 @@ export class FakeTek {
     const out = new Uint8Array(two ? 2 * n : n), view = new DataView(out.buffer);
     for (let i = 0; i < n; i++) {
       // Inverted: turned over about the position; the preamble does not tell. Deskewed: that much earlier.
-      const at = ((c.inv ? -1 : 1) * (this.signal(k, x0 + this.held.shift + c.deskew + i * dx) - c.offset)) / y + c.pos * 25 + (i % 2 ? spread : -spread); // as the MDO3104: position 2 div, 0 V → code 50
+      const at = ((c.inv ? -1 : 1) * (this.read(k, c, x0 + this.held.shift + c.deskew + i * dx) - c.offset)) / y + c.pos * 25 + (i % 2 ? spread : -spread); // as the MDO3104: position 2 div, 0 V → code 50
       // High resolution and averages keep a fraction of a code: only 2 bytes carry it, one byte is cut down to whole codes.
       const code = Math.max(-128, Math.min(127, fine ? (two ? Math.round(at * 256) / 256 : Math.floor(at)) : Math.round(at)));
       if (two) view.setInt16(2 * i, code * 256); else view.setInt8(i, code);

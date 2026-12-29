@@ -45,8 +45,8 @@ export function serveLines(socket: Socket, answer: (cmd: string) => string, wait
 }
 
 // The browser's WebSocket as a page the bridge served would have it: its own origin (Node's sends none unless told).
+const Plain = globalThis.WebSocket; // Node's own, however many simulators a check connects to in turn
 export function pageSocket(bridge: string) {
-  const Plain = globalThis.WebSocket;
   return class extends Plain {
     constructor(url: string | URL, origin = `http://${bridge}`) { super(url, { headers: { origin } } as never); }
   } as typeof WebSocket;

@@ -22,7 +22,7 @@ const withCh1 = (p: Partial<TekScope['ch'][number]>): TekScope => ({ ...base, ch
   assert.deepEqual(settingCommands(base, withCh1({ inv: true, deskew: -5e-9, label: 'Clock "A"' })), ['CH1:INVert ON', 'CH1:DESKew -5e-9', 'CH1:LABel "Clock ""A"""']);
   assert.equal(asLabel('  5 µs, 50 Ω, 20 °C\n'), '5 us, 50 Ohm, 20 C', 'plain ASCII only');
   assert.equal(asLabel('x'.repeat(40)).length, 32);
-  assert.equal(chLabel(0, withCh1({ label: 'Clock', inv: true, deskew: 5e-9 }).ch[0], 1e9), 'CH1 “Clock” 1 V/div DC ×1 · inverted · deskew 5 ns');
+  assert.equal(chLabel(0, withCh1({ label: 'Clock', inv: true, deskew: 5e-9 }).ch[0], 1e9, 'V'), 'CH1 “Clock” 1 V/div DC ×1 · inverted · deskew 5 ns');
 }
 // ---------------------------------------------------------------- inverted: volts, marks and drags
 {

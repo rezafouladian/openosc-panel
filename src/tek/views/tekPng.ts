@@ -3,7 +3,7 @@
 // persistence and cursors, the spectrum's readouts, and the notes for readings known to be off.
 import { fmtVolt } from '../../format';
 import { t } from '../../i18n';
-import { MATH_KEY, xyTag } from '../../scopeAnalysis';
+import { MATH_KEY, shownRefs, xyTag } from '../../scopeAnalysis';
 import { colors } from '../../theme';
 import { plotShot, pngChannel, savePlotPng, type PngText } from '../../views/plotPng';
 import { fftPngParts } from '../../views/ScopeFft';
@@ -37,8 +37,8 @@ export const saveTekPng = () => savePlotPng(tekShot(true), `tektronix-scope-${Da
 function sources(add: PngText, s: TekState) {
   const c = colors(), { meas, math, traces, record } = scopeData;
   const tag = (src: number) => { const k = s.xy ? xyTag(src, s.xyAxes) : ''; return k && `${k} `; };
-  add([s.info?.model ?? '', timeText(s.scope, traces[0]?.frame.xinc, record), t('trigger {trig}', { trig: trigText(s.scope.trig, s.scope.dig, s.scope.busTrig) })].filter(Boolean), ' · ', c.muted);
-  const notes = s.scope.ch.flatMap((ch, i) => (ch.on ? pngChannel(add, i, `${tag(i)}${chLabel(i, ch, s.info?.bandwidth ?? 1e9)}`, meas.get(i)) : []));
+  add([s.info?.model ?? '', timeText(s.scope, traces[0]?.frame.xinc, record), t('trigger {trig}', { trig: trigText(s.scope.trig, s.scope.dig, s.scope.busTrig, s.units) })].filter(Boolean), ' · ', c.muted);
+  const notes = s.scope.ch.flatMap((ch, i) => (ch.on ? pngChannel(add, i, `${tag(i)}${chLabel(i, ch, s.info?.bandwidth ?? 1e9, s.units[i])}`, meas.get(i), s.units[i]) : []));
   if (math) add([`${tag(MATH_KEY)}${tekMathLabel(s)}`], ' ', c.math);
   const dig = s.scope.dig, lines = dig.on.flatMap((on, k) => (on ? [k] : []));
   if (lines.length) add([...lines.map((k) => lineName(dig, k)), t('threshold {v}', { v: [...new Set(dig.thr.map((v) => fmtVolt(v)))].join(' / ') })], ' ', c.dig);
@@ -51,10 +51,10 @@ function view(add: PngText, s: TekState): string[] {
   const c = colors(), { refs, history, persist, record } = scopeData;
   if (s.back) add([t('history −{back} / {n}: an earlier capture, readouts from it', { back: s.back, n: history.length })], ' ', c.accent);
   if (s.xy) return [];
-  refs.forEach((r, i) => r && add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], ' ', c.ch[i]));
+  shownRefs(refs, s.units).forEach((r, i) => r && add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], ' ', c.ch[i]));
   const p = persistLine(s.persist, persist.records);
   if (p) add([p], ' ', c.muted);
-  const cells = cursorCells(s.cursors, s.cur, s.scope, viewWindow(s.scope, record));
+  const cells = cursorCells(s.cursors, s.cur, s.scope, viewWindow(s.scope, record), s.units);
   if (cells.length) add(['CUR', ...cells.map((x) => `${x.l} ${x.v}`)], '   ', c.accent);
   return [];
 }

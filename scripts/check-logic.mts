@@ -859,7 +859,7 @@ assert.deepEqual(unwrapPhase([42]), [42]);
   assert.deepEqual([acD.volts[0], acD.volts[4], acD.volts[1] / Math.fround(OFF_SCALE)], [1, -1, 1], 'AC ratio: mean of the on-scale 2 and 0 removed, off-scale kept');
   // The other scopes' MATH (chMath): the same results from their traces, by the time on screen where the trace runs past it.
   const chTrace = (volts: number[], xorig = 0): Frame => ({ ch: 0, seq: 1, xinc: 1e-6, xorig, volts: Float32Array.from(volts) });
-  const cm = (p: Partial<typeof CH_MATH_OFF>, traces: { ch: number; frame: Frame }[], view: { t0: number; span: number; code?: () => number }, r2 = 1) => chMath(traces, { ...CH_MATH_OFF, ...p }, r2, view);
+  const cm = (p: Partial<typeof CH_MATH_OFF>, traces: { ch: number; frame: Frame }[], view: { t0: number; span: number; code?: () => number }, r2 = 1) => chMath(traces, { ...CH_MATH_OFF, ...p }, r2, view, ['V', 'V', 'V', 'V']);
   const long = chTrace(Array(41).fill(1), -20e-6), on = { t0: -5e-6, span: 10e-6 }, ch3 = [{ ch: 2, frame: long }];
   const ci = cm({ op: 'INT', a: 2, b: 3 }, ch3, on)!;
   assert.deepEqual([ci.volts[15], +ci.volts[25].toPrecision(6), +ci.volts[0].toPrecision(6)], [0, 1e-5, -1.5e-5], 'CH3\'s integral alone (CH4 off): 0 at the screen\'s left, 15 samples into the record');
@@ -1953,14 +1953,14 @@ for (const [args, want] of [
   const one = page();
   one.store.setState({ frameSeq: 5 });
   assert.deepEqual(disk, {}, 'nothing written before a setting changes');
-  one.store.setState({ cursors: 'TV', measPicks: ['1:vpp', '4:mean'], math: { ...CH_MATH_OFF, op: 'AVG', a: 2, pts: 64, ac: true, scale: 5 }, mathR: 47, fftWin: 'BLACK', interp: 'linear', persist: 1000 });
+  one.store.setState({ cursors: 'TV', measPicks: ['1:vpp', '4:mean', '4:pf'], units: ['V', 'A', 'V', 'V'], math: { ...CH_MATH_OFF, op: 'AVG', a: 2, pts: 64, ac: true, scale: 5 }, mathR: 47, fftWin: 'BLACK', interp: 'linear', persist: 1000 });
   assert.equal(one.view().math.op, 'AVG', 'a connection keeps MATH as it is');
   const { store } = page(), s = store.getState();
-  assert.deepEqual([s.cursors, s.measPicks, s.mathR, s.fftWin, s.interp, s.persist, s.frameSeq], ['TV', ['1:vpp', '4:mean'], 47, 'BLACK', 'linear', 1000, 0], 'a reload keeps the view, not the rest');
+  assert.deepEqual([s.cursors, s.units, s.measPicks, s.mathR, s.fftWin, s.interp, s.persist, s.frameSeq], ['TV', ['V', 'A', 'V', 'V'], ['1:vpp', '4:mean', '4:pf'], 47, 'BLACK', 'linear', 1000, 0], 'a reload keeps the view, not the rest');
   assert.deepEqual(s.math, { ...CH_MATH_OFF, a: 2, pts: 64, ac: true }, 'MATH keeps its setup, off');
-  disk[KEY] = JSON.stringify({ cursors: 'X', measPicks: ['0:vpp', '5:vpp', '0:nope', 7, '0:vpp'], math: { a: 9, pts: 3, ac: 1 }, mathR: 0, fftSrc: 4, persist: 2000, frameSeq: 9 });
+  disk[KEY] = JSON.stringify({ cursors: 'X', measPicks: ['0:vpp', '5:vpp', '0:nope', '0:pf', 7, '0:vpp'], units: ['V', 'W', 'V', 'V'], math: { a: 9, pts: 3, ac: 1 }, mathR: 0, fftSrc: 4, persist: 2000, frameSeq: 9 });
   const bad = page().store.getState();
-  assert.deepEqual([bad.cursors, bad.measPicks, bad.mathR, bad.fftSrc, bad.persist, bad.frameSeq], ['OFF', ['0:vpp'], analysisDefaults().mathR, 0, 0, 0], 'values this build does not offer are dropped');
+  assert.deepEqual([bad.cursors, bad.units, bad.measPicks, bad.mathR, bad.fftSrc, bad.persist, bad.frameSeq], ['OFF', ['V', 'V', 'V', 'V'], ['0:vpp'], analysisDefaults().mathR, 0, 0, 0], 'values this build does not offer are dropped');
   assert.deepEqual(bad.math, CH_MATH_OFF);
   for (const raw of ['not json', 'null', '[]', '7']) { disk[KEY] = raw; assert.equal(page().store.getState().cursors, 'OFF', raw); }
 }

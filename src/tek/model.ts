@@ -4,6 +4,7 @@
 import { bodeSettle } from '../bodeSweep';
 import type { Frame, Interp } from '../frame';
 import { logicRuns, quoted, type Logic } from '../lanes';
+import type { Unit } from '../device';
 import { N_ } from '../i18n';
 import { changed, onOff, type Field } from './commands';
 import { busTrigCommands, type TekBusTrig } from './busTrig';
@@ -42,7 +43,7 @@ const PREFIX: Record<string, number> = { p: 1e-12, n: 1e-9, u: 1e-6, µ: 1e-6, m
 const val = (m: RegExpExecArray) => +(+m[1] * PREFIX[m[2]]).toPrecision(6);
 const S_DIV = /([\d.]+)\s*([pnuµmk]?)s\/div/;
 export function takenWith(id: string) {
-  const v = /([\d.]+)\s*([pnuµmk]?)V\/div/.exec(id), s = S_DIV.exec(id), n = /(\d+) points/.exec(id);
+  const v = /([\d.]+)\s*([pnuµmk]?)[VA]\/div/.exec(id), s = S_DIV.exec(id), n = /(\d+) points/.exec(id);
   if (!v || !s || !n) return null;
   return { vdiv: val(v), tdiv: val(s), points: +n[1] };
 }
@@ -150,7 +151,7 @@ export type TekChannel = {
   coupling: TekCoupling;
   bw: number; // Hz; the scope's full bandwidth when unlimited
   term: number; // Ω: 50 or 1e6
-  probeGain: number; // read only: 0.1 for a 10X probe
+  probeGain: number; // 0.1 for a 10X probe, or a 100 mV/A clamp; most probes tell the scope theirs (then it may refuse another)
   inv: boolean; // shown upside down (asSeen)
   deskew: number; // s, how much earlier the trace is drawn: a longer cable's or probe's delay
   label: string; // the channel's name on the scope's screen
@@ -246,7 +247,7 @@ export function acqOf(u: readonly (string | Uint8Array)[]): Pick<TekScope, 'run'
 }
 
 const chFields = (n: string): Field<TekChannel>[] => [
-  ['on', `SELect:${n}`, onOff], ['scale', `${n}:SCAle`], ['pos', `${n}:POSition`], ['offset', `${n}:OFFSet`],
+  ['on', `SELect:${n}`, onOff], ['probeGain', `${n}:PRObe:GAIN`], ['scale', `${n}:SCAle`], ['pos', `${n}:POSition`], ['offset', `${n}:OFFSet`],
   ['coupling', `${n}:COUPling`], ['bw', `${n}:BANdwidth`], ['term', `${n}:TERmination`],
   ['inv', `${n}:INVert`, onOff], ['deskew', `${n}:DESKew`], ['label', `${n}:LABel`, quoted],
 ];
@@ -406,7 +407,8 @@ export const DVM_MODES: { id: TekDvmMode; label: string; unit: string }[] = [
   { id: 'DC', label: N_('DC'), unit: 'V' }, { id: 'ACRMS', label: N_('AC RMS'), unit: 'V' },
   { id: 'ACDCRMS', label: N_('AC+DC RMS'), unit: 'V' }, { id: 'FREQUENCY', label: N_('Frequency'), unit: 'Hz' },
 ];
-export const dvmUnit = (m: TekDvmMode) => DVM_MODES.find((x) => x.id === m)?.unit ?? 'V';
+// src: what its source channel reads.
+export const dvmUnit = (m: TekDvmMode, src: Unit) => (m === 'FREQUENCY' ? 'Hz' : src);
 // src: the channel 0–3; auto: the DVM's auto range, which moves that channel's V/div (one 1-2-5 step a second, live).
 export type TekDvm = { mode: TekDvmMode; src: number; auto: boolean };
 export const DVM_QUERY = 'DVM:MODe?;:DVM:SOUrce?;:DVM:AUTORange?';

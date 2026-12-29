@@ -4,7 +4,7 @@ import { screenWindow, hasPhosphor } from '../model';
 import { phosphorArgs, readImage, type PhosphorRead, type VbPhosphor } from '../phosphor';
 import type { VbState } from '../store';
 import { VbError } from '../thrift';
-import { zoomCall } from './deep';
+import { inUnits, zoomCall } from './deep';
 import { errText, get } from './core';
 
 const TOO_FINE = -375994; // also too many columns
@@ -24,7 +24,7 @@ export async function readPhosphor(): Promise<VbPhosphor | null> {
   phosphor.error = null;
   for (let k = 0; ; k++) {
     try {
-      const img = readImage(await zoomCall<PhosphorRead>('LCI_MSO_ZoomReadPhosphor', { ...args, ZoomSamplePeriod: args.ZoomSamplePeriod * 2 ** k }));
+      const img = readImage(inUnits(await zoomCall<PhosphorRead>('LCI_MSO_ZoomReadPhosphor', { ...args, ZoomSamplePeriod: args.ZoomSamplePeriod * 2 ** k })));
       if (!img) phosphor.error = 'The device sent no phosphor image.';
       return img;
     } catch (e) {

@@ -117,12 +117,15 @@ const TYPES: SdsTrigType[] = ['edge', 'slew', 'glit', 'intv', 'runt', 'drop', 't
 
 // ---------------------------------------------------------------- in words
 {
-  const say = (p: Partial<SdsTrig>) => triggerText({ ...TRIG_DEFAULT, level: 1, lower: 0.5, ...p });
+  const say = (p: Partial<SdsTrig>) => triggerText({ ...TRIG_DEFAULT, level: 1, lower: 0.5, ...p }, ['V', 'A', 'V', 'V']);
   assert.equal(say({}), 'CH1 ↑ 1 V DC');
   assert.equal(say({ type: 'glit', slope: 'NEG', limit: 'L' }), 'CH1 low pulse > 1 µs 1 V DC');
   assert.equal(say({ type: 'runt', limit: '2' }), 'CH1 high runt 1 µs…2 µs 500 mV / 1 V DC');
   assert.equal(say({ type: 'tv', line: 22 }), 'CH1 video NTSC line 22');
   assert.equal(say({ src: LINE_SRC }), 'AC line');
+  assert.equal(say({ src: 1, holdoff: 2e-3 }), 'CH2 ↑ 1 A DC · holdoff 2 ms', 'a current channel\'s level, and the holdoff');
+  assert.equal(say({ src: LINE_SRC, holdoff: 2e-3 }), 'AC line · holdoff 2 ms');
+  assert.equal(say({ type: 'drop', holdoff: 2e-3 }).includes('holdoff'), false, 'the edge trigger\'s alone');
   assert.equal(say({ type: 'other', name: 'PA' }), 'pa');
   assert.deepEqual([acqText({ ...SDS_INITIAL.scope, acq: 'AVERAGE', navg: 64 }), acqText(SDS_INITIAL.scope)], ['Average 64', '']);
 }

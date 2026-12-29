@@ -579,6 +579,14 @@ async function readPair(c: TekConn, k: number, w: Watch, ask: string, points: nu
   return null;
 }
 
+// A channel the scope itself has in amperes (a current probe that tells it, or set so there) is one here, until it no longer is.
+let yunits: string[] = [];
+function followUnit(k: number, yunit: string) {
+  const to = yunit === 'A' ? 'A' : yunits[k] === 'A' ? 'V' : null, { units } = get();
+  if (yunits[k] !== yunit && to && units[k] !== to) set({ units: units.map((u, i) => (i === k ? to : u)) });
+  yunits[k] = yunit;
+}
+
 async function readWhole(c: TekConn, w: Watch, seq: number) {
   const traces: TekTrace[] = [];
   for (const k of w.on) {
@@ -587,6 +595,7 @@ async function readWhole(c: TekConn, w: Watch, seq: number) {
     partial = false;
     const got = await readPair(c, k, w, ask, w.recLen);
     if (!got) { pre[k] = null; continue; }
+    followUnit(k, got.p.yunit);
     pre[k] = preambleFits(got.p, w.at[k]) ? { key: `${w.key}|${k}`, p: got.p } : null;
     traces.push({ ch: k, frame: curveFrame(got.block, shownBy(got.p, k, w), seq) });
   }
@@ -678,6 +687,7 @@ export async function connect(to: TekTarget) {
   dropMath();
   pre = [];
   dropCaptures();
+  yunits = [];
   bodeKept.start();
   preDig = null;
   wide = false;
@@ -742,7 +752,7 @@ export function disconnect() {
 // ---------------------------------------------------------------- export
 // The traces and lines shown as CSV (lanes.ts lanesCsv): time, each channel's volts, each line's level (channels and
 // lines read under one capture loop pass come from consecutive acquisitions unless the scope ran Single).
-export const csvParts = () => lanesCsv(wholeTraces(), scopeData.logic, (k) => lineName(get().scope.dig, k));
+export const csvParts = () => lanesCsv(wholeTraces(), scopeData.logic, (k) => lineName(get().scope.dig, k), get().units);
 export function exportDecoded() {
   const parts = serialCsv(get().buses, scopeData.decoded);
   if (parts) download(`tektronix-decoded-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));

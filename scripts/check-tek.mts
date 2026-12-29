@@ -19,6 +19,7 @@ import { rpcCall, rpcCut, rpcResults } from '../src/tek/io/vxi11.ts';
 import { levelRange, tekDragPatch, tekHandles, tekWheel, trigAt } from '../src/tek/views/tekHandles.ts';
 import { chLabel, cursorCells, edgeMark, fmtPoints, fmtRate, runState, timeText, trigText } from '../src/tek/views/tekText.ts';
 
+const VOLTS4 = ['V', 'V', 'V', 'V'] as const;
 const tek = useTek.getState;
 const enc = (s: string) => new TextEncoder().encode(s);
 const cat = (...p: (string | Uint8Array)[]) => {
@@ -159,9 +160,9 @@ const cat = (...p: (string | Uint8Array)[]) => {
   assert.deepEqual([1000, 1e5, 1.25e6, 2e7].map(fmtPoints), ['1 k', '100 k', '1.25 M', '20 M']);
   assert.deepEqual([500, 2.5e6, 1.5625e9].map(fmtRate), ['500 S/s', '2.5 MS/s', '1.56 GS/s']);
   const dig = { on: Array<boolean>(16).fill(false), thr: [1.4, 0.9] as [number, number] };
-  assert.equal(trigText({ ...TRIG_INITIAL, src: 1, slope: 'FALL', levels: [0, 0.12, 0, 0] }, dig, BUS_TRIG_INITIAL), 'CH2 ↓ 120 mV');
-  assert.equal(trigText({ ...TRIG_INITIAL, src: -1 }, dig, BUS_TRIG_INITIAL), 'other source');
-  assert.equal(trigText({ ...TRIG_INITIAL, src: DIG_SRC + 9 }, dig, BUS_TRIG_INITIAL), 'D9 ↑ 900 mV', 'a line: its group\'s threshold');
+  assert.equal(trigText({ ...TRIG_INITIAL, src: 1, slope: 'FALL', levels: [0, 0.12, 0, 0] }, dig, BUS_TRIG_INITIAL, VOLTS4), 'CH2 ↓ 120 mV');
+  assert.equal(trigText({ ...TRIG_INITIAL, src: -1 }, dig, BUS_TRIG_INITIAL, VOLTS4), 'other source');
+  assert.equal(trigText({ ...TRIG_INITIAL, src: DIG_SRC + 9 }, dig, BUS_TRIG_INITIAL, VOLTS4), 'D9 ↑ 900 mV', 'a line: its group\'s threshold');
   // TRIGger:STATE? as the MDO3104 answered (VERBose on), and short (off).
   // The VirtualBench's words: TRIG, ARM, AUTO, STOP (long and short forms).
   assert.deepEqual(['TRIGGER', 'AUTO', 'READY', 'SAVE', 'ARMED', 'SAV', 'TRIG', 'REA'].map((x) => runState(x, 'RUN')),
@@ -172,9 +173,9 @@ const cat = (...p: (string | Uint8Array)[]) => {
 
   // Channel labels: what is set besides V/div, coupling and probe only when it is not the default.
   const c = TEK_INITIAL.scope.ch[0];
-  assert.equal(chLabel(0, c, 1e9), 'CH1 1 V/div DC ×1');
-  assert.equal(chLabel(2, { ...c, scale: 0.05, probeGain: 0.1, coupling: 'AC', term: 50, bw: 20e6, offset: -1.5 }, 1e9), 'CH3 50 mV/div AC ×10 · 50 Ω · BW 20 MHz · offset -1.5 V');
-  assert.equal(chLabel(0, { ...c, bw: 1e9 }, 1e9), 'CH1 1 V/div DC ×1', 'the full bandwidth: no limit shown');
+  assert.equal(chLabel(0, c, 1e9, 'V'), 'CH1 1 V/div DC ×1');
+  assert.equal(chLabel(2, { ...c, scale: 0.05, probeGain: 0.1, coupling: 'AC', term: 50, bw: 20e6, offset: -1.5 }, 1e9, 'V'), 'CH3 50 mV/div AC ×10 · 50 Ω · BW 20 MHz · offset -1.5 V');
+  assert.equal(chLabel(0, { ...c, bw: 1e9 }, 1e9, 'V'), 'CH1 1 V/div DC ×1', 'the full bandwidth: no limit shown');
 
   // Edge marks: a 10-division screen of 1 V/div at 400 µs/div (−2 to 2 ms), the frame 100 points across it.
   const sc = { tdiv: 4e-4, delayOn: true, delay: 0, pos: 50 };
@@ -196,13 +197,13 @@ const cat = (...p: (string | Uint8Array)[]) => {
   // Cursors: the screen −2 to 2 ms (400 µs/div, delay 0); A at 30 %, B at 70 %: −0.8 and 0.8 ms, 1.6 ms apart.
   const cs = { ...TEK_INITIAL.scope, tdiv: 4e-4, ch: TEK_INITIAL.scope.ch.map((x, k) => (k === 2 ? { ...x, on: true, scale: 0.05 } : x)) };
   const cur = { a: 0.3, b: 0.7, ya: 0.25, yb: 0.5 };
-  const cells = (m: 'T' | 'V' | 'TV' | 'OFF', s = cs) => Object.fromEntries(cursorCells(m, cur, s, screenWindow(s)).map((x) => [x.l, x.v]));
+  const cells = (m: 'T' | 'V' | 'TV' | 'OFF', s = cs) => Object.fromEntries(cursorCells(m, cur, s, screenWindow(s), VOLTS4).map((x) => [x.l, x.v]));
   assert.deepEqual(cells('T'), { A: '-800 µs', B: '800 µs', 'ΔT': '1.6 ms', '1/ΔT': '625.00 Hz' });
   assert.deepEqual(cells('V'), { 'ΔV CH1': '2 V', 'ΔV CH3': '100 mV' }, 'a quarter of the plot: 2 divisions of each channel on');
   assert.deepEqual(Object.keys(cells('TV')), ['A', 'B', 'ΔT', '1/ΔT', 'ΔV CH1', 'ΔV CH3']);
   assert.deepEqual(cells('OFF'), {});
   assert.equal(cells('T', { ...cs, delay: 1e-3 }).A, '200 µs', 'trigger-relative: the delay moves the screen');
-  assert.equal(cursorCells('T', { ...cur, b: 0.3 }, cs, screenWindow(cs)).find((x) => x.l === '1/ΔT')!.v, '—', 'no ΔT: no 1/ΔT');
+  assert.equal(cursorCells('T', { ...cur, b: 0.3 }, cs, screenWindow(cs), VOLTS4).find((x) => x.l === '1/ΔT')!.v, '—', 'no ΔT: no 1/ΔT');
 }
 
 // The scope's zoom: ZOOm? (mode; state; scale; position; factor), its commands, the windows, the parts read.
@@ -872,7 +873,7 @@ globalThis.WebSocket = class extends Plain {
     assert.equal(tek().dbRef, null, 'the dB reference is gone with AC RMS');
     await until(() => dvmTrend.rec.length === 0 && tek().dvmReading === null, 'the AC chart is not shown as DC while paused', 3000);
     pauseDvm(false);
-    await until(() => tek().dvmReading?.v != null && Math.abs(tek().dvmReading!.v! - 0.5) < 0.01 && dvmTrend.key === 'DC:3', 'DC 0.5 V, a new recording', 5000);
+    await until(() => tek().dvmReading?.v != null && Math.abs(tek().dvmReading!.v! - 0.5) < 0.01 && dvmTrend.key === 'DC:3:V', 'DC 0.5 V, a new recording', 5000);
     assert.ok(dvmTrend.stats.n < 10 && Math.abs(dvmTrend.stats.mean - 0.5) < 0.01, 'the AC readings are not in it');
     assert.equal(tek().dvmReading?.freq, null, 'no frequency asked of DC');
     // A V/div that clips (live: 0.396 V at 0.2 V/div), then auto range: it climbs a step a second; ranging is a gap.

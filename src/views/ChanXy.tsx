@@ -1,5 +1,6 @@
 // X-Y on the four-channel scopes (VirtualBench, Tektronix, Siglent): any of CH1–CH4 or MATH on each axis, drawn by the
 // ZOYI's plot (ScopeXy.tsx plotXy) from the traces held. View-only: nothing goes to the scope.
+import type { Unit } from '../device';
 import { chMathUnit, chPerR, type ChMath, type Frame } from '../frame';
 import { t } from '../i18n';
 import { MATH_KEY, xyAxisOf, xySourceName, type XyState } from '../scopeAnalysis';
@@ -41,7 +42,7 @@ export function ChanXyControls({ s: { xy, xyStyle, xyAxes }, set, apart, ...sour
 }
 
 type Data = { traces: readonly { ch: number; frame: Frame }[]; math: Frame | null };
-type View = Pick<XyState, 'xyAxes' | 'xyStyle'> & { math: ChMath; mathR: number };
+type View = Pick<XyState, 'xyAxes' | 'xyStyle'> & { math: ChMath; mathR: number; units: readonly Unit[] };
 
 // In the colour of the Y source; false when there is nothing to plot. win: the time whose samples it plots (without it,
 // every one). V ÷ A at a point (MATH ÷ R on an axis) needs one ADC step of current.
@@ -54,8 +55,10 @@ export function drawChanXy(c: HTMLCanvasElement, ch: readonly PlotChannel[], dat
     waiting(g, W, H, dpr, t('X-Y needs {src} on', { src: off.map(xySourceName).join(' and ') }));
     return false;
   }
-  const unit = (k: number) => (k === MATH_KEY ? chMathUnit(st.math) : 'V');
-  const code = Math.max(0, ...data.traces.map((tr) => tr.frame.scale?.yinc ?? ch[tr.ch].scale / 25)), r = chPerR(st.math) ? st.mathR : 1;
+  const unit = (k: number) => (k === MATH_KEY ? chMathUnit(st.math, st.units) : st.units[k]);
+  // The step of the channel that is the current, else (MATH over a resistor) of the coarsest, through that resistor.
+  const amps = [x, y].find((k) => k !== MATH_KEY && st.units[k] === 'A'), r = amps === undefined && chPerR(st.math, st.units) ? st.mathR : 1;
+  const code = Math.max(0, ...data.traces.filter((tr) => amps === undefined || tr.ch === amps).map((tr) => tr.frame.scale?.yinc ?? ch[tr.ch].scale / 25));
   plotXy(g, W, H, X, Y, { style: st.xyStyle, pointer, ux: unit(x), uy: unit(y), floor: code / r, color: y === MATH_KEY ? colors().math : colors().ch[y] }, dpr);
   return true;
 }

@@ -242,7 +242,7 @@ export const unitsOf = (ch: State['scope']['ch']): Units => [ch[0].unit, ch[1].u
 const mixedUnits = ({ scope: { ch } }: Pick<State, 'scope'>) => ch[0].unit !== ch[1].unit;
 // Bode, calibration and the curve tracer work in volts: the reason while a channel the device has is Current, on or
 // off (the meter's own Bode refuses the same way).
-export function currentRefusal(units: Units, channels: 1 | 2): string | null {
+export function currentRefusal(units: readonly Unit[], channels: number): string | null {
   const i = units.slice(0, channels).indexOf('A');
   return i < 0 ? null : t('CH{n} is set to Current: set it to Voltage on the Oscilloscope tab.', { n: i + 1 });
 }

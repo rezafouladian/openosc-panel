@@ -4,9 +4,10 @@
 import { bodeKeep } from './bodeKeep';
 import { bodeTone, type BodePt } from './bodeMath';
 import { NO_SAVED, type BodeKept } from './bodeRefs';
-import { bodeSweepPlan } from './device';
+import { bodeSweepPlan, type Unit } from './device';
 import type { Frame } from './frame';
-import type { BodeRan } from './store';
+import { t } from './i18n';
+import { currentRefusal, type BodeRan } from './store';
 
 // Its settings (as the ZOYI's), progress, the points measured (wrapped phase) and the plan and channels they were swept
 // with (`ran`: the settings may change after), the input and output channels (0–3) and their coupling.
@@ -45,7 +46,7 @@ type Run = { during: (points: (start: (f: number) => Promise<BodeRecorder>) => P
 
 // Over an instrument's store; storage: the localStorage key its last sweep and references are kept under (`kept`).
 type SweepState = BodeKept & { bode: ChanBode };
-export function chanSweeper<S extends SweepState & { link: string }>(o: {
+export function chanSweeper<S extends SweepState & { link: string; units: readonly Unit[] }>(o: {
   store: { getState: () => S; setState: (p: Partial<SweepState>) => void; subscribe: (f: (s: S, prev: S) => void) => unknown };
   storage: string; fail: (why: string) => void; sineMax: () => number;
 }) {
@@ -74,11 +75,12 @@ export function chanSweeper<S extends SweepState & { link: string }>(o: {
     return null;
   }
 
-  // Null: already running, or the same channel twice.
   async function run({ during, after }: Run) {
     const b = get();
     if (b.running) return;
     if (b.inp === b.out) return fail('Bode: the input and output must be different channels');
+    const current = currentRefusal(store.getState().units.map((u, i) => (i === b.inp || i === b.out ? u : 'V')), Infinity);
+    if (current) return fail(t('Bode: {problem}', { problem: current }));
     const plan = bodeSweepPlan(b, o.sineMax());
     patch({ running: true, stopping: false, progress: 0, at: null });
     let skipped = 0;

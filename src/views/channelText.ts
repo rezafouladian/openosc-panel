@@ -1,3 +1,4 @@
+import type { Unit } from '../device';
 import type { Frame } from '../frame';
 import { fmtHz, fmtTime, fmtVolt } from '../format';
 import type { CursorMode } from '../store';
@@ -28,11 +29,11 @@ export function edgeMark(f: Frame, c: Pick<PlotChannel, 'scale' | 'pos' | 'offse
   return above && below ? '↕' : above ? '↑' : below ? '↓' : '';
 }
 
-// The A/B cursors' readouts: the time lines' places (trigger-relative), ΔT and 1/ΔT across them; ΔV across the level
-// lines on each channel on, by its V/div.
-export function cursorCells(mode: CursorMode, cur: { a: number; b: number; ya: number; yb: number }, s: { ch: Pick<PlotChannel, 'on' | 'scale'>[] }, { t0, span }: Win) {
+// The A/B cursors' readouts: the time lines' places (trigger-relative), ΔT and 1/ΔT across them; ΔV (ΔI) across the level
+// lines on each channel on, by its scale.
+export function cursorCells(mode: CursorMode, cur: { a: number; b: number; ya: number; yb: number }, s: { ch: Pick<PlotChannel, 'on' | 'scale'>[] }, { t0, span }: Win, units: readonly Unit[]) {
   const dt = Math.abs(cur.b - cur.a) * span, dy = Math.abs(cur.yb - cur.ya) * DIVS_Y, cells: { l: string; v: string }[] = [];
   if (hasT(mode)) cells.push({ l: 'A', v: fmtTime(t0 + cur.a * span) }, { l: 'B', v: fmtTime(t0 + cur.b * span) }, { l: 'ΔT', v: fmtTime(dt) }, { l: '1/ΔT', v: dt ? fmtHz(1 / dt) : '—' });
-  if (hasV(mode)) s.ch.forEach((c, i) => c.on && cells.push({ l: `ΔV CH${i + 1}`, v: fmtVolt(dy * c.scale) }));
+  if (hasV(mode)) s.ch.forEach((c, i) => c.on && cells.push({ l: `${units[i] === 'A' ? 'ΔI' : 'ΔV'} CH${i + 1}`, v: fmtVolt(dy * c.scale, units[i]) }));
   return cells;
 }
