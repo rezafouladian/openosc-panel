@@ -40,6 +40,6 @@ export const vbCursorCells = (mode: CursorMode, cur: VbState['cur'], scope: VbSc
   cursorCells(mode, cur, { ch: scope.ch.map((c) => ({ on: c.on, scale: c.vdiv })) }, viewWindow(scope, zoom), units);
 
 // A channel's label: V/div, coupling, probe; 50 Ω and the bandwidth limit when set (as the Tektronix's).
-export function chText(i: number, c: VbChannel, unit: Unit) {
-  return [`CH${i + 1} ${fmtVolt(c.vdiv, unit)}/div ${c.coup} ${probeText(c.probe, unit)}`, c.imp === 50 && '50 Ω', c.bwLimit && 'BW 20 MHz'].filter(Boolean).join(' · ');
+export function chText(i: number, c: VbChannel, unit: Unit, name: string) {
+  return [`CH${i + 1}${name && ` “${name}”`} ${fmtVolt(c.vdiv, unit)}/div ${c.coup} ${probeText(c.probe, unit)}`, c.imp === 50 && '50 Ω', c.bwLimit && 'BW 20 MHz'].filter(Boolean).join(' · ');
 }

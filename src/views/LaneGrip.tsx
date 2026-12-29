@@ -1,19 +1,21 @@
-// The grip along the bottom of a scope's logic lanes (VirtualBench, Tektronix): dragged (or Up / Down on it) it sets
-// each line's lane height; a double click puts back the automatic one. `useLaneHeight` keeps the choice across
-// reloads under `key`.
-import { useState } from 'react';
+// The height of a scope's logic lanes (VirtualBench, Tektronix; ../laneHeight.ts): the grip along their bottom, dragged (or
+// Up / Down on it), a double click puts back the automatic one; and the slider in the Digital fold.
 import { clamp } from '../format';
 import { t } from '../i18n';
-import { remember, remembered } from '../viewPrefs';
+import { LANE_PX, laneHeight, useLaneHeight } from '../laneHeight';
+import { Slider } from '../ui';
+import { DIG_COLOR } from './DigLines';
 
-const LANE_PX = { min: 12, max: 96, step: 2 }; // a line's lane, CSS px
-// The automatic height: roomy for a few lines, tighter when many are on.
-export const laneHeight = (lines: number) => (lines > 16 ? 14 : 20);
-
-// [height or null (automatic), set]
-export function useLaneHeight(key: string): [number | null, (px: number | null) => void] {
-  const [px, setPx] = useState(() => remembered<{ px: number | null }>(key, (s) => ({ px: typeof s.px === 'number' ? clamp(s.px, LANE_PX.min, LANE_PX.max) : null })).px);
-  return [px, (v) => { setPx(v); remember(key, { px: v }); }];
+// lines: the lines shown, which set the automatic height.
+export function LaneHeight({ id, lines }: { id: string; lines: number }) {
+  const [px, set] = useLaneHeight(id), now = px ?? laneHeight(lines);
+  return (
+    <div className="space-y-1">
+      <Slider label={t('Trace height')} value={now} min={LANE_PX.min} max={LANE_PX.max} step={LANE_PX.step} color={DIG_COLOR} reset={null}
+        show={px === null ? t('{n} px, automatic', { n: now }) : `${now} px`} onChange={set} />
+      {px !== null && <button onClick={() => set(null)} className="text-[11px] text-accent hover:underline">{t('Automatic height')}</button>}
+    </div>
+  );
 }
 
 // `px`: the lane height now (the automatic one when none is set); `lanes`: the lines shown (a drag of the grip moves
@@ -40,7 +42,7 @@ export function LaneGrip({ px, lanes, set }: { px: number; lanes: number; set: (
       tabIndex={0} onPointerDown={down} onKeyDown={key} onDoubleClick={() => set(null)}
       title={t('Drag to make the lanes taller or shorter; double-click: automatic')}
       className="group flex h-2.5 cursor-ns-resize touch-none items-center justify-center outline-none focus-visible:bg-accent/20">
-      <span className="h-0.5 w-10 rounded-full bg-border group-hover:bg-accent group-focus-visible:bg-accent" />
+      <span className="h-1 w-14 rounded-full bg-muted/60 group-hover:bg-accent group-focus-visible:bg-accent" />
     </div>
   );
 }

@@ -15,7 +15,10 @@ import { useCursorPointer, CURSOR_CLASS, hasT, SIDEWAYS } from '../../views/curs
 import { Fold } from '../../views/ScopeCapture';
 import * as vb from '../io';
 import { clampOf, DIG_GROUPS, DIG_SRC, digLabel, DIVS_X, EXT_SRC, hwProbe, isDigSrc, isLineSrc, logicPeriod, PATTERN_ANY, SLOPES, TDIVS, THRESHOLD, VDIVS, WIDTH } from '../model';
+import { asBusName, BUS_NAME_MAX } from '../../names';
 import { asLineName, LINE_NAME_MAX } from '../bus';
+import { showLines } from '../io/buses';
+import { movedLine } from '../../lineView';
 import { patchVbChannel, useVb, type VbScope as Scope, type VbTrig } from '../store';
 import { NameField } from '../../views/NameField';
 import { NumField } from '../../views/NumField';
@@ -34,7 +37,7 @@ import { usePicture } from '../../views/pip';
 import { ScopeExportMenu, FftToggle, KeyNote, RunButtons, ScopeToolbar, scopePicture, StateBadge, SweepPick, useFolds, useRunKeys, VIEW_KEYS_HELP, ZoomToggle, type StepKeys } from '../../views/ScopeRun';
 import { mathMissing, vbMath, VbMathFold, VbMathPick, vbMathLabel } from './VbMath';
 import { drawVbXy, VbXyControls } from './VbXy';
-import { LogicRate, rateText, useLineName, VbLineRows } from './VbLines';
+import { LogicRate, rateText, useDrawnLines, useLineName, VbLineRows } from './VbLines';
 import { VbMeasPicker, VbMeasRows, VbMeasureButton } from './VbMeas';
 import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
 import { VbPhosphorChip } from './VbPhosphor';
@@ -42,9 +45,13 @@ import { HistoryMenu, VbPersistChip, VbRefLabels } from './VbHistory';
 import { useXyPointer, xyReadout, type XyPointer } from '../../views/ScopeXy';
 import { MATH_COLOR } from '../../views/ScopeMath';
 import { drawLogic } from './vbLogic';
-import { LaneGrip, laneHeight, useLaneHeight } from '../../views/LaneGrip';
+import { laneHeight, useLaneHeight } from '../../laneHeight';
+import { LaneGrip, LaneHeight } from '../../views/LaneGrip';
+import { LaneOrder } from '../../views/LaneOrder';
+import { SetupsMenu } from '../../views/SetupsMenu';
+import { vbSetups } from '../io/setups';
 import { PatternLine } from '../../views/PatternLine';
-import { DIG_COLOR, LineGroup, ThresholdControls, TriggerLine } from '../../views/DigLines';
+import { awayText, DIG_COLOR, HiddenNote, lineButtons, LineGroup, ThresholdControls, TriggerLine } from '../../views/DigLines';
 import { BUS_LANE } from '../../views/busLanes';
 import { busCount } from './vbBus';
 import { DecodedMessages, DecodeFold } from './VbDecode';
@@ -193,6 +200,7 @@ function Toolbar() {
       <VbMathPick />
       <YtTools />
       <SweepPick value={sweep === 'NORM' ? 'NORM' : 'AUTO'} onChange={(v) => patchScope({ sweep: v })} />
+      <SetupsMenu id="vb-scope-setups" setups={vbSetups} note={t('Channels, lines, names, buses, trigger, timebase and MATH. The outputs, the multimeter and the digital I/O are not part of a setup.')} />
       <VbExport />
     </ScopeToolbar>
   );
@@ -257,34 +265,36 @@ function Handles() {
 
 
 function LogicLanes() {
-  const lines = useVb((s) => s.scope.dig.on.filter(Boolean).length);
+  const lines = useDrawnLines();
   const buses = useVb((s) => busCount(s.scope.buses, s.serial));
-  return lines || buses ? <Lanes lines={lines} buses={buses} /> : null;
+  return lines.length || buses ? <Lanes lines={lines} buses={buses} /> : null;
 }
 
 // Mounted only while a line or a bus is on: the draw loop starts with its canvas there.
-function Lanes({ lines, buses }: { lines: number; buses: number }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
+const LANES = 'openosc-panel-vb-lanes'; // their height's key
+function Lanes({ lines, buses }: { lines: number[]; buses: number }) {
+  const canvas = useRef<HTMLCanvasElement>(null), name = useLineName();
+  const [set, setLane] = useLaneHeight(LANES), lane = set ?? laneHeight(lines.length);
   useChangedDraw(() => {
     const s = get();
-    return { key: [s.frameSeq, s.mathSeq, s.scope, s.serial, s.cursors, s.cur, s.zoom, s.busPick, s.busNames, s.lineNames, useDev.getState().theme, lines, buses],
+    return { key: [s.frameSeq, s.mathSeq, s.scope, s.serial, s.cursors, s.cur, s.zoom, s.busPick, s.busNames, s.lineNames, s.lineOrder, s.lineHidden, lane, useDev.getState().theme, lines.length, buses],
       draw: () => canvas.current && drawLogic(canvas.current, s.scope, vb.scopeData, s) };
-  }, [lines, buses]);
+  }, [lines.length, buses, lane]);
   const cursors = useVb((s) => s.cursors), time = hasT(cursors);
   const pointer = usePlotPointer(time ? 'T' : 'OFF');
   const box = useRef<HTMLDivElement>(null);
   useWheelZoom(box);
-  const [set, setLane] = useLaneHeight('openosc-panel-vb-lanes'), lane = set ?? laneHeight(lines);
   return (
-    <div ref={box} className="overflow-hidden rounded-lg border border-border bg-plot">
-      <canvas ref={canvas} data-vb-png="lanes" {...pointer.handlers} className={clsx('block w-full', pointerClass(time ? 'T' : 'OFF', pointer.pans))} style={{ height: lines * lane + buses * BUS_LANE }} />
-      {lines > 0 && <LaneGrip px={lane} lanes={lines} set={setLane} />}
+    <div ref={box} className="relative overflow-hidden rounded-lg border border-border bg-plot">
+      <canvas ref={canvas} data-vb-png="lanes" {...pointer.handlers} className={clsx('block w-full', pointerClass(time ? 'T' : 'OFF', pointer.pans))} style={{ height: lines.length * lane + buses * BUS_LANE }} />
+      <LaneOrder lines={lines} lane={lane} label={name} onMove={(k, to) => get().set({ lineOrder: movedLine(get().lineOrder, lines, k, to) })} />
+      {lines.length > 0 && <LaneGrip px={lane} lanes={lines.length} set={setLane} />}
     </div>
   );
 }
 
 function ChannelLabels() {
-  const ch = useVb((s) => s.scope.ch), units = useVb((s) => s.units);
+  const ch = useVb((s) => s.scope.ch), units = useVb((s) => s.units), names = useVb((s) => s.chNames);
   useVb((s) => s.frameSeq); // the edge marks follow each capture
   const math = useVb((s) => (s.mathSeq >= 0 && vb.scopeData.math ? vbMathLabel(s) : ''));
   const missing = useVb(mathMissing);
@@ -292,7 +302,7 @@ function ChannelLabels() {
   const tag = (src: number) => { const k = xy ? xyTag(src, axes) : ''; return k && `${k} `; }; // X-Y: the axes it is on
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex gap-4 px-3 py-1.5 font-mono text-[11px]">
-      {ch.map((c, i) => c.on && <span key={i} style={{ color: CH_COLOR[i] }}>{tag(i)}{chText(i, c, units[i])}<EdgeMark c={c} m={vb.scopeData.meas.get(i)} /></span>)}
+      {ch.map((c, i) => c.on && <span key={i} style={{ color: CH_COLOR[i] }}>{tag(i)}{chText(i, c, units[i], names[i])}<EdgeMark c={c} m={vb.scopeData.meas.get(i)} /></span>)}
       {math && <span style={{ color: MATH_COLOR }}>{tag(vb.MATH_KEY)}{math}</span>}
       {!xy && <VbRefLabels />}
       <VbPhosphorChip />
@@ -365,15 +375,17 @@ function Sidebar() {
 type FoldProps = { open: boolean; onToggle: () => void };
 
 function ChannelFold({ i, open, onToggle }: { i: number } & FoldProps) {
-  const c = useVb((s) => s.scope.ch[i]), unit = useVb((s) => s.units[i]);
+  const c = useVb((s) => s.scope.ch[i]), unit = useVb((s) => s.units[i]), name = useVb((s) => s.chNames[i]);
   const color = CH_COLOR[i];
   const setProbe = (probe: number) => patchVbChannel(i, { probe, vdiv: +((c.vdiv / c.probe) * probe).toPrecision(6) });
   // Volts again: the device's own ×1 or ×10.
   const setUnit = (u: Unit) => { vbMath.setUnit(i, u); if (u === 'V' && clampOf(c.probe) !== 1) setProbe(hwProbe(c.probe)); };
   return (
-    <Fold title={`CH${i + 1}`} color={color} summary={c.on ? `${fmtVolt(c.vdiv, unit)}/div ${c.coup} ${probeText(c.probe, unit)}` : t('off')} {...{ open, onToggle }}
+    <Fold title={name ? `CH${i + 1} ${name}` : `CH${i + 1}`} color={color} summary={c.on ? `${fmtVolt(c.vdiv, unit)}/div ${c.coup} ${probeText(c.probe, unit)}` : t('off')} {...{ open, onToggle }}
       lead={<input type="checkbox" aria-label={t('CH{n} on', { n: i + 1 })} checked={c.on} onChange={(e) => patchVbChannel(i, { on: e.target.checked })} style={{ accentColor: color }} />}>
       <div className="space-y-3">
+        <Row label={t('Label')}><NameField label={t('CH{n} label', { n: i + 1 })} value={name} max={BUS_NAME_MAX} clean={asBusName}
+          onCommit={(v) => get().set({ chNames: get().chNames.map((x, k) => (k === i ? v : x)) })} /></Row>
         <ChannelType unit={unit} onChange={setUnit} />
         <StepField label={perDivLabel(unit)} value={c.vdiv} steps={vdivs(c.probe)} unit={unit} snap onChange={(vdiv) => patchVbChannel(i, { vdiv })} color={color} />
         <Slider label={t('Position')} value={c.offsetDiv} min={OFFSET_RANGE.min} max={OFFSET_RANGE.max} step={0.05} show={`${c.offsetDiv.toFixed(2)} div`} onChange={(offsetDiv) => patchVbChannel(i, { offsetDiv })} color={color} />
@@ -396,13 +408,14 @@ const patchDig = (p: Partial<Scope['dig']>) => patchScope({ dig: { ...get().scop
 
 function DigitalFold({ open, onToggle }: FoldProps) {
   const dig = useVb((s) => s.scope.dig), names = useVb((s) => s.lineNames), name = useLineName();
-  const n = dig.on.filter(Boolean).length;
+  const { drawn, on, hidden, away } = lineButtons(dig.on, useDrawnLines()), n = drawn.length;
   const setName = (line: number, v: string) => get().set({ lineNames: names.map((x, k) => (k === line ? v : x)) });
-  const setLines = (lines: number[], v: boolean) => patchDig({ on: get().scope.dig.on.map((x, k) => (lines.includes(k) ? v : x)) });
   return (
-    <Fold title={t('Digital')} color={DIG_COLOR} summary={n ? t('{n} lines · {v}', { n, v: fmtVolt(dig.threshold) }) + (dig.rate === null ? '' : ` · ${rateText(dig.rate)}`) : t('off')} {...{ open, onToggle }}>
+    <Fold title={t('Digital')} color={DIG_COLOR} summary={n || away ? t('{n} lines · {v}', { n, v: fmtVolt(dig.threshold) }) + awayText(away) + (dig.rate === null ? '' : ` · ${rateText(dig.rate)}`) : t('off')} {...{ open, onToggle }}>
       <div className="space-y-3">
-        {DIG_GROUPS.map(([a, b]) => <LineGroup key={a} name={groupName(a, b)} a={a} b={b} on={dig.on} label={name} short={(k) => (k >= 32 ? `C${k - 32}` : String(k))} onSet={setLines} />)}
+        {DIG_GROUPS.map(([a, b]) => <LineGroup key={a} name={groupName(a, b)} a={a} b={b} on={on} hidden={hidden} label={name} short={(k) => (k >= 32 ? `C${k - 32}` : String(k))} onSet={showLines} />)}
+        <HiddenNote n={away} />
+        {n > 0 && <LaneHeight id={LANES} lines={n} />}
         {dig.on.map((on, k) => on && (
           <Row key={k} label={t('{line} label', { line: digLabel(k) })}>
             <NameField label={t('{line} label', { line: digLabel(k) })} value={names[k]} max={LINE_NAME_MAX} clean={asLineName} onCommit={(v) => setName(k, v)} />

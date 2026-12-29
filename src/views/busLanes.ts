@@ -24,10 +24,12 @@ export function drawBusLanes(g: CanvasRenderingContext2D, W: number, top: number
 // An I2C condition (S, A, P …) lasts a fraction of a bit: its text goes after its box when the next word leaves room.
 function drawWords(g: CanvasRenderingContext2D, words: BusWord[], X: (t: number) => number, W: number, y: number, h: number, dpr: number) {
   const col = colors(), fill: Record<BusMark['kind'], string> = { data: col.dig, addr: col.accent, mark: col.muted, bad: col.danger };
+  let upto = 0; // a word that ends inside a pixel already drawn adds nothing
   for (const [j, m] of words.entries()) {
     const x1 = X(m.t), x2 = X(m.end);
-    if (x2 < 0) continue;
+    if (x2 < upto) continue;
     if (x1 > W) break;
+    upto = x1 + dpr;
     box(g, Math.max(x1, -8 * dpr), Math.min(x2, W + 8 * dpr), j + 1 < words.length ? X(words[j + 1].t) : Infinity, y, h, fill[m.kind], m.text, dpr);
   }
 }

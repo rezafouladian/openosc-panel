@@ -15,8 +15,8 @@ import { addMeas, type Marks, type Meas, type MeasStat } from '../../meas';
 import { BW_LIMIT, CHANNEL_NAMES, clamped, clampOf, DIVS_X, hwProbe, MIN_PRETRIGGER, deepRescale, deepWindow, nextTdiv, nextVbZoom, pickRate, PROBES, rangeFor, readLogic, readTraces, scopeCsv, screenWindow, viewOn, TARGET_POINTS, TDIVS, VDIVS, type ScopeRead, type VbLogic, type VbRefs, type VbTrace, type VbZoomAct } from '../model';
 import { remember, remembered } from '../../viewPrefs';
 import { messagesCsv } from '../../busRows';
-import { busTag, withParallel, type VbDecoded } from '../bus';
-import { serialMessages, type BusDecode } from '../../serialBus';
+import { withParallel, type VbDecoded } from '../bus';
+import { busTag, serialMessages, type BusDecode } from '../../serialBus';
 import { decodeVbSerial, kindAt } from '../serial';
 import { vbMessages } from '../busRows';
 import { deepRate, mainRead, readThumb, THUMB_POINTS, zoomScopeArgs, type VbThumb } from '../deep';
@@ -503,7 +503,7 @@ let statsFresh = false;
 
 // The last acquisition's whole record (model.ts scopeCsv).
 export function exportScopeCsv() {
-  const parts = scopeCsv(scopeData.traces, scopeData.logic, get().units, get().lineNames);
+  const parts = scopeCsv(scopeData.traces, scopeData.logic, get().units, get().lineNames, get().chNames);
   if (parts) download(`virtualbench-scope-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));
 }
 

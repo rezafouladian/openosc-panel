@@ -9,6 +9,7 @@ import { plotShot, pngChannel, savePlotPng, type PngText } from '../../views/plo
 import { fftPngParts } from '../../views/ScopeFft';
 import { persistLine } from '../../views/ScopePersist';
 import { scopeData } from '../io';
+import { drawnLines } from '../lines';
 import { lineName, viewWindow } from '../model';
 import { useTek, type TekState } from '../store';
 import { tekDecode } from './TekDecode';
@@ -40,7 +41,7 @@ function sources(add: PngText, s: TekState) {
   add([s.info?.model ?? '', timeText(s.scope, traces[0]?.frame.xinc, record), t('trigger {trig}', { trig: trigText(s.scope.trig, s.scope.dig, s.scope.busTrig, s.units) })].filter(Boolean), ' · ', c.muted);
   const notes = s.scope.ch.flatMap((ch, i) => (ch.on ? pngChannel(add, i, `${tag(i)}${chLabel(i, ch, s.info?.bandwidth ?? 1e9, s.units[i])}`, meas.get(i), s.units[i]) : []));
   if (math) add([`${tag(MATH_KEY)}${tekMathLabel(s)}`], ' ', c.math);
-  const dig = s.scope.dig, lines = dig.on.flatMap((on, k) => (on ? [k] : []));
+  const dig = s.scope.dig, lines = drawnLines(s);
   if (lines.length) add([...lines.map((k) => lineName(dig, k)), t('threshold {v}', { v: [...new Set(dig.thr.map((v) => fmtVolt(v)))].join(' / ') })], ' ', c.dig);
   const dvm = dvmText(s);
   if (dvm) add(['DVM', dvm], ' ', c.ch[s.dvm.src]);

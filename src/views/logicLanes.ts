@@ -24,7 +24,7 @@ export function drawLanes(c: HTMLCanvasElement, n: number, win: { t0: number; sp
 
 // A long name would hide the trace.
 const NAME_MAX = 16;
-const cut = (s: string) => (s.length > NAME_MAX ? `${s.slice(0, NAME_MAX - 1).trimEnd()}…` : s);
+export const laneText = (s: string) => (s.length > NAME_MAX ? `${s.slice(0, NAME_MAX - 1).trimEnd()}…` : s);
 
 // Each of `lines` (line numbers) in a lane of `lane` device px from the top; X: a time (s from the trigger) to x.
 export function drawLines(g: CanvasRenderingContext2D, W: number, lines: number[], lane: number, lg: Logic | null, X: (t: number) => number, label: (k: number) => string, dpr: number) {
@@ -35,7 +35,7 @@ export function drawLines(g: CanvasRenderingContext2D, W: number, lines: number[
     const top = i * lane, yHi = top + lane * 0.22, yLo = top + lane * 0.78;
     if (lg?.lines.includes(k)) trace(g, lg, k, X, W, yHi, yLo, dpr);
     // The label on the plot's colour, over the trace.
-    const text = cut(label(k)), w = g.measureText(text).width + 6 * dpr;
+    const text = laneText(label(k)), w = g.measureText(text).width + 6 * dpr;
     g.fillStyle = col.plot;
     g.fillRect(0, top + 1, w, lane - 2);
     g.fillStyle = col.dig;

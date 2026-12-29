@@ -11,8 +11,9 @@ import { CH_MATH_OFF, type ChMath, type Interp } from '../frame';
 import { METER_LOG, type MeterLogState } from '../meterLog';
 import type { CursorMode, FftScale, SaveState, XyStyle } from '../store';
 import { dropMark } from '../scopeAnalysis';
-import { NO_SERIAL, type SerialBuses } from '../serialBus';
-import { BUS_SLOTS, busNamesOf, lineNamesOf, type VbBus, type VbBuses } from './bus';
+import { busNamesOf, NO_SERIAL, type SerialBuses } from '../serialBus';
+import { BUS_SLOTS, chNamesOf, lineNamesOf, type VbBus, type VbBuses } from './bus';
+import { allLines, lineHiddenOf, lineOrderOf } from '../lineView';
 import { savedVbSerial } from './serial';
 import { ANALYSIS_VIEW, keepView, oneOf, PLOT_VIEW } from '../viewPrefs';
 import { WAVE_EDIT, type WaveEdit } from '../wave';
@@ -90,6 +91,8 @@ export type VbState = BodeKept & {
   measPicks: string[]; measPicking: boolean;
   serial: SerialBuses; // the panel's own bus decoders (serial.ts), in the slots the device's leave free
   lineNames: string[]; // the logic lines' names ('': none): the panel's own, as the device has none
+  lineOrder: number[]; lineHidden: number[]; // their lanes from the top, and those not drawn though a bus reads them (lines.ts)
+  chNames: string[]; // the channels' names ('': none), the panel's own too
   busNames: string[]; // the bus decoders' names, a slot each ('': by its protocol): the panel's own
   busPick: { slot: number; t: number; end: number } | null; // the decoded message marked on the lanes (io/scope.ts pickMessage)
   measMark: string | null; // the pick whose markers the trace shows (scopeAnalysis.ts)
@@ -166,7 +169,7 @@ export const VB_INITIAL = {
   dig: DIG_INITIAL,
   digHeld: PIN_GROUPS.map(() => false),
   digLevels: null,
-  serial: NO_SERIAL, busNames: Array<string>(BUS_SLOTS).fill(''), lineNames: Array<string>(DIG_LINES).fill(''),
+  serial: NO_SERIAL, busNames: Array<string>(BUS_SLOTS).fill(''), lineNames: Array<string>(DIG_LINES).fill(''), lineOrder: allLines(DIG_LINES), lineHidden: [] as number[], chNames: ['', '', '', ''],
   busForm: BUS_FORM, busBusy: false, xfers: [],
   bode: CHAN_BODE,
   bodeCursors: false,
@@ -187,7 +190,8 @@ export const useVb = create<VbState>((set) => ({
 }));
 
 // The view settings kept across reloads and connections (viewPrefs.ts).
-export const vbView = keepView(useVb, 'openosc-panel-vb-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW, fftDevWin: oneOf(DEV_WINDOWS), phosphor: oneOf([true, false]), phosLevel: oneOf(PHOS_LEVELS), busNames: busNamesOf, lineNames: lineNamesOf, serial: savedVbSerial });
+export const VB_VIEW = { ...ANALYSIS_VIEW, ...PLOT_VIEW, fftDevWin: oneOf(DEV_WINDOWS), phosphor: oneOf([true, false]), phosLevel: oneOf(PHOS_LEVELS), busNames: busNamesOf, lineNames: lineNamesOf, lineOrder: lineOrderOf(DIG_LINES), lineHidden: lineHiddenOf(DIG_LINES), chNames: chNamesOf, serial: savedVbSerial };
+export const vbView = keepView(useVb, 'openosc-panel-vb-view', VB_VIEW);
 useVb.subscribe(dropMark);
 useVb.subscribe((s) => { if (s.dbRef !== null && s.dmm.func !== 'ACV') s.set({ dbRef: null }); });
 

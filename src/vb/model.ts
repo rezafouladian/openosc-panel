@@ -214,6 +214,7 @@ export const logicRateOk = (r: unknown): r is number => typeof r === 'number' &&
 // The trigger source: an analog channel (0–3), a digital line k as DIG_SRC + k, or the front panel's TRIG input
 // (EXT_SRC). TRIG is digital (the digital edge trigger, no level: `trig`, live VB-8034; `mso/trig` −375905) but no
 // line: it can't be captured (not in QueryEnabledChannelMask), and the pulse width trigger refuses it (−375905).
+export const PAR_LINES = 32; // the D lines, the most a parallel bus takes
 export const DIG_SRC = 4;
 export const EXT_SRC = DIG_SRC + DIG_LINES;
 const EXT_NAME = 'trig';
@@ -305,7 +306,7 @@ export function readLogic(r: ScopeRead): VbLogic | null {
 }
 
 // The last acquisition as CSV parts (lanes.ts lanesCsv): time, each channel's volts or amperes, each line's level.
-export const scopeCsv = (tr: VbTrace[], lg: VbLogic | null, units: readonly Unit[], names: readonly string[] = []) => lanesCsv(tr, lg, (k) => lineText(names, k), units);
+export const scopeCsv = (tr: VbTrace[], lg: VbLogic | null, units: readonly Unit[], names: readonly string[] = [], chNames: readonly string[] = []) => lanesCsv(tr, lg, (k) => lineText(names, k), units, chNames);
 
 // ---------------------------------------------------------------- generator, supply
 type VbStdShape = 'Sine' | 'Square' | 'Triangle' | 'DC';

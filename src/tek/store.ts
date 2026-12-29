@@ -11,9 +11,10 @@ import type { MeterSaved } from '../store';
 import { analysisDefaults, dropMark, XY_OFF, type AnalysisState, type XyState } from '../scopeAnalysis';
 import { ANALYSIS_VIEW, keepView, PLOT_VIEW } from '../viewPrefs';
 import { ARB_INITIAL, type TekArb } from './arb';
-import { NO_SERIAL, type SerialBus, type SerialBuses } from '../serialBus';
+import { allLines, lineHiddenOf, lineOrderOf } from '../lineView';
+import { busNamesOf, NO_NAMES, NO_SERIAL, type SerialBuses } from '../serialBus';
 import { savedBuses } from './bus';
-import { BUS_TRIG_INITIAL } from './busTrig';
+import { BUS_TRIG_INITIAL, type TrigBus } from './busTrig';
 import { type TekAfg, type TekChannel, type TekDig, type TekDvm, type TekDvmReading, type TekScope, type TekVia } from './model';
 import { DIG_LINES, TRIG_INITIAL, type TekTrig } from './trig';
 import { MATH_INITIAL } from './math';
@@ -23,7 +24,7 @@ type TekLink = 'disconnected' | 'connecting' | 'connected';
 // bandwidth: Hz, the scope's full; link: VXI-11, socket server or USBTMC
 // lines: digital lines (0 without the MSO option); afg: the AFG option (*OPT?), with AUX OUT's choice of it; dvm: the
 // DVM option; rf: an MDO's spectrum analyzer, its highest frequency (Hz, 0 without one); busTrig: the buses it triggers on
-type TekInfo = { maker: string; model: string; serial: string; fw: string; channels: number; lines: number; bandwidth: number; via: TekVia; link: string; afg: boolean; dvm: boolean; rf: number; busTrig: SerialBus['kind'][] };
+type TekInfo = { maker: string; model: string; serial: string; fw: string; channels: number; lines: number; bandwidth: number; via: TekVia; link: string; afg: boolean; dvm: boolean; rf: number; busTrig: TrigBus['kind'][] };
 // The pages: the scope, the spectrum analyzer (MDO), the DVM, the AFG with AUX OUT and the Bode
 // sweep of the two together (each only with its option).
 export type TekPage = 'scope' | 'spectrum' | 'dvm' | 'afg' | 'bode';
@@ -55,6 +56,8 @@ export type TekState = AnalysisState & XyState & BodeKept & MeterSaved<TekDvm> &
   // before it: io/captures.ts), and refSeq, bumped as a reference or the persistence image changes.
   interp: Interp; persist: Persist; back: number; refSeq: number;
   buses: SerialBuses; // the panel's bus decoders (../serialBus.ts), nothing the scope knows of
+  busNames: string[]; // their names, a slot each ('': by its protocol)
+  lineOrder: number[]; lineHidden: number[]; // the logic lanes' (lines.ts)
   trigState: string; // TRIGger:STATE?: ARMED, AUTO, READY, SAVE or TRIGGER
   patch: <K extends 'scope' | 'afg' | 'dvm' | 'rf'>(k: K, p: Partial<TekState[K]>) => void;
   set: (p: Partial<TekState>) => void;
@@ -84,7 +87,7 @@ export const TEK_INITIAL = {
   bode: CHAN_BODE, bodeCursors: false, bodeRestored: {},
   tab: 'scope' as TekPage,
   frameSeq: 0,
-  interp: 'sinc' as Interp, persist: 0 as Persist, back: 0, refSeq: 0, buses: NO_SERIAL,
+  interp: 'sinc' as Interp, persist: 0 as Persist, back: 0, refSeq: 0, buses: NO_SERIAL, busNames: NO_NAMES, lineOrder: allLines(DIG_LINES), lineHidden: [] as number[],
   trigState: '',
   ...XY_OFF,
   ...analysisDefaults(),
@@ -98,7 +101,8 @@ export const useTek = create<TekState>((set) => ({
 }));
 
 // The view settings kept across reloads and connections (viewPrefs.ts).
-export const tekView = keepView(useTek, 'openosc-panel-tek-view', { ...ANALYSIS_VIEW, ...PLOT_VIEW, buses: savedBuses });
+export const TEK_VIEW = { ...ANALYSIS_VIEW, ...PLOT_VIEW, buses: savedBuses, busNames: busNamesOf, lineOrder: lineOrderOf(DIG_LINES), lineHidden: lineHiddenOf(DIG_LINES) };
+export const tekView = keepView(useTek, 'openosc-panel-tek-view', TEK_VIEW);
 useTek.subscribe(dropMark);
 useTek.subscribe((s) => { if (s.dbRef !== null && s.dvm.mode !== 'ACRMS') s.set({ dbRef: null }); });
 

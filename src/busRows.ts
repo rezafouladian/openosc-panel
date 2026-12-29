@@ -3,7 +3,7 @@ import type { BadRow, BusRow } from './decode';
 import { t } from './i18n';
 import { cell, quoted } from './lanes';
 
-export type BusMessage = BusRow & { slot: number; late?: boolean }; // slot: the bus it came on; late: begun before the record, so t is not its start
+export type BusMessage = BusRow & { slot: number }; // slot: the bus it came on
 
 export const badText = (bad: BadRow): string => ({
   '': '', framing: t('framing error'), parity: t('parity error'), checksum: t('wrong checksum'), noResponse: t('no response'), crc: t('wrong CRC'), stuff: t('bit stuffing error'),

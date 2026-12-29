@@ -49,10 +49,12 @@ export const THRESHOLD_PRESETS = [{ v: 0.9, label: '1.8 V' }, { v: 1.25, label: 
 // A CSV cell: a line's or bus's name may hold commas and quotes.
 export const quoted = (s: string) => `"${s.replaceAll('"', '""')}"`;
 export const cell = (s: string) => (/[",]/.test(s) ? quoted(s) : s);
-export function lanesCsv(tr: { ch: number; frame: Frame }[], lg: Logic | null, label: (k: number) => string, units: readonly Unit[]): string[] | null {
+// names: the channels', '' without one; no commas or quotes, so that refsFromCsv finds its columns.
+const chColumn = (ch: number, name: string | undefined, unit: Unit) => `CH${ch + 1}${name ? ` ${name.replace(/[\s",]+/g, ' ').trim()}` : ''} (${unit})`;
+export function lanesCsv(tr: { ch: number; frame: Frame }[], lg: Logic | null, label: (k: number) => string, units: readonly Unit[], names: readonly string[] = []): string[] | null {
   if (!tr.length && !lg) return null;
   const lines = lg?.lines ?? [];
-  const parts = [`${['time (s)', ...tr.map((x) => `CH${x.ch + 1} (${units[x.ch]})`), ...lines.map((k) => cell(label(k)))].join(',')}\n`];
+  const parts = [`${['time (s)', ...tr.map((x) => chColumn(x.ch, names[x.ch], units[x.ch])), ...lines.map((k) => cell(label(k)))].join(',')}\n`];
   const rows = tr.length ? analogRows(tr, lg) : logicRows(lg!);
   for (let i = 0; i < rows.length; i += 10_000) parts.push(rows.slice(i, i + 10_000).join(''));
   return parts;
@@ -78,7 +80,7 @@ function analogRows(tr: { frame: Frame }[], lg: Logic | null) {
 const logicRows = (lg: Logic) => Array.from({ length: lg.stamps.length - 1 }, (_, j) =>
   `${(lg.t0 + lg.stamps[j] * lg.dt).toExponential(9)},${lg.lines.map((k) => logicBit(lg, k, j)).join(',')}\n`);
 
-const CH_COL = /^CH([1-4]) \(([VA])\)$/;
+const CH_COL = /^CH([1-4])(?: .*)? \(([VA])\)$/;
 export function refsFromCsv(text: string): { refs: Map<number, Frame> } | { error: string } {
   const lines = text.split(/\r?\n/).filter(Boolean), head = lines[0]?.split(',') ?? [], n = lines.length - 1;
   const cols = head.flatMap((h, i) => { const m = CH_COL.exec(h); return m ? [{ i, ch: Number(m[1]) - 1, unit: m[2] as Unit }] : []; });

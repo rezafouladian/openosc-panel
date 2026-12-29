@@ -10,7 +10,8 @@ export const DIG_COLOR = 'var(--color-dig)';
 
 // Lines a..b−1: all on or off at once (the name's box), or one by one. `short`: a line's button text; `onSet`: lines
 // turned on or off.
-export function LineGroup({ name, a, b, on, label, short, onSet }: {
+export function LineGroup({ name, a, b, on, hidden, label, short, onSet }: {
+  hidden?: boolean[]; // off here, but still read by a bus decoder
   name: string; a: number; b: number; on: boolean[]; label: (k: number) => string; short: (k: number) => string; onSet: (lines: number[], v: boolean) => void;
 }) {
   const ks = Array.from({ length: b - a }, (_, i) => a + i), all = ks.every((k) => on[k]);
@@ -22,9 +23,9 @@ export function LineGroup({ name, a, b, on, label, short, onSet }: {
       </label>
       <div className="flex flex-wrap gap-1">
         {ks.map((k) => (
-          <button key={k} onClick={() => onSet([k], !on[k])} aria-pressed={on[k]} title={label(k)}
+          <button key={k} onClick={() => onSet([k], !on[k])} aria-pressed={on[k]} title={hidden?.[k] ? t('{line}: hidden, still decoded', { line: label(k) }) : label(k)}
             className={clsx('h-5 min-w-6 rounded border px-1 font-mono text-[10px]', on[k] ? 'border-transparent text-on-channel' : 'border-border text-muted hover:text-fg')}
-            style={on[k] ? { background: DIG_COLOR } : undefined}>
+            style={on[k] ? { background: DIG_COLOR } : hidden?.[k] ? { borderColor: DIG_COLOR, color: DIG_COLOR } : undefined}>
             {short(k)}
           </button>
         ))}
@@ -32,6 +33,14 @@ export function LineGroup({ name, a, b, on, label, short, onSet }: {
     </div>
   );
 }
+
+// What the groups show, of the lines on at the instrument and those the lanes draw: `away` are hidden.
+export function lineButtons(on: boolean[], drawn: number[]) {
+  const shown = on.map((_, k) => drawn.includes(k)), hidden = on.map((x, k) => x && !shown[k]);
+  return { drawn, on: shown, hidden, away: hidden.filter(Boolean).length };
+}
+export const awayText = (n: number) => (n ? ` · ${t('{n} hidden', { n })}` : '');
+export const HiddenNote = ({ n }: { n: number }) => n > 0 && <p className="text-xs text-muted">{t('Outlined: hidden, still captured for a bus decoder.')}</p>;
 
 // A threshold slid within `min`–`max`, or one of the presets. `label`: the slider's (e.g. which lines it is for).
 export function ThresholdControls({ value, min, max, label, onChange }: { value: number; min: number; max: number; label: string; onChange: (v: number) => void }) {
@@ -43,6 +52,16 @@ export function ThresholdControls({ value, min, max, label, onChange }: { value:
         <Seg size="xs" value={preset?.v ?? NaN} onChange={onChange} options={THRESHOLD_PRESETS.map((p) => ({ id: p.v, label: p.label, title: t('Threshold {v}', { v: fmtVolt(p.v) }) }))} />
       </Row>
     </>
+  );
+}
+
+// A bus's own lines on the lanes, or its words alone. drawn: the lines the lanes show.
+export function LineTraces({ lines, drawn, show }: { lines: number[]; drawn: number[]; show: (lines: number[], v: boolean) => void }) {
+  return lines.length > 0 && (
+    <Row label={t('Line traces')}>
+      <Seg size="xs" value={lines.some((k) => drawn.includes(k)) ? 'on' : 'off'} onChange={(v) => show(lines, v === 'on')}
+        options={[{ id: 'on', label: t('Shown') }, { id: 'off', label: t('Hidden'), title: t('The bus goes on decoding') }]} />
+    </Row>
   );
 }
 

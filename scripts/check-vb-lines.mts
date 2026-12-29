@@ -1,5 +1,5 @@
 // Self-check for the VirtualBench's logic analyzer extras: the lines' readouts (src/lineMeas.ts), the lines' sample rate
-// set by hand (src/vb/io/logic.ts) and the buses' names (src/vb/bus.ts busTag): first pure, then through the real
+// set by hand (src/vb/io/logic.ts) and the buses' names (src/serialBus.ts busTag): first pure, then through the real
 // bridge to the simulator, whose D8 has a 30 ns pulse every 10 µs. Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
 import { until } from './fake-device.mts';
@@ -9,7 +9,9 @@ const stored: Record<string, string> = { 'openosc-panel-vb-view': JSON.stringify
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => stored[k] ?? null, setItem: (k: string, v: string) => { stored[k] = v; } } });
 const { messagesCsv } = await import('../src/busRows.ts');
 const { measureLine, measureLines } = await import('../src/lineMeas.ts');
-const { asBusName, asLineName, BUS_DEFAULTS, busNamesOf, busTag, lineNamesOf } = await import('../src/vb/bus.ts');
+const { asLineName, BUS_DEFAULTS, lineNamesOf } = await import('../src/vb/bus.ts');
+const { busNamesOf, busTag } = await import('../src/serialBus.ts');
+const { asBusName } = await import('../src/names.ts');
 const io = await import('../src/vb/io/index.ts');
 const { digLabel, lineText, LOGIC_RATES, logicPeriod, logicRateOk, scopeCsv } = await import('../src/vb/model.ts');
 const { useVb } = await import('../src/vb/store.ts');

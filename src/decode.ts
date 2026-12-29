@@ -7,7 +7,7 @@ import { logicBit, type BusWord, type Logic } from './lanes';
 // Level `first` (0 / 1) from t0, turned over at each of `edges`, to `end`.
 export type Wave = { t0: number; end: number; first: number; edges: number[] };
 // A message: its address or ID, its bytes in hex and as text, and what was wrong with it ('' nothing).
-export type BusRow = { t: number; id: string; data: string; text: string; bad: BadRow };
+export type BusRow = { t: number; id: string; data: string; text: string; bad: BadRow; late?: boolean }; // late: begun before the record, so t is not its start
 export type BadRow = '' | 'framing' | 'parity' | 'checksum' | 'noResponse' | 'crc' | 'stuff' | 'noAck' | 'nack' | 'partial' | 'fd' | 'sync';
 export type Decoded = { words: BusWord[]; rows: BusRow[] };
 

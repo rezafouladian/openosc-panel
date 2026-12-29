@@ -1,4 +1,4 @@
-// The VirtualBench's logic lanes (views/logicLanes.ts: one lane per line that is on), then a lane per bus decoder
+// The VirtualBench's logic lanes (views/logicLanes.ts: one lane per line shown, in the order chosen: ../lines.ts), then a lane per bus decoder
 // (vbBus.ts). Pure drawing from the capture and settings it is given.
 import { colors } from '../../theme';
 import { hasT } from '../../views/cursors';
@@ -6,6 +6,7 @@ import { drawCursors } from '../../views/scopeCanvas';
 import { fitCanvas } from '../../ui';
 import { DIVS_X, lineText, type VbLogic } from '../model';
 import { drawLines, laneGrid, trigLine } from '../../views/logicLanes';
+import { drawnLines } from '../lines';
 import type { VbScope, VbState } from '../store';
 import type { BusDecode } from '../../serialBus';
 import type { VbDecoded } from '../bus';
@@ -15,9 +16,9 @@ import { trigX, viewWindow } from './vbCanvas';
 
 type Shown = { logic: VbLogic | null; buses: VbDecoded[] | null; decoded: BusDecode[] };
 // view: the plot's A/B cursors (their time lines cross the lanes too), zoom, and the message picked in the table (a band).
-export function drawLogic(c: HTMLCanvasElement, s: VbScope, { logic: lg, buses: dec, decoded }: Shown, view: Pick<VbState, 'cursors' | 'cur' | 'zoom' | 'busPick' | 'busNames' | 'lineNames' | 'serial'>) {
+export function drawLogic(c: HTMLCanvasElement, s: VbScope, { logic: lg, buses: dec, decoded }: Shown, view: Pick<VbState, 'cursors' | 'cur' | 'zoom' | 'busPick' | 'busNames' | 'lineNames' | 'lineOrder' | 'lineHidden' | 'serial'>) {
   const { g, W, H, dpr } = fitCanvas(c);
-  const col = colors(), lines = s.dig.on.flatMap((on, k) => (on ? [k] : [])), buses = busCount(s.buses, view.serial);
+  const col = colors(), lines = drawnLines({ ...view, scope: s }), buses = busCount(s.buses, view.serial);
   g.fillStyle = col.plot;
   g.fillRect(0, 0, W, H);
   if (!lines.length && !buses) return;

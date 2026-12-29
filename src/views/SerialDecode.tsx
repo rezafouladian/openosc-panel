@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { fmtTime, fmtVolt } from '../format';
 import { t } from '../i18n';
-import { BAUDS, LIMITS, onChannel, SERIAL_DEFAULTS, SERIAL_KINDS, serialMessages, serialTag, type BusDecode, type CanBus, type I2cBus, type LinBus, type SerialBus, type SerialBuses, type SerialKind, type SpiBus, type UartBus } from '../serialBus';
+import { BAUDS, busTag, FIRST_LINE, LIMITS, NO_NAMES, onChannel, SERIAL_DEFAULTS, SERIAL_KINDS, serialLines, serialMessages, type BusDecode, type CanBus, type I2cBus, type LinBus, type SerialBus, type SerialBuses, type SerialKind, type SpiBus, type UartBus } from '../serialBus';
 import { useDev, type CursorMode } from '../store';
 import { Refusal, Row, Seg, Select, useChangedDraw } from '../ui';
 import { BusFold } from './BusFold';
@@ -13,9 +13,11 @@ import { BUS_LANE, drawBusLanes } from './busLanes';
 import { BusTable } from './BusTable';
 import { CURSOR_CLASS, hasT, useCursorPointer } from './cursors';
 import { drawLanes } from './logicLanes';
+import { LineTraces } from './DigLines';
 import { NumField } from './NumField';
+import { ParallelControls } from './ParLines';
 
-export const serialOptions = (kinds: readonly SerialKind[]) => kinds.map((id) => ({ id, label: id === 'uart' ? 'UART / RS-232' : id.toUpperCase() }));
+export const serialOptions = (kinds: readonly SerialKind[]) => kinds.map((id) => ({ id, label: id === 'uart' ? 'UART / RS-232' : id === 'par' ? t('Parallel') : id.toUpperCase() }));
 
 // names: what the sources are called, by their number ('' for one there is not).
 type Part<B extends SerialBus> = { b: B; set: (p: Partial<B>) => void; setNote: (n: string | null) => void; names: string[] };
@@ -31,6 +33,7 @@ export function SerialControls({ b, onChange, names, said }: { b: SerialBus; onC
       {b.kind === 'can' && <CanControls b={b} {...part} />}
       {b.kind === 'i2c' && <I2cControls b={b} {...part} />}
       {b.kind === 'spi' && <SpiControls b={b} {...part} />}
+      {b.kind === 'par' && <ParallelControls b={b} set={part.set} name={(k) => names[FIRST_LINE + k] || `D${k}`} count={names.length - FIRST_LINE} />}
       {onChannel(b) && <Threshold b={b} {...part} />}
       <Refusal text={note} className="text-xs" />
       {said && <p className="text-xs text-amber">{said}</p>}
@@ -164,24 +167,30 @@ function SpiControls({ b, set, setNote, names }: Part<SpiBus>) {
 
 // ---------------------------------------------------------------- the fold, the lanes and the messages
 type Cur = Parameters<typeof drawLanes>[4]['cur'];
-type BusFields = { buses: SerialBuses; frameSeq: number; mathSeq: number; cursors: CursorMode; cur: Cur; set: (p: { cur: Cur }) => void };
-// decoded: the capture's, held outside the store (a new one moves frameSeq or mathSeq); win: the time the plot shows, `divs` divisions.
+type BusFields = { buses: SerialBuses; busNames?: string[]; frameSeq: number; mathSeq: number; cursors: CursorMode; cur: Cur; set: (p: { cur?: Cur; busNames?: string[] }) => void };
+// busNames: in a panel whose buses can be named. decoded: the capture's, held outside the store (a new one moves frameSeq or mathSeq); win: the time the plot shows, `divs` divisions; kinds: the
+// protocols offered; lines: those the logic lanes show, and showing or hiding some, where there are digital lines.
 type Spec<S extends BusFields> = {
   use: { <T>(sel: (s: S) => T): T; getState: () => S }; decoded: () => BusDecode[]; setBus: (slot: number, b: SerialBus | null) => void;
   names: (s: S) => string[]; win: (s: S) => { t0: number; span: number }; divs: number;
+  kinds?: (s: S) => readonly SerialKind[]; lines?: { drawn: (s: S) => number[]; show: (lines: number[], v: boolean) => void };
 };
 
-export function serialViews<S extends BusFields>({ use, decoded, setBus, names, win, divs }: Spec<S>) {
+const none: number[] = [];
+export function serialViews<S extends BusFields>({ use, decoded, setBus, names, win, divs, kinds = () => SERIAL_KINDS, lines }: Spec<S>) {
+  const useTags = () => use((s) => s.busNames) ?? NO_NAMES;
   const useNote = (slot: number) => use((s) => (s.frameSeq + s.mathSeq >= -1 ? decoded().find((d) => d.slot === slot)?.note : '')) ?? '';
 
   function Fold({ open, onToggle }: { open: boolean; onToggle: () => void }) {
     const buses = use((s) => s.buses), [slot, setSlot] = useState(0), b = buses[slot], list = use(useShallow(names)), said = useNote(slot);
+    const tags = useTags(), named = use((s) => !!s.busNames), offered = use(kinds), drawn = use(useShallow(lines?.drawn ?? (() => none)));
     return (
-      <BusFold tags={buses.map((x, i) => x && serialTag(x, i))} {...{ slot, setSlot, open, onToggle }} protocol={
+      <BusFold tags={buses.map((x, i) => x && busTag(x.kind, i, tags))} naming={named ? { names: tags, set: (busNames) => use.getState().set({ busNames }) } : undefined} {...{ slot, setSlot, open, onToggle }} protocol={
         <Select label={t('Protocol')} value={b?.kind ?? 'off'} onChange={(k) => setBus(slot, k === 'off' ? null : { ...SERIAL_DEFAULTS[k] })}
-          options={[{ id: 'off' as const, label: t('Off') }, ...serialOptions(SERIAL_KINDS)]} />
+          options={[{ id: 'off' as const, label: t('Off') }, ...serialOptions(offered)]} />
       }>
         {b && <SerialControls key={`${slot}${b.kind}`} b={b} names={list} said={said} onChange={(x) => setBus(slot, x)} />}
+        {b && lines && <LineTraces lines={serialLines(b)} drawn={drawn} show={lines.show} />}
       </BusFold>
     );
   }
@@ -189,7 +198,7 @@ export function serialViews<S extends BusFields>({ use, decoded, setBus, names, 
   // The lanes' canvas while shown: a PNG export takes it.
   const canvas: React.RefObject<HTMLCanvasElement | null> = { current: null };
   function draw(c: HTMLCanvasElement, s: S) {
-    const lanes = s.buses.flatMap((b, slot) => (b ? [{ label: serialTag(b, slot), words: decoded().find((d) => d.slot === slot)?.words ?? [] }] : []));
+    const lanes = s.buses.flatMap((b, slot) => (b ? [{ label: busTag(b.kind, slot, s.busNames ?? NO_NAMES), words: decoded().find((d) => d.slot === slot)?.words ?? [] }] : []));
     drawLanes(c, lanes.length, win(s), divs, s, (g, W, _, X, dpr) => drawBusLanes(g, W, 0, lanes, X, dpr));
   }
   function LaneCanvas() {
@@ -207,10 +216,10 @@ export function serialViews<S extends BusFields>({ use, decoded, setBus, names, 
   }
 
   function Table() {
-    const buses = use((s) => s.buses);
+    const buses = use((s) => s.buses), tags = useTags();
     use((s) => s.frameSeq + s.mathSeq); // the decodes live in io
     const dec = decoded().filter((d) => buses[d.slot]);
-    return <BusTable rows={serialMessages(dec)} tag={(slot) => serialTag(buses[slot]!, slot)} notes={dec.filter((d) => d.note)}
+    return <BusTable rows={serialMessages(dec)} tag={(slot) => busTag(buses[slot]!.kind, slot, tags)} notes={dec.filter((d) => d.note)}
       empty={t('No message in this capture. Check the bit rate and levels, or show a longer time.')} />;
   }
 

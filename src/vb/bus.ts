@@ -6,8 +6,9 @@
 // until the next. A zoom sample keeps one entry (the last), so the panel reads at the record's own sample period.
 // A parallel bus's blob is only its lines (compression 1: bit i's line at byte i): the panel builds its values from
 // the capture's lines (parallelOf), and needs no zoom read for it.
-import { logicBit, type BusMark, type BusWord } from '../lanes';
-import type { SerialKind } from '../serialBus';
+import type { BusMark, BusWord } from '../lanes';
+import { asBusName, asName, namesOf } from '../names';
+import { parallelValues, type ClockEdge } from '../parallel';
 import { DIG_LINES, digName, parseLines, type VbLogic } from './model';
 import { ENUMS } from './schema';
 
@@ -22,10 +23,8 @@ export type VbI2c = { kind: 'i2c'; sda: number; scl: number };
 // lines from bit 0, the list reversed for MSBFirst). Up to 32 D lines, or CLK lines alone (mixed: −375900).
 // clk: the panel's own (the device's bus has none): a word at each clkEdge of that line instead of at each change. The
 // device's state mode clocks the whole capture and takes only CLK0 / CLK1 (live: mso/d7 −375905), so it is not used.
-type ClockEdge = 'Rising' | 'Falling' | 'Either';
 export type VbParallel = { kind: 'par'; lines: number[]; order: 'MSBFirst' | 'LSBFirst'; clk: number | null; clkEdge: ClockEdge };
 export type VbBus = VbSpi | VbI2c | VbParallel;
-type VbBusKind = VbBus['kind'];
 export type VbBuses = (VbBus | null)[]; // slot i: mso/bus<i>
 
 // On the lines the VirtualBench's own SPI and I2C instruments drive (dig/0 SCLK, dig/1 MOSI, dig/3 CS; dig/6 SCL,
@@ -36,19 +35,16 @@ export const BUS_DEFAULTS: { spi: VbSpi; i2c: VbI2c; par: VbParallel } = {
   i2c: { kind: 'i2c', sda: 7, scl: 6 },
   par: { kind: 'par', lines: [0, 1, 2, 3, 4, 5, 6, 7], order: 'LSBFirst', clk: null, clkEdge: 'Rising' }, // D0 bit 0 … D7 bit 7
 };
-export const PAR_LINES = 32;
 export const SPI_BITS = { min: 4, max: 32 } as const;
 // The SPI decoder takes a chip-select line in either framing (an empty one: −375902, live VB-8034).
 export const busLines = (b: VbBus) => (b.kind === 'spi' ? [b.clk, b.data, b.cs] : b.kind === 'i2c' ? [b.sda, b.scl] : b.clk === null ? b.lines : [...b.lines, b.clk]);
-const TAG: Record<VbBusKind | SerialKind, string> = { spi: 'SPI', i2c: 'I2C', par: 'PAR', uart: 'UART', lin: 'LIN', can: 'CAN' };
-// A slot's name: the one typed (`names`, the panel's own: the device has none), else its protocol and number.
-export const busTag = (kind: VbBusKind | SerialKind, slot: number, names: readonly string[]) => names[slot] || `${TAG[kind]} ${slot + 1}`;
-// Names typed for the buses and the lines, kept in the browser (viewPrefs.ts): one each, '' without one.
-export const BUS_NAME_MAX = 16, LINE_NAME_MAX = 32;
-const asName = (max: number) => (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, max).trim();
-export const asBusName = asName(BUS_NAME_MAX), asLineName = asName(LINE_NAME_MAX);
-const namesOf = (n: number, clean: (s: string) => string) => (v: unknown) => (Array.isArray(v) ? Array.from({ length: n }, (_, i) => (typeof v[i] === 'string' ? clean(v[i]) : '')) : undefined);
-export const busNamesOf = namesOf(BUS_SLOTS, asBusName), lineNamesOf = namesOf(DIG_LINES, asLineName);
+// Names typed for the buses, the lines and the channels, kept in the browser (viewPrefs.ts): one each.
+export const LINE_NAME_MAX = 32;
+export const asLineName = asName(LINE_NAME_MAX);
+export const lineNamesOf = namesOf(DIG_LINES, asLineName), chNamesOf = namesOf(4, asBusName);
+
+// A parallel bus's lines from the most significant bit.
+export const msbFirst = (b: VbParallel) => (b.order === 'MSBFirst' ? b.lines : [...b.lines].reverse());
 export const busName = (i: number) => `mso/bus${i}`;
 
 // The Configure call for a slot's bus: method and arguments (the handle and slot added by the caller).
@@ -152,27 +148,10 @@ export const wordsOf = (d: VbDecoded, bits: number): BusWord[] => Array.from(d.s
   return m && { ...m, t: d.t0 + at * d.dt, end: next === undefined ? d.end : d.t0 + next * d.dt };
 }).filter((w) => w !== null);
 
-// Whether line k changes at entry j by the edge given.
-function edgeAt(lg: VbLogic, k: number, edge: ClockEdge, j: number) {
-  const now = logicBit(lg, k, j);
-  return now !== logicBit(lg, k, j - 1) && (edge === 'Either' || (edge === 'Rising') === (now === 1));
-}
-
-// A parallel bus's values over a capture's lines, as a decode (lines not in the record read 0; bit i is line
-// bitLines[i]). Without a clock: an entry at each change of value. With one: an entry at each clock edge, of the
-// lines just before it (the entry the edge ends: data that changes with the edge counts from the next one), so values
-// passing between edges (lines changing a little apart) are not words; and none when the clock is not in the record.
+// A parallel bus's values over a capture's lines (../parallel.ts), as a decode.
 export function parallelOf(slot: number, b: VbParallel, lg: VbLogic): VbDecoded {
-  const bitLines = b.order === 'MSBFirst' ? [...b.lines].reverse() : b.lines, n = lg.stamps.length - 1;
-  const value = (j: number) => bitLines.reduce((v, k, i) => v + (logicBit(lg, k, j) ? 2 ** i : 0), 0);
-  const stamps: number[] = [], data: number[] = [];
-  const add = (j: number, v: number) => { stamps.push(lg.stamps[j]); data.push(v); };
-  if (b.clk === null) {
-    for (let j = 0; j < n; j++) { const v = value(j); if (data.at(-1) !== v) add(j, v); }
-  } else if (lg.lines.includes(b.clk)) {
-    for (let j = 1; j < n; j++) if (edgeAt(lg, b.clk, b.clkEdge, j)) add(j, value(j - 1));
-  }
-  return { slot, t0: lg.t0, dt: lg.dt, end: lg.t0 + lg.stamps[n] * lg.dt, stamps: Uint32Array.from(stamps), states: new Uint8Array(stamps.length).fill(STATE.Data), data: Uint32Array.from(data) };
+  const { stamps, data } = parallelValues(lg, { ...b, lines: msbFirst(b) });
+  return { slot, t0: lg.t0, dt: lg.dt, end: lg.t0 + lg.stamps[lg.stamps.length - 1] * lg.dt, stamps: Uint32Array.from(stamps), states: new Uint8Array(stamps.length).fill(STATE.Data), data: Uint32Array.from(data) };
 }
 
 // A capture's decodes: the device's (dev, for its SPI and I2C slots; a parallel slot's blob is only its lines) and the

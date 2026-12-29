@@ -3,11 +3,11 @@
 // it is not used.
 import { halfway } from '../decode';
 import { t } from '../i18n';
-import { decodeSerial, MIN_SWING, savedSerial, type BusDecode, type BusView, type SerialBuses } from '../serialBus';
+import { decodeSerial, LINE_KINDS, MIN_SWING, savedSerial, type BusDecode, type BusView, type SerialBuses } from '../serialBus';
 import type { TekScope } from './model';
 import { DIG_LINES, DIG_SRC, isDigSrc, srcName } from './trig';
 
-export const savedBuses = savedSerial(DIG_SRC + DIG_LINES);
+export const savedBuses = savedSerial(DIG_SRC + DIG_LINES, LINE_KINDS);
 
 type Shown = Pick<BusView, 'traces' | 'logic'>;
 // Halfway up a channel's signal; null: not shown, or too flat to tell.

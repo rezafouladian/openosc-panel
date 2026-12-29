@@ -9,7 +9,8 @@ import { plotShot, pngChannel, savePlotPng, type PngText } from '../../views/plo
 import { fftPngParts } from '../../views/ScopeFft';
 import { persistLine } from '../../views/ScopePersist';
 import * as vb from '../io';
-import { DIG_LINES, dmmText, lineText } from '../model';
+import { drawnLines } from '../lines';
+import { dmmText, lineText } from '../model';
 import { useVb, type VbState } from '../store';
 import { vbFftCanvas, vbFftModel, vbFftNotes } from './VbFft';
 import { chText } from './vbText';
@@ -34,9 +35,9 @@ function pngLines(add: PngText, s: VbState, withFft: boolean) {
   const tag = (src: number) => { const k = s.xy ? xyTag(src, s.xyAxes) : ''; return k && `${k} `; };
   add([tdivText(s.scope.tdiv, s.zoom), ...(s.timing ? [fmtSps(s.timing.rate), t('{n} pts', { n: s.timing.points.toLocaleString('en') })] : []),
     t('trigger {trig}', { trig: trigText(s.scope.trig, s.units) })], ' · ', c.muted);
-  s.scope.ch.forEach((ch, i) => { if (ch.on) notes.push(...pngChannel(add, i, `${tag(i)}${chText(i, ch, s.units[i])}`, meas.get(i), s.units[i])); });
+  s.scope.ch.forEach((ch, i) => { if (ch.on) notes.push(...pngChannel(add, i, `${tag(i)}${chText(i, ch, s.units[i], s.chNames[i])}`, meas.get(i), s.units[i])); });
   if (math) add([`${tag(vb.MATH_KEY)}${vbMathLabel(s)}`], ' ', c.math);
-  const lines = Array.from({ length: DIG_LINES }, (_, k) => k).filter((k) => s.scope.dig.on[k]);
+  const lines = drawnLines(s);
   if (lines.length) add([...lines.map((k) => lineText(s.lineNames, k)), t('threshold {v}', { v: fmtVolt(s.scope.dig.threshold) })], ' ', c.dig);
   const dmm = dmmText(s);
   if (dmm) add(['DMM', dmm], ' ', c.accent);

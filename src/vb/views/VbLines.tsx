@@ -1,12 +1,13 @@
 // The logic lines' readouts of the VirtualBench's capture (../../views/LineTable.tsx), and the lines' sample rate.
+import { useShallow } from 'zustand/react/shallow';
 import { fmtHz, fmtTime } from '../../format';
 import { t } from '../../i18n';
-import { measureLines } from '../../lineMeas';
 import { Row, Select } from '../../ui';
 import { LineTable } from '../../views/LineTable';
 import { useLook } from '../../views/useLook';
 import { deepOf, scopeData } from '../io';
 import { DIVS_X, lineText, LOGIC_RATES, logicPeriod, LOGIC_MAX } from '../model';
+import { drawnLines } from '../lines';
 import { useVb } from '../store';
 
 // Draws again with each capture shown.
@@ -21,13 +22,16 @@ export function useLineName() {
   return (k: number) => lineText(names, k);
 }
 
+// The lines the lanes show, from the top (../lines.ts).
+export const useDrawnLines = () => useVb(useShallow(drawnLines));
+
 export function VbLineRows() {
-  return useVb((s) => s.scope.dig.on.some(Boolean)) ? <Rows /> : null;
+  return useDrawnLines().length ? <Rows /> : null;
 }
 function Rows() {
-  const on = useVb((s) => s.scope.dig.on), lg = scopeData.logic;
+  const drawn = useDrawnLines();
   useCaptureLook();
-  return <LineTable rows={lg ? measureLines(lg).filter((m) => on[m.line]) : []} label={useLineName()}
+  return <LineTable lg={scopeData.logic} drawn={drawn} label={useLineName()}
     hint={t('A faster logic sample rate or a shorter time/div helps.')} />;
 }
 

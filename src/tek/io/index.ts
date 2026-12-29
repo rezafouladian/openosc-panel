@@ -9,6 +9,8 @@ import type { Frame } from '../../frame';
 import { lanesCsv, type Logic } from '../../lanes';
 import { acqQuery, bytesFor, acqOf, AFG_QUERY, CH_ANSWERS, afgCommands, afgOf, chOf, DVM_QUERY, dvmCommands, dvmOf, isMeasEvent, chQuery, curveFrame, DIG_ANSWERS, DIG_QUERY, digFits, digLabel, digLogic, digOf, DIVS_X, HORIZ_QUERY, horizOf, lineName, partRange, preamble, preambleFits, settingCommands, turned, unscaled, viewWindow, ZOOM_QUERY, zoomOf, zoomRange, type Preamble, type TakenAt, type TekAfg, type TekDvm, type TekRecord, type TekScope, eventCode, MATH_REFUSED } from '../model';
 import { serialCsv } from '../../serialBus';
+import { t } from '../../i18n';
+import { asLoaded } from '../setup';
 import { BUS_WHICH, busTrigOf, busTrigQuery, BUS_TRIG_INITIAL, trigKinds, whichBus, type TekBusTrig } from '../busTrig';
 import { isMathCommand, MATH_ANSWERS, MATH_QUERY, mathCommands, mathOf } from '../math';
 import { DIG_LINES, trigAnswers, trigOf, trigQuery } from '../trig';
@@ -123,14 +125,28 @@ const offs = new Map<string, number>();
 const wentOff = (src: string, w: Watch) => (offs.get(src) ?? 0) > w.flushes;
 let writes = 0; // the panel's setting writes, counted as queued (TekConn sends in call order)
 
-async function flushNow() {
-  const c = conn;
-  if (!c || get().link !== 'connected') return;
-  const cur = get().scope, prev = lastSent ?? cur;
-  lastSent = cur;
-  // The options' commands change no waveform's scaling: they count as no write (suspect frames) and keep preambles.
-  const cmds = settingCommands(prev, cur), optCmds = optionCommands();
-  if (!cmds.length && !optCmds.length) return;
+// A saved setup's (setups.ts): sent as one edit, then compared with the scope's answers and sent again where they differ.
+let loading = false;
+export function applySetup(p: Partial<TekState>) {
+  loading = !!conn;
+  set(p);
+}
+// The scope moves settings with one another (a level with its V/div, a threshold with the other one): what the first pass left
+// is sent until nothing differs. What it does not take (a probe's own ratio, a record length of another model) is said.
+async function settle(c: TekConn, want: TekScope) {
+  let now = await readSettings(c), left = settingCommands(now.scope, asLoaded(now.scope, want));
+  for (let tries = 0; left.length && tries < 3; tries++) {
+    await send(c, left);
+    now = await readSettings(c);
+    left = settingCommands(now.scope, asLoaded(now.scope, want));
+  }
+  await c.errors(); // told by what is left
+  if (left.length) fail(t('The scope kept its own setting for part of the setup: {list}', { list: left.slice(0, 5).join('; ') + (left.length > 5 ? '; …' : '') }));
+  return now;
+}
+
+// Setting commands out, with what they mean for the captures under way.
+async function send(c: TekConn, cmds: string[], optCmds: string[] = []) {
   if (cmds.some((x) => !isMathCommand(x))) writes++;
   flushes++;
   for (const x of cmds) { const off = /^SELect:(\w+) OFF$/.exec(x); if (off) offs.set(off[1], flushes); }
@@ -138,6 +154,19 @@ async function flushNow() {
   c.slack = Math.max(c.slack, rfSlack(get().rf)); // until the settings read back say otherwise
   await c.write([...cmds, ...optCmds]);
   if (cmds.length) wrote(cmds);
+}
+
+async function flushNow() {
+  const c = conn, whole = loading;
+  loading = false;
+  if (!c || get().link !== 'connected') return;
+  const cur = get().scope, prev = lastSent ?? cur;
+  lastSent = cur;
+  // The options' commands change no waveform's scaling: they count as no write (suspect frames) and keep preambles.
+  const cmds = settingCommands(prev, cur), optCmds = optionCommands();
+  if (!cmds.length && !optCmds.length && !whole) return;
+  await send(c, cmds, optCmds);
+  if (whole) return remote(await settle(c, cur));
   const events = await c.errors();
   report(events);
   // Refused, the scope goes on with the type's own last expression, not the one before (live): that one again.
@@ -752,9 +781,9 @@ export function disconnect() {
 // ---------------------------------------------------------------- export
 // The traces and lines shown as CSV (lanes.ts lanesCsv): time, each channel's volts, each line's level (channels and
 // lines read under one capture loop pass come from consecutive acquisitions unless the scope ran Single).
-export const csvParts = () => lanesCsv(wholeTraces(), scopeData.logic, (k) => lineName(get().scope.dig, k), get().units);
+export const csvParts = () => lanesCsv(wholeTraces(), scopeData.logic, (k) => lineName(get().scope.dig, k), get().units, get().scope.ch.map((c) => c.label));
 export function exportDecoded() {
-  const parts = serialCsv(get().buses, scopeData.decoded);
+  const parts = serialCsv(get().buses, scopeData.decoded, get().busNames);
   if (parts) download(`tektronix-decoded-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));
 }
 export function exportCsv() {

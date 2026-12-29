@@ -21,7 +21,8 @@ import { Fold } from '../../views/ScopeCapture';
 import { autoset, exportCsv, exportDecoded, force, resetStats, scopeData, setRun } from '../io';
 import { ClipNote, ResetStatsButton } from '../../views/MeasPanel';
 import { TekDvmFold } from './TekDvm';
-import { TekLineRows } from './TekLines';
+import { showLines } from '../io/buses';
+import { TekLineRows, useDrawnLines } from './TekLines';
 import { TekMeasPicker, TekMeasRows, TekMeasureButton } from './TekMeas';
 import { tekFft } from './TekFft';
 import { otherKey, TekHistoryMenu, TekHistorySteps, TekViewLabels } from './TekHistory';
@@ -34,8 +35,13 @@ import { asLabel, asSeen, bandwidths, DESKEW_MAX, digLabel, DIVS_Y, interpFor, L
 import { patchTekChannel, patchTekDig, patchTekTrig, useTek, type TekState } from '../store';
 import { drawTekLogic } from './tekLogic';
 import { tekDecode } from './TekDecode';
-import { DIG_COLOR, LineGroup, ThresholdControls } from '../../views/DigLines';
-import { LaneGrip, laneHeight, useLaneHeight } from '../../views/LaneGrip';
+import { awayText, DIG_COLOR, HiddenNote, lineButtons, LineGroup, ThresholdControls } from '../../views/DigLines';
+import { laneHeight, useLaneHeight } from '../../laneHeight';
+import { movedLine } from '../../lineView';
+import { LaneGrip, LaneHeight } from '../../views/LaneGrip';
+import { LaneOrder } from '../../views/LaneOrder';
+import { SetupsMenu } from '../../views/SetupsMenu';
+import { tekSetups } from '../io/setups';
 import { DragHandles } from '../../views/DragHandles';
 import { useWheelSteps } from '../../views/wheelSteps';
 import { CLAMPS, MATH_KEY, measMarkOf, shownRefs, xyTag } from '../../scopeAnalysis';
@@ -139,6 +145,7 @@ function Toolbar() {
       <XyControls />
       <YtTools />
       <SweepPick value={mode} onChange={(m) => patchTekTrig({ mode: m })} />
+      <SetupsMenu id="tek-scope-setups" setups={tekSetups} note={t('Channels, lines, names, buses, trigger, timebase, acquisition and MATH. The generator, the multimeter and the spectrum are not part of a setup.')} />
       <TekExport />
     </ScopeToolbar>
   );
@@ -188,27 +195,30 @@ function Handles() {
   return <DragHandles grabs={tekHandles(s, math)} onDrag={onDrag} />;
 }
 
-// The digital lines that are on, a lane each under the plot (tekLogic.ts), on its time axis: the wheel steps the
-// time/div there too, a drag moves the time cursors. The grip under them sets a lane's height (kept).
+// The digital lines shown, a lane each under the plot (tekLogic.ts), on its time axis: the wheel steps the
+// time/div there too, a drag moves the time cursors. The grip under them sets a lane's height, their names
+// drag them into another order (both kept).
 function LogicLanes() {
-  const lines = useTek((s) => s.scope.dig.on.filter(Boolean).length);
-  return lines ? <Lanes lines={lines} /> : null;
+  const lines = useDrawnLines();
+  return lines.length ? <Lanes lines={lines} /> : null;
 }
 
 // Mounted only while a line is on: the draw loop starts with its canvas there.
-function Lanes({ lines }: { lines: number }) {
+const LANES = 'openosc-panel-tek-lanes'; // their height's key
+function Lanes({ lines }: { lines: number[] }) {
   const canvas = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null);
   useWheel(box);
   useChangedDraw(() => {
     const s = useTek.getState(), c = canvas.current;
-    return c && { key: [s.frameSeq, s.mathSeq, s.scope, cursorsOf(s), s.cur, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => drawTekLogic(c, s.scope, scopeData.logic, viewOf(s.scope), { cursors: cursorsOf(s), cur: s.cur }) };
+    return c && { key: [s.frameSeq, s.mathSeq, s.scope, lines, cursorsOf(s), s.cur, c.clientWidth, c.clientHeight, useDev.getState().theme], draw: () => drawTekLogic(c, s.scope, lines, scopeData.logic, viewOf(s.scope), { cursors: cursorsOf(s), cur: s.cur }) };
   }, [lines]);
   const time = hasT(useTek(cursorsOf)), pointer = useCursorPointer(time ? 'T' : 'OFF', useTek.getState);
-  const [chosen, setLane] = useLaneHeight('openosc-panel-tek-lanes'), lane = chosen ?? laneHeight(lines);
+  const [chosen, setLane] = useLaneHeight(LANES), lane = chosen ?? laneHeight(lines.length), dig = useTek((s) => s.scope.dig);
   return (
-    <div ref={box} className="overflow-hidden rounded-lg border border-border bg-plot">
-      <canvas ref={canvas} data-tek-png="lanes" {...pointer} className={clsx('block w-full', time && CURSOR_CLASS.T)} style={{ height: lines * lane }} />
-      <LaneGrip px={lane} lanes={lines} set={setLane} />
+    <div ref={box} className="relative overflow-hidden rounded-lg border border-border bg-plot">
+      <canvas ref={canvas} data-tek-png="lanes" {...pointer} className={clsx('block w-full', time && CURSOR_CLASS.T)} style={{ height: lines.length * lane }} />
+      <LaneOrder lines={lines} lane={lane} label={(k) => lineName(dig, k)} onMove={(k, to) => { const s = useTek.getState(); s.set({ lineOrder: movedLine(s.lineOrder, lines, k, to) }); }} />
+      <LaneGrip px={lane} lanes={lines.length} set={setLane} />
     </div>
   );
 }
@@ -346,17 +356,16 @@ function ProbeRow({ i, c, unit }: { i: number; c: TekChannel; unit: Unit }) {
 // D0–D15 in the scope's two groups, each with its threshold (the MDO3000 has one a group; it is also the trigger
 // level of the group's lines).
 function DigitalFold({ open, onToggle }: FoldProps) {
-  const dig = useTek((s) => s.scope.dig), n = dig.on.filter(Boolean).length;
-  const setLines = (ks: number[], v: boolean) => patchTekDig({ on: useTek.getState().scope.dig.on.map((x, k) => (ks.includes(k) ? v : x)) });
+  const dig = useTek((s) => s.scope.dig), { drawn, on, hidden, away } = lineButtons(dig.on, useDrawnLines()), n = drawn.length;
   const setThr = (i: number, v: number) => patchTekDig({ thr: useTek.getState().scope.dig.thr.map((x, j) => (j === i ? v : x)) as [number, number] });
   const setLabel = (line: number, v: string) => patchTekDig({ labels: useTek.getState().scope.dig.labels.map((x, k) => (k === line ? v : x)) });
   const thr = dig.thr[0] === dig.thr[1] ? fmtVolt(dig.thr[0]) : `${fmtVolt(dig.thr[0])} / ${fmtVolt(dig.thr[1])}`;
   return (
-    <Fold title={t('Digital')} color={DIG_COLOR} summary={n ? t('{n} lines · {v}', { n, v: thr }) : t('off')} {...{ open, onToggle }}>
+    <Fold title={t('Digital')} color={DIG_COLOR} summary={n || away ? t('{n} lines · {v}', { n, v: thr }) + awayText(away) : t('off')} {...{ open, onToggle }}>
       <div className="space-y-4">
         {[0, 8].map((a, i) => (
           <div key={a} className="space-y-3">
-            <LineGroup name={`D${a}–${a + 7}`} a={a} b={a + 8} on={dig.on} label={(k) => lineName(dig, k)} short={String} onSet={setLines} />
+            <LineGroup name={`D${a}–${a + 7}`} a={a} b={a + 8} on={on} hidden={hidden} label={(k) => lineName(dig, k)} short={String} onSet={showLines} />
             {dig.on.slice(a, a + 8).map((on, j) => on && (
               <Row key={j} label={t('{line} label', { line: digLabel(a + j) })}>
                 <NameField label={t('{line} label', { line: digLabel(a + j) })} value={dig.labels[a + j]} max={LABEL_MAX} clean={asLabel} onCommit={(v) => setLabel(a + j, v)} />
@@ -365,6 +374,8 @@ function DigitalFold({ open, onToggle }: FoldProps) {
             <ThresholdControls label={t('Threshold D{a}–D{b}', { a, b: a + 7 })} value={dig.thr[i]} min={THRESHOLD.min} max={THRESHOLD.max} onChange={(v) => setThr(i, v)} />
           </div>
         ))}
+        <HiddenNote n={away} />
+        {n > 0 && <LaneHeight id={LANES} lines={n} />}
       </div>
     </Fold>
   );

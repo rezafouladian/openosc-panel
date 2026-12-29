@@ -2,7 +2,8 @@
 import { clsx } from 'clsx';
 import { fmtHz, fmtTime } from '../format';
 import { t } from '../i18n';
-import type { LineMeas } from '../lineMeas';
+import type { Logic } from '../lanes';
+import { measureLines, type LineMeas } from '../lineMeas';
 import { DIG_COLOR } from './DigLines';
 
 const num = (v: number, fmt: (v: number) => string) => (Number.isFinite(v) ? fmt(v) : '—');
@@ -10,8 +11,9 @@ const num = (v: number, fmt: (v: number) => string) => (Number.isFinite(v) ? fmt
 // A short pulse in a long period keeps its digits: 0.00054 %, 99.998 %.
 const percent = (v: number) => `${v < 1 ? +v.toPrecision(2) : v > 99 ? +v.toFixed(3) : v.toFixed(1)} %`;
 
-// hint: what gives the lines more samples on this scope.
-export function LineTable({ rows, label, hint }: { rows: LineMeas[]; label: (line: number) => string; hint: string }) {
+// drawn: the lines the lanes show, from the top; hint: what gives the lines more samples on this scope.
+export function LineTable({ lg, drawn, label, hint }: { lg: Logic | null; drawn: number[]; label: (line: number) => string; hint: string }) {
+  const all = lg ? measureLines(lg) : [], rows = drawn.flatMap((k) => all.find((m) => m.line === k) ?? []);
   if (!rows.length) return null;
   const heads = [t('Line'), t('Frequency'), t('Duty'), t('Mean high'), t('Mean low'), t('Edges')];
   return (

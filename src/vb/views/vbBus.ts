@@ -1,8 +1,8 @@
 // The VirtualBench's bus lanes, under its logic lanes on the same time axis (views/busLanes.ts): the words of each
 // decoder, the device's (../bus.ts) or the panel's own (../serial.ts), in slot order.
 import type { BusLane } from '../../views/busLanes';
-import type { BusDecode, SerialBuses } from '../../serialBus';
-import { busBits, busTag, wordsOf, type VbBuses, type VbDecoded } from '../bus';
+import { busTag, type BusDecode, type SerialBuses } from '../../serialBus';
+import { busBits, wordsOf, type VbBuses, type VbDecoded } from '../bus';
 import { kindAt } from '../serial';
 
 export const busCount = (buses: VbBuses, serial: SerialBuses) => buses.filter((b, i) => b ?? serial[i]).length;

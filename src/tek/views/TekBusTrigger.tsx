@@ -3,12 +3,12 @@
 import { fmtVolt } from '../../format';
 import { t } from '../../i18n';
 import { Row, Seg, Select } from '../../ui';
-import { SERIAL_DEFAULTS, SERIAL_KINDS, serialTag, type SerialBus } from '../../serialBus';
-import { idBits, mostWords, noTrigger, patternOf, patternText, sameBus, wordBits, type BusCond, type BusOn, type BusQual, type TekBusTrig } from '../busTrig';
+import { SERIAL_DEFAULTS, SERIAL_KINDS, busTag } from '../../serialBus';
+import { canTrigger, idBits, mostWords, noTrigger, patternOf, patternText, sameBus, wordBits, type BusCond, type BusOn, type BusQual, type TekBusTrig, type TrigBus } from '../busTrig';
 import { levelsOf, setBus, trigOn } from '../io/buses';
 import { patchTekTrig, useTek } from '../store';
 
-type Kind = SerialBus['kind'];
+type Kind = TrigBus['kind'];
 type Opt<T> = { id: T; label: string };
 const get = useTek.getState;
 const tr = <T,>(opts: readonly Opt<T>[]) => opts.map((o) => ({ ...o, label: t(o.label) }));
@@ -38,16 +38,16 @@ export function BusTriggerControls({ setNote }: { setNote: (n: string | null) =>
 
 // The Decode fold's buses, a new one in a free slot, or the scope's own when it is none of them.
 function BusPick({ bt, setNote }: { bt: TekBusTrig; setNote: (n: string | null) => void }) {
-  const buses = useTek((s) => s.buses), kinds = useTek((s) => s.info?.busTrig) ?? [];
+  const buses = useTek((s) => s.buses), kinds = useTek((s) => s.info?.busTrig) ?? [], names = useTek((s) => s.busNames);
   const now = buses.findIndex((b) => sameBus(b, bt.bus)), free = buses.indexOf(null);
   const options = [
     ...(now < 0 ? [{ id: 'own', label: bt.bus ? t('{bus} (set on the scope)', { bus: bt.bus.kind.toUpperCase() }) : t('Set on the scope'), disabled: true }] : []),
-    ...buses.flatMap((b, i) => { const why = b && noTrigger(b, kinds); return b ? [{ id: String(i), label: serialTag(b, i), disabled: !!why, title: why ? t(why) : undefined }] : []; }),
+    ...buses.flatMap((b, i) => { const why = b && noTrigger(b, kinds); return b ? [{ id: String(i), label: busTag(b.kind, i, names), disabled: !!why, title: why ? t(why) : undefined }] : []; }),
     ...(free < 0 ? [] : SERIAL_KINDS.filter((k) => kinds.includes(k)).map((k) => ({ id: k as string, label: t('New {bus}', { bus: k.toUpperCase() }) }))),
   ];
   const pick = (id: string) => {
     const kind = SERIAL_KINDS.find((k) => k === id), b = kind ? { ...SERIAL_DEFAULTS[kind] } : buses[+id];
-    if (!b) return;
+    if (!canTrigger(b, kinds)) return;
     setNote(null);
     if (kind) setBus(free, b);
     trigOn(b);
@@ -58,7 +58,7 @@ function BusPick({ bt, setNote }: { bt: TekBusTrig; setNote: (n: string | null) 
   </>;
 }
 
-type Part = { bus: SerialBus; cond: BusCond; set: (p: Partial<BusCond>) => void; setNote: (n: string | null) => void };
+type Part = { bus: TrigBus; cond: BusCond; set: (p: Partial<BusCond>) => void; setNote: (n: string | null) => void };
 function Condition({ bus, cond, setNote }: Omit<Part, 'set'>) {
   const set = (p: Partial<BusCond>) => { const s = get(); s.patch('scope', { busTrig: { ...s.scope.busTrig, cond: { ...s.scope.busTrig.cond, ...p } } }); };
   const part = { bus, cond, set, setNote }, { on } = cond;
@@ -120,7 +120,7 @@ function Pattern({ label, value, bits, most, onSet, setNote }: { label: string; 
 }
 
 // The levels put halfway up the signals shown, offered where one is half a division off it.
-export function LevelsHalfway({ bus }: { bus: SerialBus }) {
+export function LevelsHalfway({ bus }: { bus: TrigBus }) {
   const { levels } = useTek((s) => s.scope.trig), ch = useTek((s) => s.scope.ch), units = useTek((s) => s.units);
   useTek((s) => s.frameSeq); // the traces live in io
   const to = levelsOf({ ...bus, thr: null }), k = to.findIndex((v, i) => Math.abs(v - levels[i]) > ch[i]?.scale / 2);

@@ -8,17 +8,18 @@ import { Refusal, Row, Seg, Select } from '../../ui';
 import { BusFold } from '../../views/BusFold';
 import { BusTable } from '../../views/BusTable';
 import { SerialControls, serialOptions } from '../../views/SerialDecode';
-import { SERIAL_DEFAULTS, type SerialBus } from '../../serialBus';
-import { asBusName, BUS_DEFAULTS, BUS_NAME_MAX, busLines, busTag, PAR_LINES, SPI_BITS, type VbBus, type VbI2c, type VbParallel, type VbSpi } from '../bus';
+import { busTag, SERIAL_DEFAULTS, serialLines, type SerialBus } from '../../serialBus';
+import { BUS_DEFAULTS, busLines, msbFirst, SPI_BITS, type VbBus, type VbI2c, type VbParallel, type VbSpi } from '../bus';
 import { pickMessage, scopeData, shownMessages } from '../io';
-import { setDeviceBus, setSerialBus } from '../io/buses';
-import { DIG_LINES, DIG_SRC, digLabel, trigSourceLabel } from '../model';
+import { setDeviceBus, setSerialBus, showLines } from '../io/buses';
+import { DIG_LINES, DIG_SRC, PAR_LINES, trigSourceLabel } from '../model';
 import { kindAt, VB_SERIAL } from '../serial';
 import { useVb } from '../store';
-import { NameField } from '../../views/NameField';
-import { useCaptureLook, useLineName } from './VbLines';
+import { LineTraces } from '../../views/DigLines';
+import { useCaptureLook, useDrawnLines, useLineName } from './VbLines';
 import { NumField } from '../../views/NumField';
 import { ARROW } from './vbText';
+import { ParallelControls } from '../../views/ParLines';
 import { busCount } from './vbBus';
 
 const get = useVb.getState;
@@ -26,7 +27,7 @@ type Protocol = VbBus['kind'] | (typeof VB_SERIAL)[number] | 'off';
 const IDLE = { min: 10e-9, max: 1 } as const; // s
 
 export function DecodeFold({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  const buses = useVb((s) => s.scope.buses), serial = useVb((s) => s.serial), names = useVb((s) => s.busNames), [slot, setSlot] = useState(0);
+  const buses = useVb((s) => s.scope.buses), serial = useVb((s) => s.serial), names = useVb((s) => s.busNames), drawn = useDrawnLines(), [slot, setSlot] = useState(0);
   const tags = buses.map((_, i) => { const kind = kindAt(buses, serial, i); return kind ? busTag(kind, i, names) : null; });
   const own = VB_SERIAL.find((k) => !buses[slot] && k === serial[slot]?.kind);
   const pick = (k: Protocol) => {
@@ -35,13 +36,12 @@ export function DecodeFold({ open, onToggle }: { open: boolean; onToggle: () => 
     else setDeviceBus(slot, k === 'off' ? null : { ...BUS_DEFAULTS[k as VbBus['kind']] });
   };
   return (
-    <BusFold tags={tags} {...{ slot, setSlot, open, onToggle }} protocol={
+    <BusFold tags={tags} naming={{ names, set: (busNames) => get().set({ busNames }) }} {...{ slot, setSlot, open, onToggle }} protocol={
       <Select<Protocol> label={t('Protocol')} value={buses[slot]?.kind ?? own ?? 'off'} onChange={pick}
         options={[{ id: 'off', label: t('Off') }, ...serialOptions(VB_SERIAL), { id: 'i2c', label: 'I2C' }, { id: 'spi', label: 'SPI' }, { id: 'par', label: t('Parallel') }]} />
     }>
-      {tags[slot] && <Row label={t('Name')}><NameField key={slot} label={t('Bus name')} value={names[slot]} max={BUS_NAME_MAX} clean={asBusName}
-        onCommit={(name) => get().set({ busNames: names.map((x, i) => (i === slot ? name : x)) })} /></Row>}
       {buses[slot] ? <DeviceControls b={buses[slot]} slot={slot} /> : serial[slot] && <OwnControls key={`${slot}${own}`} b={serial[slot]} slot={slot} />}
+      <LineTraces lines={buses[slot] ? busLines(buses[slot]) : serial[slot] ? serialLines(serial[slot]) : []} drawn={drawn} show={showLines} />
     </BusFold>
   );
 }
@@ -79,11 +79,11 @@ function Messages() {
     empty={t('No message in this capture. Check the lines and settings, or show a longer time.')} />;
 }
 
-function LinePick({ label, value, onChange, count = DIG_LINES }: { label: string; value: number; onChange: (k: number) => void; count?: number }) {
+function LinePick({ label, value, onChange }: { label: string; value: number; onChange: (k: number) => void }) {
   const name = useLineName();
   return (
     <Row label={label}>
-      <Select label={label} value={value} onChange={onChange} options={Array.from({ length: count }, (_, k) => ({ id: k, label: name(k) }))} />
+      <Select label={label} value={value} onChange={onChange} options={Array.from({ length: DIG_LINES }, (_, k) => ({ id: k, label: name(k) }))} />
     </Row>
   );
 }
@@ -131,35 +131,7 @@ function I2cControls({ b, set }: { b: VbI2c; set: (p: Partial<VbI2c>) => void })
   );
 }
 
-// A run of D lines (the device takes up to 32, not mixed with CLK), and which end is the most significant bit. A bus
-// set elsewhere on other lines shows them; a change makes it the run from its lowest to its highest line.
-function ParControls({ b, set }: { b: VbParallel; set: (p: Partial<VbParallel>) => void }) {
-  const name = useLineName(), lo = Math.min(...b.lines), hi = Math.max(...b.lines);
-  const run = (a: number, z: number) => Array.from({ length: Math.abs(z - a) + 1 }, (_, i) => Math.min(a, z) + i);
-  const msb = (b.order === 'MSBFirst') === (b.lines[0] === lo) ? lo : hi; // MSBFirst: the first listed
-  const contiguous = b.lines.length === hi - lo + 1 && b.lines.every((k, i) => k === lo + i);
-  return (
-    <>
-      <LinePick label={t('From')} value={lo} count={PAR_LINES} onChange={(k) => set({ lines: run(k, hi), order: msb === lo ? 'MSBFirst' : 'LSBFirst' })} />
-      <LinePick label={t('To')} value={hi} count={PAR_LINES} onChange={(k) => set({ lines: run(lo, k), order: msb === lo ? 'MSBFirst' : 'LSBFirst' })} />
-      <Row label={t('Most significant')}>
-        <Seg size="xs" value={msb === lo ? 'lo' : 'hi'} onChange={(e) => set({ lines: run(lo, hi), order: e === 'lo' ? 'MSBFirst' : 'LSBFirst' })}
-          options={[{ id: 'hi', label: digLabel(hi), title: name(hi) }, { id: 'lo', label: digLabel(lo), title: name(lo) }]} />
-      </Row>
-      <Row label={t('Clock')}>
-        <Select label={t('Clock')} value={b.clk ?? -1} onChange={(k) => set({ clk: k < 0 ? null : k })}
-          options={[{ id: -1, label: t('None') }, ...Array.from({ length: DIG_LINES }, (_, k) => ({ id: k, label: name(k) }))]} />
-      </Row>
-      {b.clk !== null && <Row label={t('Sample on')}>
-        <Seg size="xs" value={b.clkEdge} onChange={(clkEdge) => set({ clkEdge })} options={(['Rising', 'Falling', 'Either'] as const).map((x) => ({ id: x, label: ARROW[x], title: t(x) }))} />
-      </Row>}
-      {!contiguous && <p className="text-xs text-muted">
-        {t('Set elsewhere on {lines}, most significant first.', { lines: (b.order === 'MSBFirst' ? b.lines : [...b.lines].reverse()).map(name).join(', ') })}
-      </p>}
-      <p className="text-xs text-muted">
-        {b.clk === null ? t('{n}-bit values in hex, one at each change of the lines: lines that change a little apart show the values between.', { n: b.lines.length })
-          : t('{n}-bit values in hex, one at each clock edge, as the lines were just before it. Clock and lines come from the capture: a clock level, or data settling before the edge, shorter than a logic sample is missed.', { n: b.lines.length })}
-      </p>
-    </>
-  );
-}
+// The lines in any order (the device takes up to 32 D lines, not mixed with CLK), then the panel's clock.
+const ParControls = ({ b, set }: { b: VbParallel; set: (p: Partial<VbParallel>) => void }) => (
+  <ParallelControls b={{ ...b, lines: msbFirst(b) }} set={(p) => set(p.lines ? { ...p, order: 'MSBFirst' } : p)} name={useLineName()} count={PAR_LINES} clks={DIG_LINES - PAR_LINES} />
+);

@@ -1,5 +1,6 @@
 // Browser measurements for four-channel scopes and their MATH trace.
 import { useCallback } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { t } from '../i18n';
 import type { Meas, MeasStat } from '../meas';
 import { CH_COLOR } from '../ui';
@@ -23,13 +24,14 @@ type State = View & {
 };
 type Data = { math: Frame | null; meas: Map<number, Meas>; stats: Map<string, MeasStat> };
 
-export function channelReadouts<S extends State>(usePanel: <T>(select: (s: S) => T) => T, get: () => S, scopeData: Data, api: ChanMathApi) {
+// chNames: the channels' names, '' without one.
+export function channelReadouts<S extends State>(usePanel: <T>(select: (s: S) => T) => T, get: () => S, scopeData: Data, api: ChanMathApi, chNames: (s: S) => string[] = () => []) {
   // CH1–CH4 (as many as the model has) and MATH, each on when it has a trace.
   function useSources(): MeasSrc[] {
-    const ch = usePanel((s) => s.scope.ch), n = usePanel((s) => s.info?.channels ?? 4), m = usePanel((s) => s.math), units = usePanel((s) => s.units);
+    const ch = usePanel((s) => s.scope.ch), n = usePanel((s) => s.info?.channels ?? 4), m = usePanel((s) => s.math), units = usePanel((s) => s.units), names = usePanel(useShallow(chNames));
     usePanel((s) => s.frameSeq + s.mathSeq);
     return [
-      ...ch.slice(0, n).map((c, i) => ({ id: i, name: `CH${i + 1}`, color: CH_COLOR[i], on: c.on && scopeData.meas.has(i), unit: units[i] })),
+      ...ch.slice(0, n).map((c, i) => ({ id: i, name: names[i] ? `CH${i + 1} ${names[i]}` : `CH${i + 1}`, color: CH_COLOR[i], on: c.on && scopeData.meas.has(i), unit: units[i] })),
       { id: MATH_KEY, name: 'M', color: MATH_COLOR, on: scopeData.math !== null, unit: chMathUnit(m, units) },
     ];
   }
