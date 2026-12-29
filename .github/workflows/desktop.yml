@@ -48,7 +48,7 @@ jobs:
         run: npm run build
 
       - name: Package the apps
-        run: npm --prefix desktop run package -- mac:arm64 mac:x64 win linux
+        run: npm --prefix desktop run package -- mac:arm64 mac:x64 win linux:x64 linux:arm64
 
       # One file each, not zipped again: what is downloaded is what is installed.
       - name: Keep the Mac app (Apple silicon)
@@ -72,17 +72,31 @@ jobs:
           archive: false
           if-no-files-found: error
 
-      - name: Keep the Linux package
+      - name: Keep the Linux package (x64)
         uses: actions/upload-artifact@v7
         with:
           path: desktop/out/*_amd64.deb
           archive: false
           if-no-files-found: error
 
-      - name: Keep the Linux archive
+      - name: Keep the Linux package (arm64)
+        uses: actions/upload-artifact@v7
+        with:
+          path: desktop/out/*_arm64.deb
+          archive: false
+          if-no-files-found: error
+
+      - name: Keep the Linux archive (x64)
         uses: actions/upload-artifact@v7
         with:
           path: desktop/out/*-linux-x64.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      - name: Keep the Linux archive (arm64)
+        uses: actions/upload-artifact@v7
+        with:
+          path: desktop/out/*-linux-arm64.tar.gz
           archive: false
           if-no-files-found: error
 
@@ -97,7 +111,8 @@ jobs:
         include:
           - { name: Mac (Intel), id: mac-x64, os: macos-26-intel, file: '*-mac-x64.zip' }
           - { name: Windows, id: windows, os: windows-latest, file: '*-windows-x64.zip' }
-          - { name: Linux, id: linux, os: ubuntu-latest, file: '*_amd64.deb' }
+          - { name: Linux (x64), id: linux-x64, os: ubuntu-latest, file: '*_amd64.deb' }
+          - { name: Linux (arm64), id: linux-arm64, os: ubuntu-24.04-arm, file: '*_arm64.deb' }
     defaults:
       run:
         shell: bash
